@@ -454,6 +454,7 @@ export function PurchaseEditor() {
 
           {/* ─────────── footer: notes + totals ─────────── */}
           <div className="grid grid-cols-[1fr_340px] gap-4">
+            <div className="flex flex-col gap-4">
             <fieldset disabled={!editable} className="flex flex-col gap-3">
               <Field label={type === "order" ? "Notes (imprimées sur la commande)" : "Notes"}>
                 <Textarea rows={3} value={v.notes} onChange={(e) => set("notes", e.target.value)} />
@@ -470,6 +471,8 @@ export function PurchaseEditor() {
                 </div>
               )}
             </fieldset>
+              {id && d && <Slot name="documents.editor.footer" module="purchases" documentId={id} type={type} status={d.status} />}
+            </div>
             <Card bodyClassName="p-0">
               <div className="flex flex-col gap-1.5 p-4 text-[12.5px]">
                 <TotalRow label="Total brut HT" value={totals.gross} muted />

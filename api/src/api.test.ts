@@ -480,3 +480,154 @@ describe("purchases", () => {
     expect((await nadia.get(`/products/lookup?q=MART-500&supplierId=${f1}`)).data.items[0].purchase).toBeUndefined();
   });
 });
+
+describe("payments", () => {
+  let ali: number;
+  let paint: number;
+  const invoice = async (customer: number, qty: number, extra: Record<string, unknown> = {}) => {
+    const d = await admin.post("/sales/documents", {
+      type: "invoice", customerId: customer, date: "2026-06-01", dueDate: "2026-06-30", ...extra,
+      lines: [{ variantId: paint, quantity: qty * 1000, unitPrice: 100_000, discountBp: 0, taxBp: 1900, fodec: false }],
+    });
+    expect(d.status, JSON.stringify(d.data)).toBe(201);
+    const v = await admin.post(`/sales/documents/${d.data.id}/validate`);
+    expect(v.status, JSON.stringify(v.data)).toBe(200);
+    return v.data as { id: number; total: number; number: string };
+  };
+  const pay = (body: Record<string, unknown>) =>
+    admin.post("/payments/payments", { partyKind: "customer", direction: "in", date: "2026-06-10", method: "cash", ...body });
+  const settlement = async (id: number, module = "sales") => (await admin.get(`/payments/documents/${module}/${id}`)).data;
+
+  beforeAll(async () => {
+    ali = await customerId("C0003");
+    paint = (await variantId("PEINT-ACR-BLA")).variantId;
+  });
+
+  it("settles an invoice partly, shows it in the list and refuses to over-allocate", async () => {
+    const inv = await invoice(ali, 2); // 2 × 100 + 19 % + stamp = 239.000
+    expect(inv.total).toBe(239_000);
+    const p = await pay({ partyId: ali, amount: 100_000, allocations: [{ documentId: inv.id, amount: 100_000 }] });
+    expect(p.status, JSON.stringify(p.data)).toBe(201);
+    expect(p.data.number).toMatch(/^RC26-\d{5}$/);
+    expect(p.data.unallocated).toBe(0);
+
+    const s = await settlement(inv.id);
+    expect(s).toMatchObject({ settled: 100_000, remaining: 139_000 });
+    const list = await admin.get("/sales/documents?type=invoice");
+    expect(list.data.items.find((d: any) => d.id === inv.id).payment).toMatchObject({ remaining: 139_000 });
+
+    const over = await pay({ partyId: ali, amount: 200_000, allocations: [{ documentId: inv.id, amount: 200_000 }] });
+    expect(over.status).toBe(422);
+    const tooMuch = await pay({ partyId: ali, amount: 10_000, allocations: [{ documentId: inv.id, amount: 20_000 }] });
+    expect(tooMuch.status).toBe(422);
+  });
+
+  it("keeps an unallocated advance and lets it be allocated later", async () => {
+    const adv = await pay({ partyId: ali, amount: 39_000, method: "transfer", reference: "VIR-77" });
+    expect(adv.data.unallocated).toBe(39_000);
+    const open = (await admin.get(`/payments/open/customer/${ali}`)).data.items;
+    const inv = open[0];
+    const r = await admin.put(`/payments/payments/${adv.data.id}/allocations`, { allocations: [{ documentId: inv.id, amount: 39_000 }] });
+    expect(r.status, JSON.stringify(r.data)).toBe(200);
+    expect((await settlement(inv.id)).remaining).toBe(100_000);
+  });
+
+  it("takes a cheque into the portfolio, deposits it and reopens the invoice when it bounces", async () => {
+    const [inv] = (await admin.get(`/payments/open/customer/${ali}`)).data.items;
+    const noNumber = await pay({ partyId: ali, amount: 100_000, method: "check", allocations: [] });
+    expect(noNumber.status).toBe(422);
+    const chq = await pay({ partyId: ali, amount: 100_000, method: "check", instrumentNumber: "1234567", bank: "STB", dueDate: "2026-07-15", allocations: [{ documentId: inv.id, amount: 100_000 }] });
+    expect(chq.data.instrumentStatus).toBe("pending");
+    expect((await settlement(inv.id)).state).toBe("paid");
+
+    const before = (await admin.get(`/payments/parties/customer/${ali}`)).data;
+    expect(before.pending).toBe(100_000);
+    expect(before.exposure).toBe(before.balance + 100_000);
+
+    const dep = await admin.post("/payments/instruments", { ids: [chq.data.id], action: "deposit", date: "2026-07-16", bank: "BIAT agence Lac" });
+    expect(dep.status, JSON.stringify(dep.data)).toBe(200);
+    const slip = (await admin.get(`/payments/deposits/${dep.data.depositId}`)).data;
+    expect(slip).toMatchObject({ number: expect.stringMatching(/^RB26-/), total: 100_000 });
+    expect((await admin.post(`/payments/payments/${chq.data.id}/cancel`, { reason: "x" })).status).toBe(409);
+
+    const bounced = await admin.post("/payments/instruments", { ids: [chq.data.id], action: "rejected", date: "2026-07-20", reason: "Sans provision" });
+    expect(bounced.status).toBe(200);
+    expect((await settlement(inv.id)).remaining).toBe(100_000);
+
+    // presented again: back in the portfolio, the invoice is settled again
+    expect((await admin.post("/payments/instruments", { ids: [chq.data.id], action: "pending", date: "2026-07-22" })).status).toBe(200);
+    expect((await settlement(inv.id)).remaining).toBe(0);
+    expect((await admin.post("/payments/instruments", { ids: [chq.data.id], action: "paid", date: "2026-07-25" })).status).toBe(200);
+  });
+
+  it("refuses to cancel a settled invoice, and imputes a credit note made from an invoice", async () => {
+    const settled = (await admin.get("/sales/documents?type=invoice")).data.items.find((d: any) => d.customerId === ali && d.payment?.state === "paid");
+    expect((await admin.post(`/sales/documents/${settled.id}/cancel`, { reason: "test" })).status).toBe(409);
+
+    const inv = await invoice(ali, 1); // 120.000
+    const cn = await admin.post("/sales/documents/convert", { type: "credit_note", sourceIds: [inv.id] });
+    expect((await admin.post(`/sales/documents/${cn.data.id}/validate`)).status).toBe(200);
+    const s = await settlement(inv.id);
+    expect(s.remaining).toBe(inv.total - cn.data.total);
+    expect(s.allocations[0].credit).toMatchObject({ id: cn.data.id, type: "credit_note" });
+    // cancelling the credit note gives the invoice back its full amount
+    expect((await admin.post(`/sales/documents/${cn.data.id}/cancel`, { reason: "erreur" })).status).toBe(200);
+    expect((await settlement(inv.id)).remaining).toBe(inv.total);
+  });
+
+  it("keeps a statement whose running balance matches the account balance", async () => {
+    const st = (await admin.get(`/payments/statement/customer/${ali}`)).data;
+    expect(st.closing).toBe(st.summary.balance);
+    expect(st.lines.map((l: any) => l.kind)).toEqual(expect.arrayContaining(["invoice", "payment", "credit_note"]));
+    const sum = st.lines.reduce((s: number, l: any) => s + l.debit - l.credit, 0);
+    expect(sum).toBe(st.closing - st.opening);
+    const later = (await admin.get(`/payments/statement/customer/${ali}?from=2026-07-01`)).data;
+    expect(later.opening).toBe(st.lines.filter((l: any) => l.date < "2026-07-01").reduce((s: number, l: any) => s + l.debit - l.credit, 0));
+  });
+
+  it("withholds tax at source on a supplier payment, and settles the invoice with it", async () => {
+    const f1 = (await admin.get("/payments/parties/supplier?q=F001")).data.items[0].id;
+    const d = await admin.post("/purchases/documents", {
+      type: "invoice", supplierId: f1, date: "2026-06-05", supplierReference: "FAC-9001",
+      lines: [{ variantId: paint, quantity: 10_000, unitPrice: 100_000, discountBp: 0, taxBp: 1900, fodec: false }],
+    });
+    const v = await admin.post(`/purchases/documents/${d.data.id}/validate`);
+    expect(v.status, JSON.stringify(v.data)).toBe(200);
+    const total = v.data.total; // 1 191.000
+    const withholding = Math.round(total * 0.01);
+    const p = await admin.post("/payments/payments", {
+      partyKind: "supplier", direction: "out", partyId: f1, date: "2026-06-20", method: "transfer", amount: total - withholding,
+      withholdingBase: total, withholdingBp: 100, withholdingRef: "RS-2026-001", allocations: [{ documentId: d.data.id, amount: total }],
+    });
+    expect(p.status, JSON.stringify(p.data)).toBe(201);
+    expect(p.data).toMatchObject({ number: expect.stringMatching(/^RF26-/), withholding, unallocated: 0 });
+    expect((await settlement(d.data.id, "purchases")).state).toBe("paid");
+    const bal = (await admin.get("/payments/balances/supplier?filter=all")).data.items.find((b: any) => b.id === f1);
+    expect(bal.paid).toBeGreaterThanOrEqual(total);
+  });
+
+  it("blocks sales beyond the credit limit unless allowed", async () => {
+    const cust = (await admin.get(`/sales/customers/${ali}`)).data;
+    expect((await admin.put(`/sales/customers/${ali}`, { ...cust, creditLimit: 50_000 })).status).toBe(200);
+    const s = (await admin.get("/payments/settings")).data;
+    expect((await admin.put("/payments/settings", { ...s, creditLimitMode: "block" })).status).toBe(200);
+
+    const roles = (await admin.get("/core/roles")).data;
+    const gerant = (roles.items ?? roles).find((r: any) => r.name === "Gérant");
+    const role = await admin.post("/core/roles", { name: "Ventes sans dérogation", permissions: ["sales.invoice.view", "sales.invoice.edit", "sales.invoice.validate", "sales.customers.view"] });
+    expect(role.status, JSON.stringify(role.data)).toBe(201);
+    await admin.post("/core/users", { username: "samir", name: "Samir", roleIds: [role.data.id], password: "samir-pass-123" });
+    const samir = await session("samir", "samir-pass-123");
+    const d = await samir.post("/sales/documents", { type: "invoice", customerId: ali, date: "2026-08-01", lines: [{ variantId: paint, quantity: 1000, unitPrice: 0, discountBp: 0, taxBp: 1900, fodec: false }] });
+    expect(d.status, JSON.stringify(d.data)).toBe(201);
+    const blocked = await samir.post(`/sales/documents/${d.data.id}/validate`);
+    expect(blocked.status).toBe(409);
+    expect(blocked.data.error.message).toMatch(/Plafond de crédit/);
+    expect((await admin.get(`/sales/documents/${d.data.id}`)).data.status).toBe("draft");
+    // the superadmin may override
+    expect((await admin.post(`/sales/documents/${d.data.id}/validate`)).status).toBe(200);
+    expect((await samir.get("/payments/payments")).status).toBe(403);
+    expect(gerant).toBeTruthy();
+    await admin.put("/payments/settings", { ...s, creditLimitMode: "warn" });
+  });
+});

@@ -7,7 +7,7 @@ import { audit, setSetting } from "../../core/services";
 import { db, type Tx } from "../../db/client";
 import { conflict, forbidden, notFound } from "../../lib/errors";
 import { body, idParam, localToday, pageQuery, paged, zStr } from "../../lib/http";
-import { runHook, type PurchaseDocumentEvent } from "../hooks";
+import { enrichRows, runHook, type PurchaseDocumentEvent } from "../hooks";
 import { suppliers } from "../products/schema";
 import type { ApiModule, AppEnv, AuthUser, PermissionDef } from "../types";
 import { replenish } from "./replenish";
@@ -81,7 +81,7 @@ const documentsRoutes = new Hono<AppEnv>()
       .innerJoin(suppliers, eq(suppliers.id, purchaseDocuments.supplierId))
       .where(where)
       .get()!;
-    return c.json({ ...paged(items, agg.n, p), sum: agg.sum });
+    return c.json({ ...paged(enrichRows(items, runHook("purchases.documents.list", items)), agg.n, p), sum: agg.sum });
   })
   .get("/:id", (c) => {
     const doc = loadPurchase(idParam(c));

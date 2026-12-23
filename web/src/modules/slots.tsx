@@ -22,6 +22,12 @@ export interface SlotProps {
     onExt: (ext: Record<string, unknown>) => void;
     editable: boolean;
   };
+  /** Status cell of a row in the sales / purchase document lists (row carries fields added by API list hooks). */
+  "documents.list.status": { module: "sales" | "purchases"; row: { id: number; type: string; status: string; payment?: unknown } };
+  /** Below the notes of a saved sales / purchase document (outside the editable form). */
+  "documents.editor.footer": { module: "sales" | "purchases"; documentId: number; type: string; status: "draft" | "validated" | "cancelled" };
+  /** Under the customer of a sales document. `total` is the document's current TTC. */
+  "sales.document.customer": { customerId: number | null; total: number; editable: boolean };
   /** Toolbar of the stock levels page (null = all warehouses). */
   "stock.levels.actions": { warehouseId: number | null };
   /** Right column of the product page, for an existing product. */

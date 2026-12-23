@@ -100,7 +100,9 @@ function makeNumeric(parse: (s: string) => number | null, format: (n: number | n
     const [text, setText] = useState(format(value));
     const [focused, setFocused] = useState(false);
     useEffect(() => {
-      if (!focused) setText(format(value));
+      // while typing, keep the raw text unless the value was changed from outside (e.g. a preset)
+      if (!focused || (parse(text) ?? 0) !== (value ?? 0)) setText(format(value));
+      // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [value, focused]);
     return (
       <div className="relative w-full">

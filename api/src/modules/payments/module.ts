@@ -1,0 +1,329 @@
+import { and, count, desc, eq, gte, inArray, like, lte, or, sql, type SQL } from "drizzle-orm";
+import { Hono } from "hono";
+import { z } from "zod";
+import { DOCUMENT_TYPES, NORMAL_DIRECTION, normalizeSearch, PAYMENT_LABELS, type PartyKind } from "@app/shared";
+import { can, requirePerm } from "../../core/auth";
+import { audit, setSetting } from "../../core/services";
+import { db } from "../../db/client";
+import { conflict, forbidden, notFound, validationError } from "../../lib/errors";
+import { body, idParam, localToday, pageQuery, paged, zStr } from "../../lib/http";
+import { isModuleEnabled } from "../hooks";
+import { suppliers } from "../products/schema";
+import { customers } from "../sales/schema";
+import type { ApiModule, AppEnv, AuthUser } from "../types";
+import { paymentAllocations, paymentDeposits, payments } from "./schema";
+import { seedPaymentsDemo } from "./seed";
+import {
+  checkCreditLimit, DEFAULT_PAYMENT_SETTINGS, documentSettlement, imputeCreditNote, instrumentAction, listSettlements, loadPayment,
+  MODULE_OF, onDocumentCancelled, openDocuments, partyBalances, partyStatement, partySummary, paymentSettings, setAllocations, targetType, writePayment,
+  type DocModule,
+} from "./service";
+import { allocationsInput, instrumentActionInput, paymentInput, paymentSettingsInput } from "./validation";
+
+export const PAY = {
+  customerView: "payments.customer.view",
+  customerEdit: "payments.customer.edit",
+  supplierView: "payments.supplier.view",
+  supplierEdit: "payments.supplier.edit",
+  instruments: "payments.instruments.manage",
+  cancel: "payments.cancel",
+  creditOverride: "payments.credit.override",
+  settings: "payments.settings.manage",
+};
+const permFor = (kind: PartyKind, action: "view" | "edit") => `payments.${kind}.${action}`;
+const PARTY_MODULE: Record<PartyKind, string> = { customer: "sales", supplier: "purchases" };
+const kindEnabled = (kind: PartyKind) => isModuleEnabled(PARTY_MODULE[kind]);
+const viewableKinds = (u: AuthUser) => (["customer", "supplier"] as PartyKind[]).filter((k) => kindEnabled(k) && can(u, permFor(k, "view")));
+function assertKind(u: AuthUser, kind: PartyKind, action: "view" | "edit") {
+  if (!kindEnabled(kind)) throw notFound();
+  if (!can(u, permFor(kind, action)) && !(action === "view" && can(u, permFor(kind, "edit")))) {
+    throw forbidden(kind === "customer" ? "Permission requise : règlements clients." : "Permission requise : règlements fournisseurs.");
+  }
+}
+const kindParam = (v: string | undefined): PartyKind => {
+  if (v !== "customer" && v !== "supplier") throw notFound();
+  return v;
+};
+const payLabel = (p: { partyKind: PartyKind; direction: "in" | "out"; number: string }) => `${PAYMENT_LABELS[p.partyKind][p.direction].one} ${p.number}`;
+
+const partyName = sql<string>`coalesce(${customers.name}, ${suppliers.name})`;
+const partyCode = sql<string>`coalesce(${customers.code}, ${suppliers.code})`;
+const allocatedSql = sql<number>`(select coalesce(sum(a.amount), 0) from payment_allocations a where a.payment_id = ${payments.id})`;
+
+function listWhere(user: AuthUser, qs: Record<string, string | undefined>, q: string): SQL | undefined {
+  const kinds = (qs.partyKind ? [kindParam(qs.partyKind)] : viewableKinds(user)).filter((k) => viewableKinds(user).includes(k));
+  if (!kinds.length) throw forbidden();
+  const words = normalizeSearch(q).split(" ").filter(Boolean);
+  return and(
+    inArray(payments.partyKind, kinds),
+    qs.direction === "in" || qs.direction === "out" ? eq(payments.direction, qs.direction) : undefined,
+    qs.status === "cancelled" ? eq(payments.status, "cancelled") : qs.status === "all" ? undefined : eq(payments.status, "validated"),
+    qs.method ? inArray(payments.method, qs.method.split(",") as ("cash" | "check")[]) : undefined,
+    qs.instrumentStatus ? inArray(payments.instrumentStatus, qs.instrumentStatus.split(",") as ("pending" | "paid")[]) : undefined,
+    Number(qs.partyId) ? or(eq(payments.customerId, Number(qs.partyId)), eq(payments.supplierId, Number(qs.partyId))) : undefined,
+    Number(qs.depositId) ? eq(payments.depositId, Number(qs.depositId)) : undefined,
+    qs.from ? gte(qs.dateField === "due" ? payments.dueDate : payments.date, qs.from) : undefined,
+    qs.to ? lte(qs.dateField === "due" ? payments.dueDate : payments.date, qs.to) : undefined,
+    qs.unallocated === "1" ? sql`${payments.amount} + ${payments.withholding} > ${allocatedSql}` : undefined,
+    ...words.map((w) => or(like(payments.number, `%${w.toUpperCase()}%`), like(payments.instrumentNumber, `%${w}%`), like(payments.reference, `%${w}%`), like(customers.search, `%${w}%`), like(suppliers.search, `%${w}%`))),
+  );
+}
+
+/* ───────────────────────────── payments ───────────────────────────── */
+
+const paymentRoutes = new Hono<AppEnv>()
+  .get("/", (c) => {
+    const user = c.get("user");
+    const p = pageQuery(c);
+    const qs = c.req.query();
+    const where = listWhere(user, qs, p.q);
+    const dueOrder = qs.dateField === "due";
+    const items = db
+      .select({
+        id: payments.id, partyKind: payments.partyKind, direction: payments.direction, number: payments.number, status: payments.status, date: payments.date,
+        method: payments.method, amount: payments.amount, withholding: payments.withholding, instrumentNumber: payments.instrumentNumber, bank: payments.bank,
+        dueDate: payments.dueDate, instrumentStatus: payments.instrumentStatus, reference: payments.reference, depositId: payments.depositId,
+        partyId: sql<number>`coalesce(${payments.customerId}, ${payments.supplierId})`, partyName, partyCode, allocated: allocatedSql,
+      })
+      .from(payments)
+      .leftJoin(customers, eq(customers.id, payments.customerId))
+      .leftJoin(suppliers, eq(suppliers.id, payments.supplierId))
+      .where(where)
+      .orderBy(...(dueOrder ? [sql`${payments.dueDate} asc`, payments.id] : [desc(payments.date), desc(payments.id)]))
+      .limit(p.pageSize)
+      .offset(p.offset)
+      .all();
+    const agg = db
+      .select({ n: count(), sum: sql<number>`coalesce(sum(case when ${payments.status} = 'validated' then ${payments.amount} else 0 end), 0)` })
+      .from(payments)
+      .leftJoin(customers, eq(customers.id, payments.customerId))
+      .leftJoin(suppliers, eq(suppliers.id, payments.supplierId))
+      .where(where)
+      .get()!;
+    return c.json({ ...paged(items, agg.n, p), sum: agg.sum });
+  })
+  .get("/:id", (c) => {
+    const p = loadPayment(idParam(c));
+    if (!p) throw notFound("Règlement introuvable.");
+    assertKind(c.get("user"), p.partyKind, "view");
+    return c.json(p);
+  })
+  .post("/", async (c) => {
+    const user = c.get("user");
+    const input = await body(c, paymentInput);
+    assertKind(user, input.partyKind, "edit");
+    const id = db.transaction((tx) => {
+      const id = writePayment(tx, input, user.id);
+      const p = tx.select({ number: payments.number }).from(payments).where(eq(payments.id, id)).get()!;
+      audit(user, "create", "payments.payment", id, payLabel({ ...input, number: p.number }), { amount: input.amount, allocations: input.allocations }, tx);
+      return id;
+    });
+    return c.json(loadPayment(id), 201);
+  })
+  .put("/:id/allocations", async (c) => {
+    const user = c.get("user");
+    const p = loadPayment(idParam(c));
+    if (!p) throw notFound("Règlement introuvable.");
+    assertKind(user, p.partyKind, "edit");
+    const { allocations } = await body(c, allocationsInput);
+    db.transaction((tx) => {
+      setAllocations(tx, p.id, allocations);
+      audit(user, "allocate", "payments.payment", p.id, payLabel(p), { allocations }, tx);
+    });
+    return c.json(loadPayment(p.id));
+  })
+  .post("/:id/cancel", requirePerm(PAY.cancel), async (c) => {
+    const user = c.get("user");
+    const p = loadPayment(idParam(c));
+    if (!p) throw notFound("Règlement introuvable.");
+    assertKind(user, p.partyKind, "view");
+    const { reason } = await body(c, z.object({ reason: zStr(500) }));
+    if (p.status !== "validated") throw conflict("Ce règlement est déjà annulé.");
+    if (p.instrumentStatus === "deposited") throw conflict("Cet effet est sur un bordereau de remise : retirez-le du bordereau d'abord.");
+    db.transaction((tx) => {
+      tx.update(payments).set({ status: "cancelled", cancelledAt: new Date(), cancelReason: reason }).where(eq(payments.id, p.id)).run();
+      audit(user, "cancel", "payments.payment", p.id, payLabel(p), { reason }, tx);
+    });
+    return c.json(loadPayment(p.id));
+  });
+
+/* ───────────────────────────── module ───────────────────────────── */
+
+export const paymentsModule: ApiModule = {
+  id: "payments",
+  name: "Règlements",
+  description: "Encaissements et règlements fournisseurs, chèques et traites, retenue à la source, soldes et relevés.",
+  dependsOn: ["products"],
+  permissions: [
+    { key: PAY.customerView, label: "Consulter les encaissements, soldes et relevés clients", group: "Clients" },
+    { key: PAY.customerEdit, label: "Saisir les encaissements et le lettrage", group: "Clients" },
+    { key: PAY.creditOverride, label: "Valider au-delà du plafond de crédit", group: "Clients" },
+    { key: PAY.supplierView, label: "Consulter les règlements, soldes et relevés fournisseurs", group: "Fournisseurs" },
+    { key: PAY.supplierEdit, label: "Saisir les règlements fournisseurs et le lettrage", group: "Fournisseurs" },
+    { key: PAY.instruments, label: "Gérer le portefeuille (remise en banque, encaissé, impayé)", group: "Contrôle" },
+    { key: PAY.cancel, label: "Annuler un règlement", group: "Contrôle" },
+    { key: PAY.settings, label: "Paramètres des règlements (numérotation, retenue, plafond)", group: "Contrôle" },
+  ],
+  routes: () =>
+    new Hono<AppEnv>()
+      .route("/payments", paymentRoutes)
+      /** Customer / supplier picker with balances (doesn't require the sales or catalogue permissions). */
+      .get("/parties/:kind", (c) => {
+        const user = c.get("user");
+        const kind = kindParam(c.req.param("kind"));
+        assertKind(user, kind, "view");
+        const p = pageQuery(c, 20);
+        const words = normalizeSearch(p.q).split(" ").filter(Boolean);
+        const t = kind === "customer" ? customers : suppliers;
+        const ids = db
+          .select({ id: t.id })
+          .from(t)
+          .where(and(eq(t.isActive, true), ...words.map((w) => like(t.search, `%${w}%`))))
+          .orderBy(t.name)
+          .limit(p.pageSize)
+          .all()
+          .map((r) => r.id);
+        return c.json({ items: partyBalances(db, kind, { partyIds: ids }) });
+      })
+      .get("/parties/:kind/:id", (c) => {
+        const kind = kindParam(c.req.param("kind"));
+        const user = c.get("user");
+        // the sales editor shows the customer's balance and credit limit to whoever edits sales documents
+        const salesEditor = kind === "customer" && DOCUMENT_TYPES.some((t) => can(user, `sales.${t}.edit`));
+        if (!salesEditor) assertKind(user, kind, "view");
+        return c.json({ ...partySummary(db, kind, idParam(c)), creditLimitMode: paymentSettings().creditLimitMode });
+      })
+      /** Documents a new payment can settle. */
+      .get("/open/:kind/:id", (c) => {
+        const kind = kindParam(c.req.param("kind"));
+        assertKind(c.get("user"), kind, "view");
+        const direction = c.req.query("direction") === "in" || c.req.query("direction") === "out" ? (c.req.query("direction") as "in" | "out") : NORMAL_DIRECTION[kind];
+        const exclude = Number(c.req.query("excludePaymentId")) || undefined;
+        const include = (c.req.query("include") ?? "").split(",").map(Number).filter(Boolean);
+        return c.json({ items: openDocuments(db, kind, { partyId: idParam(c), type: targetType(kind, direction), excludePaymentId: exclude, includeIds: include }) });
+      })
+      /** Settlement of one sales or purchase document (for its editor). */
+      .get("/documents/:module/:id", (c) => {
+        const module = c.req.param("module") as DocModule;
+        if (module !== "sales" && module !== "purchases") throw notFound();
+        const kind: PartyKind = module === "sales" ? "customer" : "supplier";
+        assertKind(c.get("user"), kind, "view");
+        return c.json(documentSettlement(module, idParam(c)));
+      })
+      .get("/balances/:kind", (c) => {
+        const kind = kindParam(c.req.param("kind"));
+        assertKind(c.get("user"), kind, "view");
+        const words = normalizeSearch(c.req.query("q") ?? "").split(" ").filter(Boolean);
+        const filter = c.req.query("filter") ?? "open";
+        const rows = partyBalances(db, kind, { q: words }).filter((r) =>
+          filter === "all" ? r.invoiced || r.paid || r.refunded || r.credited : filter === "overdue" ? r.overdue > 0 : r.balance !== 0 || r.pending > 0 || r.unallocated > 0,
+        );
+        const totals = rows.reduce(
+          (t, r) => {
+            t.balance += r.balance;
+            t.pending += r.pending;
+            t.overdue += r.overdue;
+            for (const k of Object.keys(t.aging) as (keyof typeof t.aging)[]) t.aging[k] += r.aging[k];
+            return t;
+          },
+          { balance: 0, pending: 0, overdue: 0, aging: { current: 0, d30: 0, d60: 0, d90: 0, older: 0 } },
+        );
+        return c.json({ items: rows, total: rows.length, totals });
+      })
+      .get("/statement/:kind/:id", (c) => {
+        const kind = kindParam(c.req.param("kind"));
+        assertKind(c.get("user"), kind, "view");
+        const id = idParam(c);
+        const summary = partySummary(db, kind, id);
+        const party = kind === "customer"
+          ? db.select({ code: customers.code, name: customers.name, matriculeFiscal: customers.matriculeFiscal, address: customers.address, city: customers.city }).from(customers).where(eq(customers.id, id)).get()
+          : db.select({ code: suppliers.code, name: suppliers.name, matriculeFiscal: suppliers.matriculeFiscal, address: suppliers.address, city: suppliers.city }).from(suppliers).where(eq(suppliers.id, id)).get();
+        return c.json({ party: { id, ...party }, summary, ...partyStatement(db, kind, id, c.req.query("from") || null, c.req.query("to") || null) });
+      })
+      /** Portfolio: deposit cheques at the bank, mark them cashed or bounced. */
+      .post("/instruments", requirePerm(PAY.instruments), async (c) => {
+        const user = c.get("user");
+        const input = await body(c, instrumentActionInput);
+        const res = db.transaction((tx) => {
+          const kinds = tx.selectDistinct({ k: payments.partyKind }).from(payments).where(inArray(payments.id, input.ids)).all();
+          for (const k of kinds) assertKind(user, k.k, "view");
+          const depositId = instrumentAction(tx, input.ids, input.action, input, user.id);
+          audit(user, `instrument.${input.action}`, "payments.payment", input.ids.length === 1 ? input.ids[0] : null, `${input.ids.length} effet(s)`, { ids: input.ids, reason: input.reason, depositId }, tx);
+          return { depositId };
+        });
+        return c.json(res);
+      })
+      .get("/deposits", (c) => {
+        assertKind(c.get("user"), "customer", "view");
+        const p = pageQuery(c);
+        const items = db
+          .select({
+            id: paymentDeposits.id, number: paymentDeposits.number, date: paymentDeposits.date, bank: paymentDeposits.bank,
+            count: sql<number>`(select count(*) from payments p where p.deposit_id = ${paymentDeposits.id})`,
+            total: sql<number>`(select coalesce(sum(p.amount), 0) from payments p where p.deposit_id = ${paymentDeposits.id})`,
+            pending: sql<number>`(select count(*) from payments p where p.deposit_id = ${paymentDeposits.id} and p.instrument_status = 'deposited')`,
+          })
+          .from(paymentDeposits)
+          .where(p.q ? or(like(paymentDeposits.number, `%${p.q.toUpperCase()}%`), like(paymentDeposits.bank, `%${p.q}%`)) : undefined)
+          .orderBy(desc(paymentDeposits.date), desc(paymentDeposits.id))
+          .limit(p.pageSize)
+          .offset(p.offset)
+          .all();
+        const n = db.select({ n: count() }).from(paymentDeposits).get()!.n;
+        return c.json(paged(items, n, p));
+      })
+      .get("/deposits/:id", (c) => {
+        assertKind(c.get("user"), "customer", "view");
+        const d = db.select().from(paymentDeposits).where(eq(paymentDeposits.id, idParam(c))).get();
+        if (!d) throw notFound("Bordereau introuvable.");
+        const items = db
+          .select({ id: payments.id, number: payments.number, method: payments.method, instrumentNumber: payments.instrumentNumber, bank: payments.bank, drawer: payments.drawer, dueDate: payments.dueDate, amount: payments.amount, instrumentStatus: payments.instrumentStatus, partyName })
+          .from(payments)
+          .leftJoin(customers, eq(customers.id, payments.customerId))
+          .leftJoin(suppliers, eq(suppliers.id, payments.supplierId))
+          .where(eq(payments.depositId, d.id))
+          .orderBy(payments.method, payments.dueDate, payments.id)
+          .all();
+        return c.json({ ...d, items, total: items.reduce((s, i) => s + i.amount, 0) });
+      })
+      .get("/settings", (c) => c.json(paymentSettings()))
+      .put("/settings", requirePerm(PAY.settings), async (c) => {
+        const input = await body(c, paymentSettingsInput);
+        setSetting("payments", { ...DEFAULT_PAYMENT_SETTINGS, ...input });
+        audit(c.get("user"), "update", "payments.settings", null);
+        return c.json(paymentSettings());
+      }),
+  search: (database, q, user) => {
+    const kinds = viewableKinds(user);
+    if (!kinds.length) return [];
+    const w = `%${q.trim()}%`;
+    const rows = database
+      .select({ id: payments.id, partyKind: payments.partyKind, direction: payments.direction, number: payments.number, instrumentNumber: payments.instrumentNumber, amount: payments.amount, partyName })
+      .from(payments)
+      .leftJoin(customers, eq(customers.id, payments.customerId))
+      .leftJoin(suppliers, eq(suppliers.id, payments.supplierId))
+      .where(and(inArray(payments.partyKind, kinds), or(like(payments.number, w.toUpperCase()), like(payments.instrumentNumber, w))))
+      .orderBy(desc(payments.id))
+      .limit(5)
+      .all();
+    return rows.map((r) => ({
+      type: "payment", id: r.id, title: `${PAYMENT_LABELS[r.partyKind][r.direction].one} ${r.number}`,
+      subtitle: [r.partyName, r.instrumentNumber ? `n° ${r.instrumentNumber}` : null, `${(r.amount / 1000).toFixed(3).replace(".", ",")} DT`].filter(Boolean).join(" · "),
+      url: `/payments/${r.id}`,
+    }));
+  },
+  seedDemo: seedPaymentsDemo,
+  hooks: {
+    "sales.document.validated": (tx, doc, user) => {
+      if (doc.type === "credit_note") imputeCreditNote(tx, "sales", doc.id);
+      else checkCreditLimit(tx, doc.customerId, doc.id, doc.type, !user || can(user, PAY.creditOverride));
+    },
+    "sales.document.cancelled": (tx, doc) => onDocumentCancelled(tx, "sales", doc.id, doc.type),
+    "purchases.document.validated": (tx, doc) => {
+      if (doc.type === "credit_note") imputeCreditNote(tx, "purchases", doc.id);
+    },
+    "purchases.document.cancelled": (tx, doc) => onDocumentCancelled(tx, "purchases", doc.id, doc.type),
+    "sales.documents.list": (rows) => listSettlements("sales", rows),
+    "purchases.documents.list": (rows) => listSettlements("purchases", rows),
+  },
+};

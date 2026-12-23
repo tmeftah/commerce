@@ -1,0 +1,90 @@
+import { useNavigate, useParams, useSearchParams } from "react-router";
+import { Wallet } from "lucide-react";
+import { formatAmount, INSTRUMENT_METHODS, NORMAL_DIRECTION } from "@app/shared";
+import { useAuth } from "@/lib/auth";
+import { formatDate } from "@/lib/utils";
+import { ListPage, useServerList } from "@/components/list-page";
+import { Badge, EmptyState, Tabs } from "@/components/ui/misc";
+import { KIND_SLUGS, kindFromSlug, payPerm, viewPerms, type PaymentRow } from "./api";
+import { InstrumentBadge, MethodText } from "./components";
+
+export function PaymentsPage() {
+  const { kind: slug } = useParams();
+  const kind = kindFromSlug(slug);
+  const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const { can } = useAuth();
+  const tab = params.get("tab") ?? "";
+  const partyId = params.get("partyId");
+  const filters = {
+    partyKind: kind,
+    partyId,
+    status: tab === "cancelled" ? "cancelled" : undefined,
+    unallocated: tab === "unallocated" ? "1" : undefined,
+    direction: tab === "refunds" && kind ? (NORMAL_DIRECTION[kind] === "in" ? "out" : "in") : undefined,
+  };
+  const list = useServerList<PaymentRow>("/payments/payments", filters);
+
+  if (!kind) return <EmptyState title="Page introuvable" />;
+  if (!viewPerms(kind).some(can)) return <EmptyState title="Accès refusé" />;
+
+  return (
+    <ListPage
+      key={kind}
+      title={kind === "customer" ? "Encaissements" : "Décaissements"}
+      subtitle={partyId ? `Filtré sur un ${kind === "customer" ? "client" : "fournisseur"}` : undefined}
+      list={list}
+      rowKey={(r) => r.id}
+      onOpen={(r) => navigate(`/payments/${r.id}`)}
+      onCreate={can(payPerm(kind, "edit")) ? () => navigate(`/payments/new/${KIND_SLUGS[kind]}${partyId ? `?partyId=${partyId}` : ""}`) : undefined}
+      createLabel={kind === "customer" ? "Nouvel encaissement" : "Nouveau règlement"}
+      searchPlaceholder={`N°, ${kind === "customer" ? "client" : "fournisseur"}, n° de chèque, référence…`}
+      emptyIcon={<Wallet size={18} />}
+      emptyText="Aucun règlement"
+      tabs={
+        <Tabs
+          value={tab}
+          onChange={(t) => setParams(t ? { tab: t } : {}, { replace: true })}
+          tabs={[
+            { value: "", label: "Tous" },
+            { value: "unallocated", label: "Acomptes non lettrés" },
+            { value: "refunds", label: "Remboursements" },
+            { value: "cancelled", label: "Annulés" },
+          ]}
+        />
+      }
+      footer={
+        list.rows.length > 0 && (
+          <div className="flex h-9 items-center justify-end gap-6 border-t border-border bg-panel px-6 text-[12px] text-fg-muted">
+            <span>Total (hors annulés) : <span className="tnum font-medium text-fg">{formatAmount((list.query.data as { sum?: number } | undefined)?.sum ?? 0)}</span></span>
+          </div>
+        )
+      }
+      columns={[
+        { key: "number", header: "N°", width: "130px", cell: (r) => <span className="font-mono text-[12px] font-medium">{r.number}</span> },
+        { key: "date", header: "Date", width: "100px", cell: (r) => <span className="tnum text-fg-muted">{formatDate(r.date)}</span> },
+        {
+          key: "party", header: kind === "customer" ? "Client" : "Fournisseur",
+          cell: (r) => (
+            <span className="flex items-center gap-2">
+              <span className="font-medium">{r.partyName}</span>
+              {r.direction !== NORMAL_DIRECTION[kind] && <Badge>Remboursement</Badge>}
+            </span>
+          ),
+        },
+        { key: "method", header: "Mode", width: "200px", cell: (r) => <span className="text-fg-muted"><MethodText method={r.method} number={r.instrumentNumber ?? r.reference} /></span> },
+        {
+          key: "state", header: "État", width: "150px",
+          cell: (r) => r.status === "cancelled" ? <span className="text-[12px] text-fg-subtle">Annulé</span>
+            : INSTRUMENT_METHODS.includes(r.method) ? <span className="flex items-center gap-2"><InstrumentBadge status={r.instrumentStatus} direction={r.direction} />{r.dueDate && <span className="text-[11px] tnum text-fg-subtle">{formatDate(r.dueDate)}</span>}</span>
+            : null,
+        },
+        {
+          key: "alloc", header: "Lettrage", width: "120px",
+          cell: (r) => r.status === "cancelled" ? null : r.allocated >= r.amount + r.withholding ? <span className="text-[12px] text-fg-subtle">Lettré</span> : <Badge tone="warn">Acompte {formatAmount(r.amount + r.withholding - r.allocated)}</Badge>,
+        },
+        { key: "amount", header: "Montant", width: "130px", align: "right", cell: (r) => <span className={r.status === "cancelled" ? "text-fg-subtle line-through" : "font-medium"}>{formatAmount(r.amount)}</span> },
+      ]}
+    />
+  );
+}

@@ -328,6 +328,7 @@ export function DocumentEditor() {
                   })()}
                 </div>
               )}
+              <Slot name="sales.document.customer" customerId={v.customerId} total={totals.total} editable={editable} />
             </Card>
             <Card title="Document">
               <div className="grid grid-cols-2 gap-3">
@@ -456,6 +457,7 @@ export function DocumentEditor() {
 
           {/* ─────────── footer: notes + totals ─────────── */}
           <div className="grid grid-cols-[1fr_340px] gap-4">
+            <div className="flex flex-col gap-4">
             <fieldset disabled={!editable} className="flex flex-col gap-3">
               <Field label="Notes (imprimées sur le document)">
                 <Textarea rows={3} value={v.notes} onChange={(e) => set("notes", e.target.value)} />
@@ -472,6 +474,8 @@ export function DocumentEditor() {
                 </div>
               )}
             </fieldset>
+              {id && d && <Slot name="documents.editor.footer" module="sales" documentId={id} type={type} status={d.status} />}
+            </div>
             <Card bodyClassName="p-0">
               <div className="flex flex-col gap-1.5 p-4 text-[12.5px]">
                 <TotalRow label="Total brut HT" value={totals.gross} muted />

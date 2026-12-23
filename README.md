@@ -3,8 +3,9 @@
 Modular commercial management app for a Tunisian business: product catalogue (suppliers,
 price lists, variants), sales documents (devis → bon de commande → bon de livraison →
 facture → avoir), stock (warehouses, movements, transfers, inventories) and purchases
-(commande fournisseur → réception → facture fournisseur → avoir, replenishment). French UI,
-keyboard-first, REST API, SQLite, Docker.
+(commande fournisseur → réception → facture fournisseur → avoir, replenishment) and payments
+(encaissements, règlements fournisseurs, chèques et traites, retenue à la source, soldes et
+relevés). French UI, keyboard-first, REST API, SQLite, Docker.
 
 ## Quick start
 
@@ -173,6 +174,40 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
   - plus `purchases.documents.cancel` and `purchases.settings.manage`
   - The *Magasinier* role can view orders and handle receipts.
 
+### Payments
+
+- **One payment, one party.** A payment is received from a customer (*encaissement*, `RC`) or made
+  to a supplier (*règlement*, `RF`). Refunds go the other way (`RBC`, `RBF`) and settle credit notes.
+  Payments are numbered when saved; a wrong one is cancelled with a reason, never deleted.
+- **Lettrage.** A payment is spread over the party's open invoices, oldest first (or manually,
+  `Space` in a row fills it). What isn't allocated stays on the account as an advance and can be
+  allocated later. An invoice can't be cancelled while active payments are allocated to it.
+- **Credit notes** made from an invoice are imputed to it when validated; cancelling the credit
+  note gives the invoice its amount back.
+- **Cheques and traites** go through the portfolio (*Effets*):
+  - en portefeuille → remis en banque (bordereau de remise `RB`, printed) → encaissé
+  - an impayé no longer settles anything, so its invoices are due again; it can be presented again
+  - effects we issue to suppliers are tracked until debited
+- **Retenue à la source.** On supplier payments from the threshold (1 000 DT TTC by default) the
+  form proposes the first configured rate. The settled amount is net paid + retenue, and the
+  payment prints the *certificat de retenue*. A retenue made by a customer is recorded with its
+  certificate number. Rates are editable in *Paramètres → Règlements*.
+- **Balances and statements:**
+  - balance = invoices − credit notes − payments + refunds; effects not yet cashed are shown apart
+  - overdue amounts by age (1–30, 31–60, 61–90, > 90 days)
+  - *relevé de compte* with opening balance, running balance and print
+- **Credit limit.** The customer's limit (customer form) is compared with their exposure (balance +
+  effects not cashed + the document). *Paramètres → Règlements* chooses: nothing, a warning in the
+  sales document, or blocking validation of orders, deliveries and invoices
+  (`payments.credit.override` lets someone through).
+- **In other screens** (without importing sales or purchases code): payment state next to invoice
+  status in the lists, a *Règlements* card with `e` to collect/pay on validated invoices and credit
+  notes, and the customer's balance and limit in sales documents.
+- **Permissions:** `payments.customer.view|edit`, `payments.supplier.view|edit`,
+  `payments.instruments.manage`, `payments.cancel`, `payments.credit.override`,
+  `payments.settings.manage`. New databases get a *Comptable* role; the migration grants
+  `payments.*` to an existing *Gérant* role.
+
 ## Adding a module
 
 1. **API.** Create `api/src/modules/<id>/` with `schema.ts` (Drizzle tables) and
@@ -193,12 +228,16 @@ Modules never import each other's internals. They meet through two extension poi
   - `sales.document.validated|cancelled` and `purchases.document.validated|cancelled`: run
     inside the transaction, so throwing refuses the action
   - `products.lookup`: adds fields to line-entry search results
-  Stock handles the document hooks and adds stock to lookups; purchases adds supplier terms to lookups.
+  - `sales.documents.list` and `purchases.documents.list`: add fields to document list rows
+  Stock handles the document hooks and adds stock to lookups; purchases adds supplier terms to lookups;
+  payments imputes credit notes, guards cancellations, checks credit limits and adds payment state to lists.
 - **Web slots** (`web/src/modules/slots.tsx`). A screen renders `<Slot name="…" />`, and modules
   contribute components through `WebModule.slots`. Current slots:
   - `sales.document.header` and `purchases.document.header`: stock adds the warehouse picker
   - `products.editor.aside`: stock adds the stock card
   - `stock.levels.actions`: purchases adds "Réapprovisionner"
+  - `documents.list.status`, `documents.editor.footer`, `sales.document.customer`: payments adds the
+    payment badge, the *Règlements* card and the customer's balance
 - Per-module data on a sales or purchase document goes in its `ext` JSON, keyed by module id.
 
 A module whose id is not listed in `MODULES` is not mounted, and its nav, routes, permissions,
@@ -214,6 +253,8 @@ Press `?` in the app for the full list.
 | `g` then `h p o d l f c u` | Go to dashboard, products, suppliers, devis, livraisons, factures, clients, users |
 | `g` then `s m i` | Go to stock, movements, stock operations |
 | `g` then `a r` | Go to purchase orders, receipts |
+| `g` then `e t b` | Go to encaissements, effets (cheques and traites), customer balances |
+| `e` | On a validated invoice or a statement: record a payment. `l` on a payment: change its lettrage |
 | `/` | Search the current list |
 | `n` | New item |
 | `↑ ↓` or `j k`, `Enter` | Move in lists, open |
@@ -249,3 +290,6 @@ The API tests (`api/src/api.test.ts`) exercise the real app:
 - purchases: the supplier picker, supplier terms in lookups, order → partial receipt → invoice
   (each unit received once), CMP and supplier-price updates, the mandatory supplier invoice
   number, receipt cancellation, credit notes, replenishment and access by role
+- payments: partial settlement and over-allocation, advances allocated later, cheque deposit /
+  bounce / re-presentation, refusing to cancel a settled invoice, credit-note imputation, the
+  statement's running balance, retenue à la source on a supplier payment, and the credit limit

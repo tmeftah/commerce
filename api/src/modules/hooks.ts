@@ -24,6 +24,20 @@ export interface PurchaseDocumentEvent {
   ext: Record<string, unknown>;
 }
 
+export interface DocumentListRow {
+  id: number;
+  type: string;
+  status: string;
+  total: number;
+  dueDate: string | null;
+}
+
+/** Merges the extra fields that list hooks return into the rows. */
+export function enrichRows<T extends DocumentListRow>(rows: T[], maps: Map<number, Record<string, unknown>>[]): T[] {
+  if (!maps.length) return rows;
+  return rows.map((r) => Object.assign({}, r, ...maps.map((m) => m.get(r.id) ?? {})));
+}
+
 export interface HookMap {
   /** Runs inside the validation transaction, after numbering. Throw to refuse the validation. */
   "sales.document.validated": (tx: Tx, doc: SalesDocumentEvent, user: AuthUser | null) => void;
@@ -32,6 +46,9 @@ export interface HookMap {
   /** Same as the sales hooks, for purchase documents. */
   "purchases.document.validated": (tx: Tx, doc: PurchaseDocumentEvent, user: AuthUser | null) => void;
   "purchases.document.cancelled": (tx: Tx, doc: PurchaseDocumentEvent, user: AuthUser | null) => void;
+  /** Adds fields to rows of the sales / purchase document lists (e.g. payment state). Returns extra fields per document id. */
+  "sales.documents.list": (rows: DocumentListRow[]) => Map<number, Record<string, unknown>>;
+  "purchases.documents.list": (rows: DocumentListRow[]) => Map<number, Record<string, unknown>>;
   /**
    * Adds fields to product lookup rows (document line entry). Returns extra fields per variant id.
    * `query` is the lookup's query string, so handlers can read their own parameters (warehouseId…).

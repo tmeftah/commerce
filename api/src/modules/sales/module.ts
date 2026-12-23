@@ -9,7 +9,7 @@ import { crud } from "../../lib/crud";
 import { conflict, forbidden, notFound } from "../../lib/errors";
 import { body, idParam, localToday, pageQuery, paged, zInt, zStr } from "../../lib/http";
 import { searchWords } from "../products/service";
-import { runHook, type SalesDocumentEvent } from "../hooks";
+import { enrichRows, runHook, type SalesDocumentEvent } from "../hooks";
 import type { ApiModule, AppEnv, AuthUser, PermissionDef } from "../types";
 import { customers, salesDocumentLines, salesDocuments } from "./schema";
 import { seedSales, seedSalesDemo } from "./seed";
@@ -91,7 +91,7 @@ const documentsRoutes = new Hono<AppEnv>()
       .innerJoin(customers, eq(customers.id, salesDocuments.customerId))
       .where(where)
       .get()!;
-    return c.json({ ...paged(items, agg.n, p), sum: agg.total });
+    return c.json({ ...paged(enrichRows(items, runHook("sales.documents.list", items)), agg.n, p), sum: agg.total });
   })
   .get("/:id", (c) => {
     const doc = loadDocument(idParam(c));

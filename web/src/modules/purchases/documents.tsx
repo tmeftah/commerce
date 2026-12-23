@@ -8,6 +8,7 @@ import { useSave } from "@/lib/form";
 import { formatDate, todayISO } from "@/lib/utils";
 import { ListPage, useServerList } from "@/components/list-page";
 import { Button } from "@/components/ui/button";
+import { Slot } from "@/modules/slots";
 import { Badge, EmptyState, Tabs } from "@/components/ui/misc";
 import { StatusBadge } from "@/modules/sales/documents";
 import { purchasePerm, purchaseTypeFromSlug, type PurchaseDocument } from "./api";
@@ -124,7 +125,7 @@ export function PurchasesPage() {
         { key: "total", header: "Total TTC", width: "130px", align: "right" as const, cell: (r: Row) => <span className={r.status === "cancelled" ? "text-fg-subtle line-through" : "font-medium"}>{formatAmount(r.total)}</span> },
         {
           key: "status", header: "Statut", width: "150px",
-          cell: (r: Row) => <span className="flex items-center gap-2"><StatusBadge status={r.status} />{r.derivedCount > 0 && <Badge>{r.pendingLines > 0 ? "Partiel" : "Transformé"}</Badge>}</span>,
+          cell: (r: Row) => <span className="flex items-center gap-2"><StatusBadge status={r.status} />{r.derivedCount > 0 && <Badge>{r.pendingLines > 0 ? "Partiel" : "Transformé"}</Badge>}<Slot name="documents.list.status" module="purchases" row={r} /></span>,
         },
       ]}
     />
