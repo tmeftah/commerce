@@ -1,62 +1,10 @@
-// End-to-end API tests: a fresh SQLite file is migrated, seeded with demo data and
-// exercised through the real Hono app (auth, permissions, pricing, document flow).
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
+// End-to-end API tests: demo data exercised through the real app (auth, permissions, pricing, document flow).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { app, session, startApp, stopApp, type Client } from "./test-app";
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), "commerce-test-"));
-process.env.DATABASE_PATH = path.join(dir, "test.db");
-process.env.BACKUP_DIR = path.join(dir, "backups");
-process.env.MIGRATIONS_DIR = path.resolve(import.meta.dirname, "../drizzle");
-process.env.ADMIN_USERNAME = "admin";
-process.env.ADMIN_PASSWORD = "admin-test-pass";
+beforeAll(startApp);
+afterAll(stopApp);
 
-type App = { request: (url: string, init?: RequestInit) => Response | Promise<Response> };
-let app: App;
-let closeDb: () => void;
-
-beforeAll(async () => {
-  const { runMigrations } = await import("./db/migrate");
-  const { runSeed, runDemoSeed } = await import("./db/seed");
-  const { createApp } = await import("./app");
-  const { sqlite } = await import("./db/client");
-  await runMigrations();
-  await runSeed();
-  await runDemoSeed();
-  app = createApp();
-  closeDb = () => sqlite.close();
-});
-
-afterAll(() => {
-  closeDb?.();
-  fs.rmSync(dir, { recursive: true, force: true });
-});
-
-/** A logged-in client: keeps the session cookie between calls. */
-async function session(username: string, password: string) {
-  let cookie = "";
-  const call = async <T = any>(method: string, url: string, body?: unknown): Promise<{ status: number; data: T }> => {
-    const res = await app.request(`http://test/api${url}`, {
-      method,
-      headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...(cookie ? { cookie } : {}) },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
-    const set = res.headers.get("set-cookie");
-    if (set) cookie = set.split(";")[0];
-    const text = await res.text();
-    return { status: res.status, data: text ? JSON.parse(text) : null };
-  };
-  const login = await call("POST", "/auth/login", { username, password });
-  expect(login.status).toBe(200);
-  return {
-    get: <T = any>(url: string) => call<T>("GET", url),
-    post: <T = any>(url: string, body: unknown = {}) => call<T>("POST", url, body),
-    put: <T = any>(url: string, body: unknown) => call<T>("PUT", url, body),
-  };
-}
-
-type Client = Awaited<ReturnType<typeof session>>;
 let admin: Client;
 
 const customerId = async (code: string) => (await admin.get(`/sales/customers?q=${code}`)).data.items.find((c: any) => c.code === code).id;
@@ -82,6 +30,9 @@ describe("auth", () => {
     admin = await session("admin", "admin-test-pass");
     const me = await admin.get("/auth/me");
     expect(me.data.user.username).toBe("admin");
+    // invoices can't be validated without the company's matricule fiscal
+    const company = (await admin.get("/core/settings/company")).data;
+    expect((await admin.put("/core/settings/company", { ...company, matriculeFiscal: "1234567/A/M/000" })).status).toBe(200);
   });
 });
 
@@ -394,16 +345,26 @@ describe("stock", () => {
     expect(after.data.items.map((i: any) => i.sku)).toEqual(["MART-500"]);
   });
 
-  it("can refuse negative stock", async () => {
-    expect((await admin.put("/stock/settings", { allowNegative: false, invoiceMovesStock: true })).status).toBe(200);
+  it("refuses to take out more than the stock, unless the user may override", async () => {
+    const role = await admin.post("/core/roles", { name: "Livreur", permissions: ["sales.delivery.view", "sales.delivery.edit", "sales.delivery.validate"] });
+    await admin.post("/core/users", { username: "livreur", name: "Livreur", roleIds: [role.data.id], password: "livreur-pass-1" });
+    const driver = await session("livreur", "livreur-pass-1");
     const have = (await onHand("MART-500", main)).onHand;
     const bl = await doc("delivery", "C0003", [{ variantId: hammer.variantId, quantity: have + 1_000 }]);
-    const r = await admin.post(`/sales/documents/${bl.id}/validate`);
+    const check = await driver.get(`/sales/documents/${bl.id}/check`);
+    expect(check.data.issues.map((i: any) => i.level)).toContain("block");
+    const r = await driver.post(`/sales/documents/${bl.id}/validate`);
     expect(r.status).toBe(409);
     expect(r.data.error.message).toMatch(/Stock insuffisant/);
     expect((await admin.get(`/sales/documents/${bl.id}`)).data.status).toBe("draft"); // rolled back, no number used
     expect((await onHand("MART-500", main)).onHand).toBe(have);
-    await admin.put("/stock/settings", { allowNegative: true, invoiceMovesStock: true });
+
+    // the administrator is warned, and may go on
+    expect((await admin.get(`/sales/documents/${bl.id}/check`)).data.issues).toContainEqual({ level: "warn", message: expect.stringMatching(/Stock insuffisant/) });
+    expect((await onHand("MART-500", main)).onHand).toBe(have); // checking changes nothing
+    await validate(bl.id);
+    expect((await onHand("MART-500", main)).onHand).toBe(-1_000);
+    expect((await admin.post(`/sales/documents/${bl.id}/cancel`, { reason: "test" })).status).toBe(200);
   });
 
   it("keeps the ledger: every change is a movement with a running balance", async () => {
@@ -628,7 +589,7 @@ describe("payments", () => {
 
     const before = (await admin.get(`/payments/parties/customer/${ali}`)).data;
     expect(before.pending).toBe(100_000);
-    expect(before.exposure).toBe(before.balance + 100_000);
+    expect(before.exposure).toBe(before.balance + 100_000 + before.unbilled);
 
     const dep = await admin.post("/payments/instruments", { ids: [chq.data.id], action: "deposit", date: "2026-07-16", bank: "BIAT agence Lac" });
     expect(dep.status, JSON.stringify(dep.data)).toBe(200);

@@ -2,10 +2,12 @@ import { DropdownMenu } from "radix-ui";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { ChevronsUpDown, KeyRound, LogOut, Moon, Search } from "lucide-react";
 import { useAuth } from "@/lib/auth";
+import { hasUnsaved } from "@/lib/unsaved";
 import { useHotkey } from "@/lib/hotkeys";
 import { cn, modKey } from "@/lib/utils";
 import { activeModules } from "@/modules/registry";
 import type { NavItem } from "@/modules/types";
+import { useConfirm } from "./ui/dialog";
 import { CommandPalette } from "./command-palette";
 import { ShortcutsHelp } from "./shortcuts-help";
 import { Kbd } from "./ui/kbd";
@@ -36,6 +38,13 @@ export function Layout() {
   const { me, can, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const confirm = useConfirm();
+  const signOut = async () => {
+    if (hasUnsaved() && !(await confirm({ title: "Se déconnecter sans enregistrer ?", message: "Les modifications seront perdues.", danger: true, confirmLabel: "Se déconnecter" }))) return;
+    const from = location.pathname;
+    await logout();
+    navigate("/login", { state: { from } });
+  };
   const mods = activeModules(me);
   const visible = (n: NavItem) => !n.perm || can(n.perm);
   const settings = mods.flatMap((m) => m.settings ?? []).filter(visible);
@@ -95,7 +104,7 @@ export function Layout() {
                 <MenuItem icon={KeyRound} onSelect={() => navigate("/account")}>Mon compte</MenuItem>
                 <MenuItem icon={Moon} onSelect={toggleTheme}>Thème clair / sombre</MenuItem>
                 <DropdownMenu.Separator className="my-1 h-px bg-border" />
-                <MenuItem icon={LogOut} onSelect={() => logout().then(() => navigate("/login", { state: { from: location.pathname } }))}>Se déconnecter</MenuItem>
+                <MenuItem icon={LogOut} onSelect={signOut}>Se déconnecter</MenuItem>
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>

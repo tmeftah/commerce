@@ -48,11 +48,12 @@ export function SimpleCrud<T extends { id: number }>({
   const form = useForm<any>(empty);
   useEffect(() => {
     if (editing) form.reset(editing === "new" ? { ...empty } : { ...editing });
+    else form.release();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editing]);
   const allInvalidate = [[path], ["/products/options"], ...invalidate];
   const save = useSave((b: any) => (editing && editing !== "new" ? api.put(`${path}/${editing.id}`, b) : api.post(path, b)), {
-    setErrors: form.setErrors,
+    form,
     invalidate: allInvalidate,
     success: "Enregistré",
     onSuccess: () => setEditing(null),

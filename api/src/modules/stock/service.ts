@@ -1,9 +1,11 @@
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { formatQty, type DocumentType } from "@app/shared";
 import { users } from "../../core/schema";
-import { getSetting, nextSequence } from "../../core/services";
+import { can } from "../../core/auth";
+import { assertFresh, assertPostingDate, getSetting, nextSequence, nextVersion } from "../../core/services";
 import { db, type Tx } from "../../db/client";
 import { conflict, notFound, validationError } from "../../lib/errors";
+import { assertNoBlock, listSome, raise, type ControlMode, type Issue } from "../issues";
 import { isModuleEnabled, type PurchaseDocumentEvent, type SalesDocumentEvent } from "../hooks";
 import { products, units, variants } from "../products/schema";
 import { bestCost } from "../products/service";
@@ -16,14 +18,14 @@ import type { OperationInput } from "./validation";
 /* ───────────────────────────── settings ───────────────────────────── */
 
 export interface StockSettings {
-  /** When false, validating a document that would make a quantity negative is refused. */
-  allowNegative: boolean;
+  /** Validating something that takes out more than there is in the warehouse. */
+  negativeStock: ControlMode;
   /** Invoices that do not come from a delivery note take the goods out of stock. */
   invoiceMovesStock: boolean;
   /** Supplier invoices that do not come from a receipt bring the goods into stock. */
   supplierInvoiceMovesStock: boolean;
 }
-export const DEFAULT_STOCK_SETTINGS: StockSettings = { allowNegative: true, invoiceMovesStock: true, supplierInvoiceMovesStock: true };
+export const DEFAULT_STOCK_SETTINGS: StockSettings = { negativeStock: "block", invoiceMovesStock: true, supplierInvoiceMovesStock: true };
 export const stockSettings = (tx: Tx = db) => getSetting<StockSettings>("stock", DEFAULT_STOCK_SETTINGS, tx);
 
 export const OPERATION_LABELS = {
@@ -82,16 +84,48 @@ export function currentCost(tx: Tx, variantId: number, productId?: number): numb
   return pid ? bestCost(variantId, pid, tx) : null;
 }
 
+/** Average cost before a receipt, when none is stored yet: what the stock on hand was entered at. */
+function costOnHand(tx: Tx, variantId: number): number | null {
+  const stored = tx.select({ c: stockCosts.avgCost }).from(stockCosts).where(eq(stockCosts.variantId, variantId)).get()?.c;
+  if (stored != null) return stored;
+  // not the supplier price: validating the receipt may just have changed it
+  const last = tx.select({ c: stockMovements.unitCost }).from(stockMovements).where(eq(stockMovements.variantId, variantId)).orderBy(desc(stockMovements.id)).limit(1).get()?.c;
+  return last ?? currentCost(tx, variantId);
+}
+
+const storeCost = (tx: Tx, variantId: number, avgCost: number) =>
+  tx.insert(stockCosts).values({ variantId, avgCost }).onConflictDoUpdate({ target: stockCosts.variantId, set: { avgCost, updatedAt: new Date() } }).run();
+
+/**
+ * Rebuilds the CMP from the movements, as if the cancelled receipts had never come in.
+ * Used after a cancellation: removing one receipt from an average can't be done on the average alone.
+ */
+function recomputeAverageCost(tx: Tx, variantId: number) {
+  const moves = tx.all<{ quantity: number; kind: MovementKind; unitCost: number | null; cancelled: number }>(sql`
+    select m.quantity, m.kind, m.unit_cost as unitCost,
+      (m.source_type = 'purchases' and exists (select 1 from purchase_documents d where d.id = m.source_id and d.status = 'cancelled')) as cancelled
+    from stock_movements m where m.variant_id = ${variantId} order by m.id`);
+  let onHand = 0;
+  let avg: number | null = null;
+  for (const m of moves) {
+    if (m.cancelled) continue;
+    if (m.kind === "receipt" && m.unitCost) {
+      const held = Math.max(0, onHand);
+      avg = avg == null ? m.unitCost : Math.round((held * avg + m.quantity * m.unitCost) / (held + m.quantity));
+    } else avg ??= m.unitCost || null;
+    onHand += m.quantity;
+  }
+  if (avg != null) storeCost(tx, variantId, avg);
+  else tx.delete(stockCosts).where(eq(stockCosts.variantId, variantId)).run();
+}
+
 /** CMP after receiving `qty` at `unitCost`: (stock × CMP + qty × cost) / (stock + qty). */
 function updateAverageCost(tx: Tx, variantId: number, qty: number, unitCost: number) {
   if (qty <= 0) return;
   const onHand = Math.max(0, tx.select({ q: sql<number>`coalesce(sum(${stockLevels.quantity}), 0)` }).from(stockLevels).where(eq(stockLevels.variantId, variantId)).get()!.q);
-  const prev = currentCost(tx, variantId) ?? unitCost;
+  const prev = costOnHand(tx, variantId) ?? unitCost;
   const avg = onHand + qty > 0 ? Math.round((onHand * prev + qty * unitCost) / (onHand + qty)) : unitCost;
-  tx.insert(stockCosts)
-    .values({ variantId, avgCost: avg })
-    .onConflictDoUpdate({ target: stockCosts.variantId, set: { avgCost: avg, updatedAt: new Date() } })
-    .run();
+  storeCost(tx, variantId, avg);
 }
 
 export function levelOf(tx: Tx, variantId: number, warehouseId: number): number {
@@ -105,10 +139,10 @@ function variantLabel(tx: Tx, variantId: number): string {
 
 /**
  * The only way quantities change: appends movements and updates the cached levels.
- * With `checkNegative`, refuses (when the settings forbid negative stock) if an outgoing
- * movement leaves a level below zero.
+ * With `check`, an outgoing movement that leaves a level below zero is reported to its `issues`,
+ * or refused right away when there is no such list (unless the user may override).
  */
-export function postMovements(tx: Tx, moves: MovementInput[], opts: { checkNegative?: boolean } = {}) {
+export function postMovements(tx: Tx, moves: MovementInput[], opts: { check?: { user: AuthUser | null; issues?: Issue[] } } = {}) {
   const touched = new Set<string>();
   for (const m of moves) {
     if (!m.quantity) continue;
@@ -121,13 +155,20 @@ export function postMovements(tx: Tx, moves: MovementInput[], opts: { checkNegat
       .run();
     if (m.quantity < 0) touched.add(`${m.variantId}:${m.warehouseId}`);
   }
-  if (opts.checkNegative && touched.size && !stockSettings(tx).allowNegative) {
-    const short = [...touched]
-      .map((k) => k.split(":").map(Number))
-      .filter(([v, w]) => levelOf(tx, v, w) < 0)
-      .map(([v, w]) => `${variantLabel(tx, v)} : il manque ${formatQty(-levelOf(tx, v, w))}`);
-    if (short.length) throw conflict(`Stock insuffisant — ${short.slice(0, 5).join(" · ")}${short.length > 5 ? ` · et ${short.length - 5} autre(s)` : ""}.`);
-  }
+  if (opts.check) reportShortages(tx, [...touched].map((k) => k.split(":").map(Number) as [number, number]), opts.check.user, opts.check.issues);
+}
+
+function reportShortages(tx: Tx, places: [variantId: number, warehouseId: number][], user: AuthUser | null, issues?: Issue[]) {
+  const mode = stockSettings(tx).negativeStock;
+  if (mode === "off") return;
+  const short = places
+    .map(([v, w]) => ({ v, level: levelOf(tx, v, w) }))
+    .filter((x) => x.level < 0)
+    .map((x) => `${variantLabel(tx, x.v)} : il manque ${formatQty(-x.level)}`);
+  if (!short.length) return;
+  const found = issues ?? [];
+  raise(found, mode, !user || can(user, "stock.negative.override"), `Stock insuffisant — ${listSome(short)}.`);
+  if (!issues) assertNoBlock(found);
 }
 
 /* ───────────────────────────── sales documents ───────────────────────────── */
@@ -179,7 +220,7 @@ export function documentMovesStock(type: DocumentType, ext: Record<string, unkno
  * Each unit of a line leaves the stock once, whichever of BL or facture comes first: the
  * quantity is capped by what is left on the top of the line's chain.
  */
-export function onSalesDocumentValidated(tx: Tx, doc: SalesDocumentEvent, user: AuthUser | null) {
+export function onSalesDocumentValidated(tx: Tx, doc: SalesDocumentEvent, user: AuthUser | null, issues: Issue[]) {
   if (!documentMovesStock(doc.type, doc.ext, tx)) return;
   const lines = tx
     .select({ id: salesDocumentLines.id, variantId: salesDocumentLines.variantId, quantity: salesDocumentLines.quantity, sourceLineId: salesDocumentLines.sourceLineId })
@@ -204,18 +245,12 @@ export function onSalesDocumentValidated(tx: Tx, doc: SalesDocumentEvent, user: 
     // posted one by one so the next line of the same chain sees it
     if (qty > 0) postMovements(tx, [{ ...base, variantId: l.variantId!, quantity: -qty, kind: "sale", sourceLineId: l.id }]);
   }
-  checkNegativeForDocument(tx, doc.id);
-}
-
-function checkNegativeForDocument(tx: Tx, docId: number) {
-  if (stockSettings(tx).allowNegative) return;
   const rows = tx
-    .select({ variantId: stockMovements.variantId, warehouseId: stockMovements.warehouseId })
+    .selectDistinct({ variantId: stockMovements.variantId, warehouseId: stockMovements.warehouseId })
     .from(stockMovements)
-    .where(and(eq(stockMovements.sourceType, "sales"), eq(stockMovements.sourceId, docId), eq(stockMovements.kind, "sale")))
+    .where(and(eq(stockMovements.sourceType, "sales"), eq(stockMovements.sourceId, doc.id), eq(stockMovements.kind, "sale")))
     .all();
-  const short = rows.filter((r) => levelOf(tx, r.variantId, r.warehouseId) < 0).map((r) => `${variantLabel(tx, r.variantId)} : il manque ${formatQty(-levelOf(tx, r.variantId, r.warehouseId))}`);
-  if (short.length) throw conflict(`Stock insuffisant — ${short.slice(0, 5).join(" · ")}${short.length > 5 ? ` · et ${short.length - 5} autre(s)` : ""}.`);
+  reportShortages(tx, rows.map((r) => [r.variantId, r.warehouseId]), user, issues);
 }
 
 /** Cancelling a document reverses whatever it moved. */
@@ -232,7 +267,7 @@ export function onSalesDocumentCancelled(tx: Tx, doc: SalesDocumentEvent, user: 
       kind: m.kind === "sale" ? ("sale_cancel" as const) : ("return_cancel" as const),
       sourceType: "sales" as const, sourceId: doc.id, sourceLineId: m.sourceLineId, reference: doc.number, userId: user?.id ?? null,
     })),
-    { checkNegative: true },
+    { check: { user } },
   );
 }
 
@@ -278,7 +313,7 @@ export function purchaseMovesStock(type: PurchaseDocumentEvent["type"], ext: Rec
  * supplier invoices do the same for what no receipt of the chain brought in; supplier credit
  * notes send goods back (unless "retour de marchandise" was unticked).
  */
-export function onPurchaseDocumentValidated(tx: Tx, doc: PurchaseDocumentEvent, user: AuthUser | null) {
+export function onPurchaseDocumentValidated(tx: Tx, doc: PurchaseDocumentEvent, user: AuthUser | null, issues: Issue[]) {
   if (!purchaseMovesStock(doc.type, doc.ext, tx)) return;
   const lines = tx
     .select({
@@ -296,7 +331,7 @@ export function onPurchaseDocumentValidated(tx: Tx, doc: PurchaseDocumentEvent, 
   const base = { date: doc.date, warehouseId, sourceType: "purchases" as const, sourceId: doc.id, reference: doc.number, userId: user?.id ?? null };
 
   if (doc.type === "credit_note") {
-    postMovements(tx, lines.map((l) => ({ ...base, variantId: l.variantId!, quantity: -Math.abs(l.quantity), kind: "purchase_return" as const, sourceLineId: l.id })), { checkNegative: true });
+    postMovements(tx, lines.map((l) => ({ ...base, variantId: l.variantId!, quantity: -Math.abs(l.quantity), kind: "purchase_return" as const, sourceLineId: l.id })), { check: { user, issues } });
     return;
   }
   for (const l of lines) {
@@ -305,12 +340,13 @@ export function onPurchaseDocumentValidated(tx: Tx, doc: PurchaseDocumentEvent, 
     const qty = Math.min(l.quantity, left);
     if (qty <= 0) continue;
     const unitCost = l.quantity ? Math.round(((l.net + l.fodecAmount) * 1000) / l.quantity) : 0;
-    updateAverageCost(tx, l.variantId!, qty, unitCost);
-    postMovements(tx, [{ ...base, variantId: l.variantId!, quantity: qty, kind: "receipt", sourceLineId: l.id, unitCost }]);
+    // no price on the receipt: the goods come in at the current average, which stays as it is
+    if (unitCost > 0) updateAverageCost(tx, l.variantId!, qty, unitCost);
+    postMovements(tx, [{ ...base, variantId: l.variantId!, quantity: qty, kind: "receipt", sourceLineId: l.id, unitCost: unitCost || costOnHand(tx, l.variantId!) }]);
   }
 }
 
-/** Cancelling a purchase document reverses its movements (the CMP is not recomputed). */
+/** Cancelling a purchase document reverses its movements and takes its receipts out of the CMP. */
 export function onPurchaseDocumentCancelled(tx: Tx, doc: PurchaseDocumentEvent, user: AuthUser | null) {
   const moved = tx
     .select()
@@ -324,8 +360,9 @@ export function onPurchaseDocumentCancelled(tx: Tx, doc: PurchaseDocumentEvent, 
       kind: m.kind === "receipt" ? ("receipt_cancel" as const) : ("purchase_return_cancel" as const),
       sourceType: "purchases" as const, sourceId: doc.id, sourceLineId: m.sourceLineId, reference: doc.number, userId: user?.id ?? null, unitCost: m.unitCost,
     })),
-    { checkNegative: true },
+    { check: { user } },
   );
+  for (const variantId of new Set(moved.filter((m) => m.kind === "receipt").map((m) => m.variantId))) recomputeAverageCost(tx, variantId);
 }
 
 /* ───────────────────────────── reservations ───────────────────────────── */
@@ -403,11 +440,12 @@ export function writeOperation(tx: Tx, input: OperationInput, userId: number | n
   };
   let id: number;
   if (existingId) {
-    const cur = tx.select({ status: stockOperations.status, type: stockOperations.type }).from(stockOperations).where(eq(stockOperations.id, existingId)).get();
+    const cur = tx.select({ status: stockOperations.status, type: stockOperations.type, updatedAt: stockOperations.updatedAt }).from(stockOperations).where(eq(stockOperations.id, existingId)).get();
     if (!cur) throw notFound("Opération introuvable.");
     if (cur.status !== "draft") throw conflict("Une opération validée ne peut plus être modifiée : faites un ajustement.");
     if (cur.type !== input.type) throw conflict("Le type d'une opération ne peut pas être changé.");
-    tx.update(stockOperations).set(row).where(eq(stockOperations.id, existingId)).run();
+    assertFresh(tx, "stock.operation", existingId, cur.updatedAt, input.updatedAt);
+    tx.update(stockOperations).set({ ...row, updatedAt: nextVersion(cur.updatedAt) }).where(eq(stockOperations.id, existingId)).run();
     tx.delete(stockOperationLines).where(eq(stockOperationLines.operationId, existingId)).run();
     id = existingId;
   } else {
@@ -420,10 +458,12 @@ export function writeOperation(tx: Tx, input: OperationInput, userId: number | n
 }
 
 /** Posts the operation's movements and gives it its number. */
-export function validateOperation(tx: Tx, id: number, user: AuthUser | null): string {
+export function validateOperation(tx: Tx, id: number, user: AuthUser | null, sentVersion?: string | null): string {
   const op = tx.select().from(stockOperations).where(eq(stockOperations.id, id)).get();
   if (!op) throw notFound("Opération introuvable.");
   if (op.status !== "draft") throw conflict("Cette opération est déjà validée.");
+  assertFresh(tx, "stock.operation", id, op.updatedAt, sentVersion);
+  assertPostingDate(op.date, tx);
   const lines = tx.select().from(stockOperationLines).where(eq(stockOperationLines.operationId, id)).orderBy(asc(stockOperationLines.position)).all();
   if (!lines.length && !(op.type === "count" && op.fullCount)) throw conflict("Ajoutez au moins une ligne avant de valider.");
   assertWarehouse(tx, op.warehouseId, "warehouseId");
@@ -434,7 +474,7 @@ export function validateOperation(tx: Tx, id: number, user: AuthUser | null): st
   const base = { date: op.date, sourceType: "operation" as const, sourceId: op.id, reference: number, userId: user?.id ?? null };
 
   if (op.type === "adjustment") {
-    postMovements(tx, lines.map((l) => ({ ...base, warehouseId: op.warehouseId, variantId: l.variantId, quantity: l.quantity, kind: "adjustment" as const, sourceLineId: l.id })), { checkNegative: true });
+    postMovements(tx, lines.map((l) => ({ ...base, warehouseId: op.warehouseId, variantId: l.variantId, quantity: l.quantity, kind: "adjustment" as const, sourceLineId: l.id })), { check: { user } });
   } else if (op.type === "transfer") {
     postMovements(
       tx,
@@ -442,7 +482,7 @@ export function validateOperation(tx: Tx, id: number, user: AuthUser | null): st
         { ...base, warehouseId: op.warehouseId, variantId: l.variantId, quantity: -l.quantity, kind: "transfer_out" as const, sourceLineId: l.id },
         { ...base, warehouseId: op.targetWarehouseId!, variantId: l.variantId, quantity: l.quantity, kind: "transfer_in" as const, sourceLineId: l.id },
       ]),
-      { checkNegative: true },
+      { check: { user } },
     );
   } else {
     // count: record what the system expected, post the difference

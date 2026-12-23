@@ -12,7 +12,7 @@ import type { ApiModule, AppEnv } from "../types";
 import {
   attributeValues, attributes, barcodes, brands, categories, priceLists, products, suppliers, taxRates, units, variants,
 } from "./schema";
-import { bestCost, defaultPriceListId, loadProduct, resolvePrice, saveProduct, searchWords, unitCosts } from "./service";
+import { bestCost, defaultPriceListId, loadProduct, resolvePrice, saveProduct, searchWords, unitCosts, variantUsage } from "./service";
 import { importInput, productInput, resolvePricesInput, unitCostsInput } from "./validation";
 import { getImportJob, jobView, startImportJob } from "./import";
 import { seedProducts, seedProductsDemo } from "./seed";
@@ -131,7 +131,9 @@ const itemsRoutes = new Hono<AppEnv>()
   })
   .delete("/:id", requirePerm(PP.archive), (c) => {
     const id = idParam(c);
-    // Hard delete only works when no document references the product; otherwise archive it.
+    // documents would lose the link to their article: once used, it can only be archived
+    const ids = db.select({ id: variants.id }).from(variants).where(eq(variants.productId, id)).all().map((v) => v.id);
+    if (variantUsage(ids)) throw conflict("Ce produit est utilisé dans des documents : archivez-le plutôt.");
     try {
       const r = db.delete(products).where(eq(products.id, id)).run();
       if (!r.changes) throw notFound();

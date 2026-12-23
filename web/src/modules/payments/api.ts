@@ -111,6 +111,8 @@ export interface BalanceRow {
 
 export interface PartySummary extends BalanceRow {
   exposure: number;
+  /** Delivered to the customer, not invoiced yet (TTC). */
+  unbilled: number;
   creditLimitMode: PaymentSettings["creditLimitMode"];
 }
 

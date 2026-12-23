@@ -8,6 +8,7 @@ import {
 } from "@app/shared";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { useValidationConfirm } from "@/lib/document-check";
 import { useForm, useSave } from "@/lib/form";
 import { useHotkey } from "@/lib/hotkeys";
 import { cn, formatDateTime, narrowStale, todayISO, useDebounced } from "@/lib/utils";
@@ -41,6 +42,8 @@ interface Header {
 
 type ValidateResult = PurchaseDocument & { pricesUpdated?: number };
 
+const loadKey = (d: PurchaseDocument) => `${d.id}:${d.status}:${d.updatedAt}`;
+
 export function PurchaseEditor() {
   const { id: idParam, type: typeSlug } = useParams();
   const id = idParam ? Number(idParam) : null;
@@ -55,19 +58,31 @@ export function PurchaseEditor() {
   const form = useForm<Header>({ supplierId: null, date: todayISO(), dueDate: null, supplierReference: "", notes: "", internalNotes: "", applyStamp: true, lines: [], ext: {} });
   const { values: v, set, errors } = form;
   const loadedFor = useRef<string | null>(null);
+  /** `updatedAt` of what is on screen: the server refuses to overwrite a more recent save. */
+  const version = useRef<string | null>(null);
+  const confirmValidation = useValidationConfirm();
 
   useEffect(() => {
-    if (!doc.data) return;
-    const k = `${doc.data.id}:${doc.data.status}:${doc.data.total}:${doc.data.lines.length}`;
-    if (loadedFor.current === k) return;
-    loadedFor.current = k;
     const d = doc.data;
+    if (!d || loadedFor.current === loadKey(d)) return;
+    // a save made by someone else and refetched meanwhile must not wipe what is being typed
+    if (form.dirty && loadedFor.current?.startsWith(`${d.id}:`)) return;
+    load(d);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc.data]);
+  const load = (d: PurchaseDocument) => {
+    loadedFor.current = loadKey(d);
+    version.current = d.updatedAt;
     form.reset({
       supplierId: d.supplierId, date: d.date, dueDate: d.dueDate, supplierReference: d.supplierReference ?? "", notes: d.notes ?? "", internalNotes: d.internalNotes ?? "",
       applyStamp: d.type !== "invoice" || d.stamp > 0, lines: d.lines.map((l) => ({ ...l, key: newKey() })), ext: d.ext ?? {},
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doc.data]);
+  };
+  /** Gives up the changes for the version someone else saved. */
+  const reload = async () => {
+    const r = await doc.refetch();
+    if (r.data) load(r.data);
+  };
 
   const supplier = useQuery({ queryKey: ["/purchases/suppliers", v.supplierId], queryFn: () => api.get<SupplierOption>(`/purchases/suppliers/${v.supplierId}`), enabled: !!v.supplierId });
 
@@ -86,7 +101,7 @@ export function PurchaseEditor() {
     type, supplierId: v.supplierId, date: v.date, dueDate: v.dueDate, supplierReference: v.supplierReference || null,
     notes: v.notes || null, internalNotes: v.internalNotes || null, applyStamp: v.applyStamp,
     lines: v.lines.map(({ key: _k, transformed: _t, id: _id, net: _n, ...l }) => l),
-    ext: v.ext,
+    ext: v.ext, updatedAt: id ? version.current : undefined,
   });
 
   const save = useSave(
@@ -98,10 +113,12 @@ export function PurchaseEditor() {
       return id ? api.put<PurchaseDocument>(`/purchases/documents/${id}`, payload()) : api.post<PurchaseDocument>("/purchases/documents", payload());
     },
     {
-      setErrors: form.setErrors,
+      form,
       invalidate: [["/purchases/documents"]],
       success: id ? "Document enregistré" : "Brouillon créé",
+      onStale: reload,
       onSuccess: (d) => {
+        version.current = d.updatedAt;
         qc.setQueryData(["/purchases/documents", d.id], d);
         loadedFor.current = null;
         if (!id) navigate(`/purchases/${d.id}`, { replace: true });
@@ -117,13 +134,18 @@ export function PurchaseEditor() {
     },
     {
       // receipts change stock levels, costs and supplier prices shown elsewhere
-      invalidate: [["/purchases/documents"], ["/products/lookup"], ["/stock/levels"]],
+      form: { setErrors: form.setErrors },
+      onStale: reload,
+      invalidate: [["/purchases/documents"], ["/products/lookup"], ["/stock/levels"], ["/products/costs"]],
       success: (d) => (d && "pricesUpdated" in d && d.pricesUpdated ? `Validé · ${d.pricesUpdated} prix fournisseur mis à jour` : ""),
       onSuccess: (d) => {
         loadedFor.current = null;
         if (d && "id" in d && d.id !== id) navigate(`/purchases/${d.id}`);
         else if (d && "id" in d) qc.setQueryData(["/purchases/documents", d.id], d);
-        else navigate(type ? `/purchases/t/${PURCHASE_SLUGS[type]}` : "/");
+        else {
+          form.release(); // draft deleted
+          navigate(type ? `/purchases/t/${PURCHASE_SLUGS[type]}` : "/");
+        }
       },
     },
   );
@@ -136,20 +158,15 @@ export function PurchaseEditor() {
       return;
     }
     const moves = type === "receipt" || type === "credit_note" || type === "invoice";
-    const ok = await confirm({
+    if (form.dirty && !(await save.mutateAsync().catch(() => null))) return;
+    const ok = await confirmValidation(`/purchases/documents/${id}`, {
       title: `Valider ${type === "order" || type === "invoice" ? "la" : "le"} ${PURCHASE_LABELS[type].one.toLowerCase()} ?`,
       message: `Un numéro définitif lui sera attribué et le document ne pourra plus être modifié.${moves ? " Le stock et le coût moyen seront mis à jour." : ""}`,
-      confirmLabel: "Valider",
     });
-    if (!ok) return;
-    if (form.dirty) await save.mutateAsync();
-    action.mutate({ kind: "validate" });
+    if (ok) action.mutate({ kind: "validate", body: { updatedAt: version.current } });
   };
 
-  const back = async () => {
-    if (form.dirty && editable && !(await confirm({ title: "Quitter sans enregistrer ?", danger: true, confirmLabel: "Quitter" }))) return;
-    navigate(type ? `/purchases/t/${PURCHASE_SLUGS[type]}` : "/");
-  };
+  const back = () => navigate(type ? `/purchases/t/${PURCHASE_SLUGS[type]}` : "/");
 
   useHotkey(["mod+s"], () => editable && save.mutate(), { inInputs: true });
   useHotkey("escape", back);
@@ -322,7 +339,7 @@ export function PurchaseEditor() {
                   <input type="date" className={inputClass} value={v.date} onChange={(e) => set("date", e.target.value)} />
                 </Field>
                 {flow?.hasDueDate ? (
-                  <Field label={flow.dueDateLabel} hint={type === "invoice" && !v.dueDate ? "Calculée selon le fournisseur" : undefined}>
+                  <Field label={flow.dueDateLabel} error={errors.dueDate} hint={type === "invoice" && !v.dueDate ? "Calculée selon le fournisseur" : undefined}>
                     <input type="date" className={inputClass} value={v.dueDate ?? ""} onChange={(e) => set("dueDate", e.target.value || null)} />
                   </Field>
                 ) : <div />}

@@ -3,17 +3,18 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { DOCUMENT_LABELS, DOCUMENT_TYPES, normalizeSearch, type DocumentType } from "@app/shared";
 import { can, requirePerm } from "../../core/auth";
-import { audit, setSetting } from "../../core/services";
+import { assertOpenPeriod, audit, DEFAULT_COMPANY, getSetting, setSetting } from "../../core/services";
 import { db, type Tx } from "../../db/client";
 import { crud } from "../../lib/crud";
 import { conflict, forbidden, notFound } from "../../lib/errors";
-import { body, idParam, localToday, pageQuery, paged, zInt, zStr } from "../../lib/http";
+import { body, idParam, localToday, pageQuery, paged, sentVersion, zInt, zStr } from "../../lib/http";
 import { searchWords } from "../products/service";
 import { enrichRows, runHook, type SalesDocumentEvent } from "../hooks";
+import { assertNoBlock, previewIssues, zControlMode, type Issue } from "../issues";
 import type { ApiModule, AppEnv, AuthUser, PermissionDef } from "../types";
 import { customers, salesDocumentLines, salesDocuments } from "./schema";
 import { seedSales, seedSalesDemo } from "./seed";
-import { convertDocuments, DEFAULT_SALES_SETTINGS, loadDocument, salesSettings, validateDocument, writeDocument } from "./service";
+import { checkSalesRules, convertDocuments, DEFAULT_SALES_SETTINGS, loadDocument, salesSettings, validateDocument, writeDocument } from "./service";
 import { convertInput, customerInput, documentInput } from "./validation";
 
 type DocAction = "view" | "edit" | "validate";
@@ -23,6 +24,9 @@ export const SP = {
   customersManage: "sales.customers.manage",
   cancel: "sales.documents.cancel",
   override: "sales.prices.override",
+  belowCost: "sales.prices.belowcost",
+  free: "sales.prices.free",
+  backdate: "sales.documents.backdate",
   settings: "sales.settings.manage",
 };
 
@@ -47,6 +51,17 @@ function getDoc(id: number) {
   const d = db.select({ id: salesDocuments.id, type: salesDocuments.type, status: salesDocuments.status, number: salesDocuments.number }).from(salesDocuments).where(eq(salesDocuments.id, id)).get();
   if (!d) throw notFound("Document introuvable.");
   return d;
+}
+
+/** Numbers the draft and applies every rule and side effect; what needs attention goes to `issues`. */
+function runValidation(tx: Tx, d: { id: number; type: DocumentType }, user: AuthUser, issues: Issue[], version: string | null) {
+  if ((d.type === "invoice" || d.type === "credit_note") && !getSetting("company", DEFAULT_COMPANY, tx).matriculeFiscal.trim()) {
+    issues.push({ level: "block", message: "Le matricule fiscal de votre société est vide : renseignez-le dans Paramètres → Société avant de facturer." });
+  }
+  checkSalesRules(tx, d.id, user, issues);
+  const number = validateDocument(tx, d.id, user.id, version);
+  runHook("sales.document.validated", tx, documentEvent(tx, d.id), user, issues);
+  return number;
 }
 
 /* ───────────────────────────── documents ───────────────────────────── */
@@ -130,14 +145,23 @@ const documentsRoutes = new Hono<AppEnv>()
     audit(user, "delete", "sales.document", d.id, docLabel(d.type, null, d.id));
     return c.json({ ok: true });
   })
-  .post("/:id/validate", (c) => {
+  /** What validating would raise: refusals and warnings, without changing anything. */
+  .get("/:id/check", (c) => {
     const user = c.get("user");
     const d = getDoc(idParam(c));
     assertDoc(user, d.type, "validate");
+    return c.json({ issues: previewIssues((tx, issues) => runValidation(tx, d, user, issues, null)) });
+  })
+  .post("/:id/validate", async (c) => {
+    const user = c.get("user");
+    const d = getDoc(idParam(c));
+    assertDoc(user, d.type, "validate");
+    const version = await sentVersion(c);
     const number = db.transaction((tx) => {
-      const n = validateDocument(tx, d.id, user.id);
-      runHook("sales.document.validated", tx, documentEvent(tx, d.id), user);
-      audit(user, "validate", "sales.document", d.id, docLabel(d.type, n, d.id), undefined, tx);
+      const issues: Issue[] = [];
+      const n = runValidation(tx, d, user, issues, version);
+      assertNoBlock(issues);
+      audit(user, "validate", "sales.document", d.id, docLabel(d.type, n, d.id), issues.length ? { warnings: issues.map((i) => i.message) } : undefined, tx);
       return n;
     });
     return c.json({ ...loadDocument(d.id), number });
@@ -155,6 +179,7 @@ const documentsRoutes = new Hono<AppEnv>()
       .get()!.n;
     if (active) throw conflict("Des documents ont été générés à partir de celui-ci : annulez-les d'abord.");
     db.transaction((tx) => {
+      assertOpenPeriod(documentEvent(tx, d.id).date, tx);
       tx.update(salesDocuments).set({ status: "cancelled", cancelledAt: new Date(), cancelReason: reason }).where(eq(salesDocuments.id, d.id)).run();
       runHook("sales.document.cancelled", tx, documentEvent(tx, d.id), user);
       audit(user, "cancel", "sales.document", d.id, docLabel(d.type, d.number, d.id), { reason }, tx);
@@ -242,6 +267,8 @@ const settingsInput = z.object({
   prefixes: z.object(Object.fromEntries(DOCUMENT_TYPES.map((t) => [t, z.string().trim().max(10)])) as Record<DocumentType, z.ZodString>),
   footer: z.string().max(2000).default(""),
   invoiceTerms: z.string().max(2000).default(""),
+  belowCostMode: zControlMode.default("block"),
+  freeMode: zControlMode.default("block"),
 });
 
 function stats(user: AuthUser) {
@@ -307,6 +334,9 @@ export const salesModule: ApiModule = {
     ...docPermissions,
     { key: SP.cancel, label: "Annuler un document validé", group: "Contrôle" },
     { key: SP.override, label: "Modifier prix, remises et TVA sur les lignes", group: "Contrôle" },
+    { key: SP.belowCost, label: "Valider une vente sous le prix de revient", group: "Contrôle" },
+    { key: SP.free, label: "Valider un article à prix 0 ou remisé à 100 %", group: "Contrôle" },
+    { key: SP.backdate, label: "Valider une facture datée avant la dernière facture", group: "Contrôle" },
     { key: SP.settings, label: "Paramètres des ventes (timbre, FODEC, numérotation)", group: "Contrôle" },
   ],
   routes: () =>
@@ -321,6 +351,9 @@ export const salesModule: ApiModule = {
         return c.json(salesSettings());
       })
       .get("/stats", (c) => c.json(stats(c.get("user")))),
+  hooks: {
+    "products.usage": (tx, variantIds) => tx.select({ n: count() }).from(salesDocumentLines).where(inArray(salesDocumentLines.variantId, variantIds)).get()!.n,
+  },
   search: (database, q, user) => {
     const hits = [];
     if (can(user, SP.customersView) || can(user, SP.customersManage)) {

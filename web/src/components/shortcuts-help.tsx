@@ -26,6 +26,8 @@ const DOCUMENT: [string, string][] = [
   ["mod+backspace", "Supprimer la ligne courante"],
   ["alt+arrowup", "Remonter la ligne"],
   ["mod+p", "Imprimer"],
+  ["e", "Encaisser / régler la facture"],
+  ["i", "Utiliser un avoir sur la facture"],
 ];
 
 export function ShortcutsHelp() {

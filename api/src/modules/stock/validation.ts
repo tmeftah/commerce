@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { zControlMode } from "../issues";
 import { zDate, zId, zOptId, zOptStr, zStr } from "../../lib/http";
 
 export const operationInput = z.object({
@@ -9,6 +10,7 @@ export const operationInput = z.object({
   reason: zOptStr(200),
   notes: zOptStr(5000),
   fullCount: z.boolean().default(false),
+  updatedAt: z.string().max(40).nullish(),
   lines: z
     .array(z.object({ variantId: zId, quantity: z.number().int() }))
     .max(5000)
@@ -25,7 +27,7 @@ export const warehouseInput = z.object({
 });
 
 export const settingsInput = z.object({
-  allowNegative: z.boolean(),
+  negativeStock: zControlMode.default("block"),
   invoiceMovesStock: z.boolean(),
   supplierInvoiceMovesStock: z.boolean().default(true),
 });

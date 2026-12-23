@@ -9,6 +9,8 @@ export const users = sqliteTable("users", {
   passwordHash: text("password_hash").notNull(),
   isActive: bool("is_active").notNull().default(true),
   isSuperadmin: bool("is_superadmin").notNull().default(false),
+  /** Still on the default password of the installation: nothing else works until it is changed. */
+  mustChangePassword: bool("must_change_password").notNull().default(false),
   lastLoginAt: integer("last_login_at", { mode: "timestamp_ms" }),
   ...timestamps(),
 });

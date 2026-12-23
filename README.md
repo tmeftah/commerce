@@ -26,11 +26,21 @@ Without Docker: `make install`, then `npm -w api run dev` and `npm -w web run de
 make prod         # creates .env from .env.example if missing, builds, starts on :8080
 ```
 
-**Before the first start, edit `.env`:** set `ADMIN_PASSWORD`, and set `COOKIE_SECURE=true`
-when the app is served over HTTPS.
+**Before going live:**
+1. In `.env`, set `ADMIN_PASSWORD`. An account still on a default password must choose another one
+   at its next login.
+2. In *Paramètres → Société*, enter the matricule fiscal. Invoices and credit notes can't be
+   validated without it.
+3. In `.env`, set `BACKUP_COPY_PATH` to a folder on another disk or a network share.
+4. Production runs behind Traefik, which handles HTTPS: route the domain to the app container's
+   port 3000 and set `COOKIE_SECURE=true` in `.env`. `APP_PORT` is also published on
+   the host, and Docker ports usually bypass `ufw`: set `APP_PORT=127.0.0.1:8080` so the app can't be
+   reached without HTTPS. Traefik must then reach the app over a shared Docker network, or run on
+   the host itself.
 
-One container serves the API and the built web app. A second container runs a backup
-every `BACKUP_INTERVAL_HOURS` and keeps the newest `BACKUP_KEEP` files. Data lives on
+One container serves the API and the built web app. A second container runs a backup at startup
+(unless a recent one exists), then every `BACKUP_INTERVAL_HOURS`, and keeps the newest
+`BACKUP_KEEP` files. Data lives on
 the host in `./data` (the SQLite DB) and `./backups`. Migrations run automatically on start.
 
 | `.env` | Default | |
@@ -38,9 +48,10 @@ the host in `./data` (the SQLite DB) and `./backups`. Migrations run automatical
 | `APP_PORT` | 8080 | Host port |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | admin / change-me-now | Superadmin, created on first start only |
 | `MODULES` | all | Comma-separated module ids to enable, e.g. `core,products` |
-| `COOKIE_SECURE` | false | `true` behind HTTPS |
+| `COOKIE_SECURE` | false | `true` behind HTTPS (Traefik) |
 | `SESSION_DAYS` | 14 | Session lifetime |
 | `BACKUP_INTERVAL_HOURS` / `BACKUP_KEEP` | 24 / 30 | Automatic backups |
+| `BACKUP_COPY_PATH` | | Second folder that receives a copy of each automatic backup |
 | `TZ` | Africa/Tunis | Document dates and numbering use local time |
 
 ## Make targets
@@ -83,6 +94,21 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
   - The total is printed in words.
   - Numbering is gap-free per type and year (`FA26-00001`): a number is assigned only on validation.
 
+### Controls shared by all modules
+
+- **Block, warn or ignore.** Sales at a loss, free lines and negative stock each have a mode in the
+  settings: block (default), warn, or nothing. When blocked, a user with the matching override
+  permission gets a warning and can confirm.
+- **Check before validation.** `GET /api/sales|purchases/documents/:id/check` runs the validation and
+  rolls it back. The confirmation dialog lists what it found.
+- **Dates.** Posting dates can't be in the future. *Paramètres → Société → Clôture de période*
+  closes everything up to a date: no document, payment or stock movement of that period can be
+  validated or cancelled.
+- **Two users on one draft.** Saving or validating a version that someone else has changed since is
+  refused (409, code `stale`), and the screen offers « Recharger ».
+- **Unsaved work.** Leaving a changed form (menu, `Ctrl K`, `g` shortcuts, closing the tab) asks first.
+  When the session expires, a dialog asks for the password and the form keeps what was typed.
+
 ### Products
 
 - A product has one or more variants. Each variant has a SKU and barcodes.
@@ -110,8 +136,9 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
   - on sales documents, a line whose net HT (after discount) is below quantity × cost is flagged,
     and the totals show how many lines are below cost and the estimated loss. Credit notes are
     not checked.
-  These are warnings only: nothing is blocked. Users without `products.costs.view` see none of
-  them.
+  These on-screen warnings are hidden from users without `products.costs.view`. Validation applies
+  the loss control to everyone (see *Sales documents*).
+- Products and variants used by a document or a stock movement can't be deleted, only archived.
 
 #### Importing products (CSV or Excel)
 
@@ -167,6 +194,15 @@ Rules:
 - Each line keeps `sourceLineId`. A source can be transformed partially, and later
   conversions only carry what is left for that target type. A carried line can never
   exceed the remaining quantity: the API checks this when saving and again when validating.
+- **Each unit is billed once**, whichever path is taken (devis → facture, BC → facture,
+  BC → BL → facture). The same applies to purchases. `ChainQuota` in `api/src/lib/chain.ts`
+  computes what is left along the whole chain.
+- A credit note can't exceed what is left to credit on its invoice. Quantities are always positive:
+  returns go through a credit note.
+- **Checks on validation:**
+  - selling at a loss: `sales.prices.belowcost` overrides the block
+  - price 0 or 100 % discount: `sales.prices.free`
+  - an invoice dated before the last validated one: `sales.documents.backdate`
 - Validated documents are immutable. Cancelling requires that no active document was
   derived from it.
 - Without `sales.prices.override`, the server recomputes price, tax and discount from
@@ -174,6 +210,7 @@ Rules:
 - **Changing the price list re-prices the lines.** This happens when the « Liste de prix » field
   changes, or when a new customer brings another list. Each catalogue line gets its price in the new
   list at its own quantity; free-text lines keep theirs.
+- **Changing the quantity applies the quantity breaks** of the list. A price typed by hand is kept.
 - **Changing the customer applies their terms** to the catalogue lines already entered: their price
   list (when it differs) and their discount.
 - In both cases a toast says what changed (prices, discounts, articles without a price in the list)
@@ -203,8 +240,8 @@ Rules:
   - transfer between two warehouses
   - inventory count: counted quantities replace the expected ones. A *full* count also sets
     every uncounted article of the warehouse to zero.
-- Negative stock is allowed by default. When it is disabled, validations that would go below
-  zero are refused.
+- Negative stock is blocked by default: validations that would go below zero are refused, except for
+  `stock.negative.override`. *Paramètres → Stock* can change this to a warning or allow it.
 - Reorder thresholds per article and warehouse, with a "Sous le seuil" view.
 - **Purchase documents move stock when validated** (with the Purchases module):
   - a receipt (bon de réception) brings the goods in
@@ -215,7 +252,9 @@ Rules:
   - The CMP is company-wide (all warehouses).
   - Each receipt updates it at the line's actual cost: net HT after discount, plus FODEC, per unit.
   - Articles never received fall back to the reference purchase cost.
-  - Cancelling a receipt reverses the quantities but does not recompute the CMP.
+  - Cancelling a receipt reverses the quantities and recomputes the CMP without it. The supplier
+    price it wrote is not restored.
+  - A receipt at price 0 leaves the CMP unchanged, and validation warns about it.
 - Only products of type "Article stocké" are tracked; services and consumables are not.
 
 ### Purchases
@@ -232,7 +271,8 @@ Rules:
   article's supplier record, and adds the supplier to the article if it wasn't one yet.
   *Paramètres → Achats* can turn this off.
 - **Supplier invoices:**
-  - need the supplier's invoice number before validation
+  - need the supplier's invoice number before validation; the same number can't be used twice for
+    one supplier in a year
   - carry the timbre fiscal by default (can be unticked per invoice)
   - get a due date from the supplier's payment terms
 - **Replenishment.** *État du stock → Réapprovisionner* creates one draft order per supplier.
@@ -254,7 +294,9 @@ Rules:
   `Space` in a row fills it). What isn't allocated stays on the account as an advance and can be
   allocated later. An invoice can't be cancelled while active payments are allocated to it.
 - **Credit notes** made from an invoice are imputed to it when validated; cancelling the credit
-  note gives the invoice its amount back.
+  note gives the invoice its amount back. What is left of a credit note can be used on another
+  invoice of the same party (`i` on that invoice), and removed again.
+- **Duplicate cheques.** Recording a cheque that already exists asks for confirmation.
 - **Cheques and traites** go through the portfolio (*Effets*):
   - en portefeuille → remis en banque (bordereau de remise `RB`, printed) → encaissé
   - an impayé no longer settles anything, so its invoices are due again; it can be presented again
@@ -268,7 +310,7 @@ Rules:
   - overdue amounts by age (1–30, 31–60, 61–90, > 90 days)
   - *relevé de compte* with opening balance, running balance and print
 - **Credit limit.** The customer's limit (customer form) is compared with their exposure (balance +
-  effects not cashed + the document). *Paramètres → Règlements* chooses: nothing, a warning in the
+  effects not cashed + goods delivered but not invoiced + the document). *Paramètres → Règlements* chooses: nothing, a warning in the
   sales document, or blocking validation of orders, deliveries and invoices
   (`payments.credit.override` lets someone through).
 - **In other screens** (without importing sales or purchases code): payment state next to invoice
@@ -300,6 +342,7 @@ Modules never import each other's internals. They meet through two extension poi
     inside the transaction, so throwing refuses the action
   - `products.lookup`: adds fields to line-entry search results
   - `products.costs`: gives the actual unit cost (CMP) of articles
+  - `products.usage`: tells which articles are in use, so they can't be deleted
   - `sales.documents.list` and `purchases.documents.list`: add fields to document list rows
   Stock handles the document hooks, adds stock to lookups and gives the CMP; purchases adds supplier terms to lookups;
   payments imputes credit notes, guards cancellations, checks credit limits and adds payment state to lists.
@@ -327,6 +370,7 @@ Press `?` in the app for the full list.
 | `g` then `a r` | Go to purchase orders, receipts |
 | `g` then `e t b` | Go to encaissements, effets (cheques and traites), customer balances |
 | `e` | On a validated invoice or a statement: record a payment. `l` on a payment: change its lettrage |
+| `i` | On a validated invoice: use an available credit note |
 | `/` | Search the current list |
 | `n` | New item |
 | `↑ ↓` or `j k`, `Enter` | Move in lists, open |
@@ -352,7 +396,12 @@ In document lines (sales and purchase documents, stock operations):
 make test   # shared maths (vitest) + API integration tests on a throwaway SQLite DB
 ```
 
-The API tests (`api/src/api.test.ts`) exercise the real app:
+`api/src/controls.test.ts` covers the business controls: double billing, sales at a loss or free,
+credit-note limits, dates and closing, concurrent edits, credit notes used on other invoices, credit
+limit, duplicate cheques and supplier invoices, CMP after a cancellation, deletion of used products,
+default passwords and backup copies.
+
+`api/src/api.test.ts` exercises the rest of the app:
 - authentication and the CSRF guard
 - variant search
 - the quote → partial delivery → invoice flow with remaining quantities

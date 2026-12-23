@@ -7,6 +7,7 @@ export interface AuthUser {
   username: string;
   name: string;
   isSuperadmin: boolean;
+  mustChangePassword: boolean;
   permissions: Set<string>;
   sessionId: string;
 }

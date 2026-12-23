@@ -1,15 +1,17 @@
 import { Link, useNavigate } from "react-router";
-import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Plus } from "lucide-react";
-import { formatAmount, INSTRUMENT_METHODS, PAYMENT_METHOD_LABELS, type SettlementState } from "@app/shared";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, Link2, Plus, X } from "lucide-react";
+import { formatAmount, INSTRUMENT_METHODS, NORMAL_DIRECTION, PAYMENT_METHOD_LABELS, type SettlementState } from "@app/shared";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { useSave } from "@/lib/form";
 import { useHotkey } from "@/lib/hotkeys";
 import { cn, formatDate } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/ui/dialog";
 import { Card } from "@/components/ui/misc";
 import type { SlotProps } from "@/modules/slots";
-import { KIND_SLUGS, MODULE_KIND, payPerm, viewPerms, type DocumentSettlement, type PartySummary } from "./api";
+import { invalidateMoney, KIND_SLUGS, MODULE_KIND, payPerm, viewPerms, type DocumentSettlement, type OpenDocument, type PartySummary } from "./api";
 import { InstrumentBadge, SettlementBadge } from "./components";
 
 /** Payment state next to the status in sales / purchase lists (invoices and credit notes). */
@@ -32,10 +34,28 @@ export function DocumentPayments({ module, documentId, type, status }: SlotProps
     enabled: relevant,
   });
   const s = q.data;
+  const canEdit = can(payPerm(kind, "edit"));
   const canPay = can(payPerm(kind, "edit")) && !!s && s.remaining > 0;
   const refund = type === "credit_note";
   const go = () => s && navigate(`/payments/new/${KIND_SLUGS[kind]}?partyId=${s.partyId}&documentId=${documentId}${refund ? "&refund=1" : ""}`);
   useHotkey("e", go, { enabled: canPay });
+
+  // the other side of an imputation: open credit notes for an invoice, open invoices for a credit note
+  const qc = useQueryClient();
+  const confirm = useConfirm();
+  const normal = NORMAL_DIRECTION[kind];
+  const open = useQuery({
+    queryKey: ["/payments/open", kind, s?.partyId, "impute", type],
+    queryFn: () => api.get<{ items: OpenDocument[] }>(`/payments/open/${kind}/${s!.partyId}`, { direction: refund ? normal : normal === "in" ? "out" : "in" }),
+    enabled: canPay,
+  });
+  const usable = canPay ? (open.data?.items ?? []).slice(0, 5) : [];
+  const impute = useSave(
+    (other: OpenDocument) => api.post<{ amount: number }>("/payments/imputations", { kind, creditNoteId: refund ? documentId : other.id, invoiceId: refund ? other.id : documentId }),
+    { success: (r) => `${formatAmount(r.amount)} DT imputés`, onSuccess: () => invalidateMoney(qc) },
+  );
+  const undo = useSave((allocationId: number) => api.del(`/payments/imputations/${allocationId}`), { success: "Imputation retirée", onSuccess: () => invalidateMoney(qc) });
+  useHotkey("i", () => usable[0] && !impute.isPending && impute.mutate(usable[0]), { enabled: usable.length > 0 });
   if (!relevant || !s) return null;
 
   const actionLabel = refund ? "Rembourser" : kind === "customer" ? "Encaisser" : "Régler";
@@ -67,7 +87,18 @@ export function DocumentPayments({ module, documentId, type, status }: SlotProps
                     <td className="px-2 text-fg-muted">{a.credit!.type === "credit_note" ? "Avoir imputé" : "Imputé sur la facture"}</td>
                   </>
                 )}
-                <td className="w-[120px] px-4 text-right font-medium tnum">{formatAmount(a.amount)}</td>
+                <td className="w-[150px] px-4 text-right font-medium tnum">
+                  {a.credit && canEdit && (
+                    <button
+                      className="mr-2 rounded p-0.5 align-middle text-fg-subtle hover:bg-hover hover:text-fg"
+                      title="Retirer cette imputation"
+                      onClick={async () => (await confirm({ title: "Retirer cette imputation ?", message: "L'avoir redevient disponible et la facture reste à régler d'autant.", confirmLabel: "Retirer" })) !== false && undo.mutate(a.id)}
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
+                  {formatAmount(a.amount)}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -75,6 +106,18 @@ export function DocumentPayments({ module, documentId, type, status }: SlotProps
       ) : (
         <div className="px-4 py-3 text-[12.5px] text-fg-subtle">{refund ? "Ni remboursé ni imputé." : "Aucun règlement."}</div>
       )}
+      {usable.map((o, i) => (
+        <div key={o.id} className="flex items-center gap-3 border-t border-border/70 px-4 py-1.5 text-[12.5px] text-fg-muted">
+          <span>
+            {refund ? "Facture à régler" : "Avoir disponible"} <Link to={`/${module}/${o.id}`} className="font-mono text-[12px] text-fg hover:underline">{o.number}</Link>
+            <span className="ml-2 tnum">{formatDate(o.date)}</span>
+          </span>
+          <span className="ml-auto tnum">{formatAmount(o.remaining)}</span>
+          <Button size="sm" variant="secondary" icon={<Link2 size={12} />} loading={impute.isPending} onClick={() => impute.mutate(o)} shortcut={i === 0 ? "i" : undefined}>
+            {refund ? "Imputer dessus" : "Utiliser l'avoir"}
+          </Button>
+        </div>
+      ))}
       <div className="flex justify-between border-t border-border bg-subtle/50 px-4 py-2 text-[12.5px] rounded-b-lg">
         <span className="text-fg-muted">{refund ? "Reste à rembourser ou imputer" : "Reste à payer"}</span>
         <span className={cn("tnum font-semibold", s.state === "overdue" && "text-danger")}>{formatAmount(s.remaining)}</span>
@@ -92,7 +135,7 @@ export function CustomerExposure({ customerId, total, editable }: SlotProps["sal
     retry: false,
   });
   const s = q.data;
-  if (!s || (!s.balance && !s.pending && s.creditLimit == null)) return null;
+  if (!s || (!s.balance && !s.pending && !s.unbilled && s.creditLimit == null)) return null;
   const after = s.exposure + (editable ? total : 0);
   const over = s.creditLimit != null && s.creditLimitMode !== "off" && after > s.creditLimit;
   return (
@@ -101,6 +144,7 @@ export function CustomerExposure({ customerId, total, editable }: SlotProps["sal
       <span>Solde : <span className="tnum font-medium">{formatAmount(s.balance)}</span></span>
       {s.overdue > 0 && <span>dont échu : <span className="tnum font-medium text-danger">{formatAmount(s.overdue)}</span></span>}
       {s.pending > 0 && <span>Effets : <span className="tnum">{formatAmount(s.pending)}</span></span>}
+      {s.unbilled > 0 && <span>BL non facturés : <span className="tnum">{formatAmount(s.unbilled)}</span></span>}
       {s.creditLimit != null && <span>Plafond : <span className="tnum">{formatAmount(s.creditLimit)}</span>{over && " — dépassé avec ce document"}</span>}
     </div>
   );

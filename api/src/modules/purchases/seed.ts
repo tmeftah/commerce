@@ -29,7 +29,7 @@ export function seedPurchasesDemo(db: DB) {
       null,
     );
     validatePurchase(tx, order, null);
-    runHook("purchases.document.validated", tx, event(tx, order), null);
+    runHook("purchases.document.validated", tx, event(tx, order), null, []);
     // first delivery from the supplier: 12 of the 20 hammers, all the drills
     const receipt = convertPurchases(tx, [order], "receipt", date, null);
     const lines = tx.select().from(purchaseDocumentLines).where(eq(purchaseDocumentLines.documentId, receipt)).orderBy(purchaseDocumentLines.position).all();
@@ -43,7 +43,7 @@ export function seedPurchasesDemo(db: DB) {
       receipt,
     );
     validatePurchase(tx, receipt, null);
-    runHook("purchases.document.validated", tx, event(tx, receipt), null);
+    runHook("purchases.document.validated", tx, event(tx, receipt), null, []);
 
     writePurchase(
       tx,

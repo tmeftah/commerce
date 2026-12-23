@@ -38,6 +38,8 @@ const HELP: Record<OperationType, string> = {
   count: "Saisissez ou scannez les quantités comptées. À la validation, les écarts avec le stock théorique sont enregistrés.",
 };
 
+const loadKey = (d: StockOperation) => `${d.id}:${d.status}:${d.updatedAt}`;
+
 export function OperationEditor() {
   const { id: idParam, type: typeParam } = useParams();
   const id = idParam ? Number(idParam) : null;
@@ -53,25 +55,39 @@ export function OperationEditor() {
   const form = useForm<OpForm>({ date: todayISO(), warehouseId: defaultWh, targetWarehouseId: null, reason: "", notes: "", fullCount: false, lines: [] });
   const { values: v, set, errors } = form;
   const loadedFor = useRef<string | null>(null);
+  /** `updatedAt` of what is on screen: the server refuses to overwrite a more recent save. */
+  const version = useRef<string | null>(null);
 
   // new operation: default warehouse once known, without overwriting a choice already made
   useEffect(() => {
-    if (!id && defaultWh) form.setValues((f) => (f.warehouseId ? f : { ...f, warehouseId: defaultWh }));
+    if (id || !defaultWh || v.warehouseId) return;
+    const touched = form.dirty;
+    form.setValues((f) => ({ ...f, warehouseId: defaultWh }));
+    form.setDirty(touched); // a default is not a change
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, defaultWh]);
 
   useEffect(() => {
     const d = op.data;
-    if (!d) return;
-    const k = `${d.id}:${d.status}:${d.lines.length}:${d.createdAt}`;
-    if (loadedFor.current === k) return;
-    loadedFor.current = k;
+    if (!d || loadedFor.current === loadKey(d)) return;
+    // a save made by someone else and refetched meanwhile must not wipe what is being typed
+    if (form.dirty && loadedFor.current?.startsWith(`${d.id}:`)) return;
+    load(d);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [op.data]);
+  const load = (d: StockOperation) => {
+    loadedFor.current = loadKey(d);
+    version.current = d.updatedAt;
     form.reset({
       date: d.date, warehouseId: d.warehouseId, targetWarehouseId: d.targetWarehouseId, reason: d.reason ?? "", notes: d.notes ?? "",
       fullCount: d.fullCount, lines: d.lines.map((l) => ({ ...l, key: newKey() })),
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [op.data]);
+  };
+  /** Gives up the changes for the version someone else saved. */
+  const reload = async () => {
+    const r = await op.refetch();
+    if (r.data) load(r.data);
+  };
 
   const status = id ? op.data?.status : "draft";
   const editable = !!type && status === "draft" && can(editPerm(type));
@@ -91,14 +107,17 @@ export function OperationEditor() {
   const payload = () => ({
     type, date: v.date, warehouseId: v.warehouseId, targetWarehouseId: v.targetWarehouseId, reason: v.reason || null, notes: v.notes || null,
     fullCount: v.fullCount, lines: v.lines.map((l) => ({ variantId: l.variantId, quantity: l.quantity })),
+    updatedAt: id ? version.current : undefined,
   });
   const save = useSave(
     (_: void) => (id ? api.put<StockOperation>(`/stock/operations/${id}`, payload()) : api.post<StockOperation>("/stock/operations", payload())),
     {
-      setErrors: form.setErrors,
+      form,
       invalidate: [["/stock/operations"]],
       success: id ? "Opération enregistrée" : "Brouillon créé",
+      onStale: reload,
       onSuccess: (d) => {
+        version.current = d.updatedAt;
         qc.setQueryData(["/stock/operations", d.id], d);
         loadedFor.current = null;
         if (!id) navigate(`/stock/operations/${d.id}`, { replace: true });
@@ -106,15 +125,19 @@ export function OperationEditor() {
     },
   );
   const action = useSave(
-    async (kind: "validate" | "delete") => (kind === "delete" ? api.del(`/stock/operations/${id}`) : api.post<StockOperation>(`/stock/operations/${id}/validate`)),
+    async (kind: "validate" | "delete") => (kind === "delete" ? api.del(`/stock/operations/${id}`) : api.post<StockOperation>(`/stock/operations/${id}/validate`, { updatedAt: version.current })),
     {
+      onStale: reload,
       invalidate: [["/stock/operations"], ["/stock/levels"], ["/stock/movements"], ["/products/lookup"]],
       success: (r) => (r && "number" in r ? `${OPERATION_LABELS[r.type].one} ${r.number} validé` : "Brouillon supprimé"),
       onSuccess: (r) => {
         if (r && "id" in r) {
           loadedFor.current = null;
           qc.setQueryData(["/stock/operations", r.id], r);
-        } else navigate("/stock/operations");
+        } else {
+          form.release(); // draft deleted
+          navigate("/stock/operations");
+        }
       },
     },
   );
@@ -128,13 +151,10 @@ export function OperationEditor() {
           : "Les quantités comptées remplacent le stock des articles listés."
         : "Les mouvements de stock seront enregistrés et l'opération ne pourra plus être modifiée.";
     if (!(await confirm({ title: `Valider ${OPERATION_LABELS[type].one.toLowerCase()} ?`, message: msg, confirmLabel: "Valider" }))) return;
-    if (form.dirty) await save.mutateAsync();
+    if (form.dirty && !(await save.mutateAsync().catch(() => null))) return;
     action.mutate("validate");
   };
-  const back = async () => {
-    if (form.dirty && editable && !(await confirm({ title: "Quitter sans enregistrer ?", danger: true, confirmLabel: "Quitter" }))) return;
-    navigate("/stock/operations");
-  };
+  const back = () => navigate("/stock/operations");
 
   useHotkey(["mod+s"], () => editable && save.mutate(), { inInputs: true });
   useHotkey("escape", back);

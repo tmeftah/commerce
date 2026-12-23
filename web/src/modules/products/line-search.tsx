@@ -61,8 +61,8 @@ export function LineSearch({
   const qty = m ? Math.round(Number(m[1].replace(",", ".")) * 1000) : 1000;
   const term = m ? m[2] : dq;
   const res = useQuery({
-    queryKey: ["/products/lookup", term, priceListId, params],
-    queryFn: () => api.get<LookupResult>("/products/lookup", { q: term, priceListId, limit: 12, ...params }),
+    queryKey: ["/products/lookup", term, qty, priceListId, params],
+    queryFn: () => api.get<LookupResult>("/products/lookup", { q: term, qty, priceListId, limit: 12, ...params }),
     enabled: term.length > 0,
     staleTime: 10_000,
   });
@@ -97,8 +97,9 @@ export function LineSearch({
               const raw = q.trim();
               if (term !== raw && raw) {
                 const rm = raw.match(QTY_PREFIX);
-                const r = await api.get<LookupResult>("/products/lookup", { q: rm ? rm[2] : raw, priceListId, limit: 2, ...params });
-                if (r.items.length === 1 || r.exact) return pick(r.items[0], rm ? Math.round(Number(rm[1].replace(",", ".")) * 1000) : 1000);
+                const n = rm ? Math.round(Number(rm[1].replace(",", ".")) * 1000) : 1000;
+                const r = await api.get<LookupResult>("/products/lookup", { q: rm ? rm[2] : raw, qty: n, priceListId, limit: 2, ...params });
+                if (r.items.length === 1 || r.exact) return pick(r.items[0], n);
               }
               if (items[active]) pick(items[active]);
             }

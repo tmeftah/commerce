@@ -43,7 +43,7 @@ export interface Warehouse extends WarehouseOption {
 }
 
 export interface StockSettings {
-  allowNegative: boolean;
+  negativeStock: "off" | "warn" | "block";
   invoiceMovesStock: boolean;
   supplierInvoiceMovesStock: boolean;
 }
@@ -88,6 +88,7 @@ export interface StockOperation {
   createdByName: string | null;
   validatedByName: string | null;
   createdAt: string;
+  updatedAt: string;
   validatedAt: string | null;
   lines: OperationLine[];
 }

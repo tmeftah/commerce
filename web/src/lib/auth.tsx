@@ -1,9 +1,9 @@
-import { createContext, useCallback, useContext, useEffect, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, setUnauthorizedHandler } from "./api";
 
 export interface Me {
-  user: { id: number; username: string; name: string; isSuperadmin: boolean };
+  user: { id: number; username: string; name: string; isSuperadmin: boolean; mustChangePassword: boolean };
   permissions: string[];
   modules: { id: string; name: string }[];
   company: Record<string, string>;
@@ -17,6 +17,10 @@ interface AuthCtx {
   login: (username: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   refresh: () => void;
+  /** The session ended while working: the page stays, a dialog asks for the password. */
+  expired: boolean;
+  resume: (password: string) => Promise<void>;
+  leave: () => void;
 }
 
 const Ctx = createContext<AuthCtx | null>(null);
@@ -29,7 +33,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try {
         return await api.get<Me>("/auth/me");
       } catch (e) {
-        if (e instanceof ApiError && e.status === 401) return null;
+        // while working, an expired session must not close the page (see `expired`)
+        if (e instanceof ApiError && e.status === 401 && !qc.getQueryData(["me"])) return null;
         throw e;
       }
     },
@@ -37,9 +42,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     retry: false,
   });
   const me = meQuery.data ?? null;
+  const [expired, setExpired] = useState(false);
 
   useEffect(() => {
-    setUnauthorizedHandler(() => qc.setQueryData(["me"], null));
+    setUnauthorizedHandler(() => {
+      if (qc.getQueryData(["me"])) setExpired(true);
+    });
   }, [qc]);
 
   const can = useCallback(
@@ -70,6 +78,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
     logout: async () => {
       await api.post("/auth/logout");
+      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "me" });
+      qc.setQueryData(["me"], null);
+    },
+    expired,
+    resume: async (password) => {
+      await api.post("/auth/login", { username: me!.user.username, password });
+      setExpired(false);
+      await qc.invalidateQueries({ queryKey: ["me"] });
+      void qc.refetchQueries({ type: "active", predicate: (q) => q.state.status === "error" });
+    },
+    leave: () => {
+      setExpired(false);
       qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "me" });
       qc.setQueryData(["me"], null);
     },

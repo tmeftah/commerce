@@ -54,7 +54,6 @@ export function ProductEditor() {
   const copyFrom = (location.state as { copyFrom?: number } | null)?.copyFrom ?? null;
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const confirm = useConfirm();
   const { can } = useAuth();
   const opts = useCatalogOptions();
   const o = opts.data;
@@ -104,7 +103,7 @@ export function ProductEditor() {
   const save = useSave(
     (payload: ProductForm) => (id ? api.put<ProductDetail>(`/products/items/${id}`, payload) : api.post<ProductDetail>("/products/items", payload)),
     {
-      setErrors: form.setErrors,
+      form,
       invalidate: [["/products/items"]],
       success: id ? "Produit enregistré" : "Produit créé",
       onSuccess: (p) => {
@@ -130,10 +129,7 @@ export function ProductEditor() {
   };
   const submit = () => canEdit && save.mutate(buildPayload());
 
-  const leave = async () => {
-    if (form.dirty && !(await confirm({ title: "Quitter sans enregistrer ?", message: "Les modifications seront perdues.", confirmLabel: "Quitter", danger: true }))) return;
-    navigate("/products");
-  };
+  const leave = () => navigate("/products");
 
   useHotkey(["mod+s", "mod+enter"], submit, { inInputs: true });
   useHotkey("escape", leave);

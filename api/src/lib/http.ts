@@ -26,6 +26,12 @@ export function parse<T extends z.ZodType>(schema: T, raw: unknown): z.infer<T> 
   return r.data;
 }
 
+/** The `updatedAt` the client had on screen, when it sends one (validation of a draft). */
+export async function sentVersion(c: Context): Promise<string | null> {
+  const raw = (await c.req.json().catch(() => null)) as { updatedAt?: unknown } | null;
+  return typeof raw?.updatedAt === "string" ? raw.updatedAt : null;
+}
+
 export function idParam(c: Context, name = "id"): number {
   const n = Number(c.req.param(name));
   if (!Number.isInteger(n) || n <= 0) throw notFound();
@@ -67,8 +73,15 @@ export const zId = z.number({ error: "Requis." }).int().positive();
 export const zOptId = zId.nullish().transform((v) => v ?? null);
 /** Integer in the smallest unit (millimes / thousandths / bp). */
 export const zInt = (min = 0) => z.number({ error: "Nombre requis." }).int("Nombre entier requis.").min(min, `Minimum ${min}.`);
-export const zDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date invalide (AAAA-MM-JJ).");
+/** A date that exists in the calendar (no 31 February) in a plausible year. */
+const isRealDate = (s: string) => {
+  const d = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s && s >= "2000" && s < "2100";
+};
+export const zDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date invalide (AAAA-MM-JJ).").refine(isRealDate, "Cette date n'existe pas.");
 export const zOptDate = zDate.nullish().transform((v) => v ?? null);
+
+export const frDate = (iso: string) => iso.split("-").reverse().join("/");
 
 /** Today's date (YYYY-MM-DD) in the server's time zone (TZ, e.g. Africa/Tunis). */
 export const localToday = () => new Date().toLocaleDateString("sv-SE");

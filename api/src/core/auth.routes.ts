@@ -5,7 +5,7 @@ import { z } from "zod";
 import { db } from "../db/client";
 import { AppError, unauthorized, validationError } from "../lib/errors";
 import { body } from "../lib/http";
-import { hashPassword, sha256, verifyPassword } from "../lib/password";
+import { DEFAULT_PASSWORDS, hashPassword, sha256, verifyPassword } from "../lib/password";
 import { enabledModules } from "../modules/state";
 import type { AppEnv, AuthUser } from "../modules/types";
 import { createSession, destroySession, requireAuth, SESSION_COOKIE } from "./auth";
@@ -30,7 +30,7 @@ function recordFailure(key: string) {
 
 export function meResponse(user: AuthUser) {
   return {
-    user: { id: user.id, username: user.username, name: user.name, isSuperadmin: user.isSuperadmin },
+    user: { id: user.id, username: user.username, name: user.name, isSuperadmin: user.isSuperadmin, mustChangePassword: user.mustChangePassword },
     permissions: user.isSuperadmin ? ["*"] : [...user.permissions],
     modules: enabledModules().map((m) => ({ id: m.id, name: m.name })),
     company: getSetting("company", DEFAULT_COMPANY),
@@ -69,7 +69,8 @@ export const authRoutes = new Hono<AppEnv>()
     if (!(await verifyPassword(input.current, u.passwordHash))) {
       throw validationError({ current: "Mot de passe actuel incorrect." });
     }
-    db.update(users).set({ passwordHash: await hashPassword(input.next) }).where(eq(users.id, user.id)).run();
+    if (DEFAULT_PASSWORDS.includes(input.next) || input.next === input.current) throw validationError({ next: "Choisissez un autre mot de passe." });
+    db.update(users).set({ passwordHash: await hashPassword(input.next), mustChangePassword: false }).where(eq(users.id, user.id)).run();
     audit(user, "password", "core.user", user.id);
     return c.json({ ok: true });
   });

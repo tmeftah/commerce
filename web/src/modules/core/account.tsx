@@ -10,7 +10,7 @@ export function AccountPage() {
   const form = useForm({ current: "", next: "", confirm: "" });
   const { values: v, set, errors } = form;
   const save = useSave((b: { current: string; next: string }) => api.put("/auth/password", b), {
-    setErrors: form.setErrors,
+    form,
     success: "Mot de passe modifié",
     onSuccess: () => form.reset({ current: "", next: "", confirm: "" }),
   });

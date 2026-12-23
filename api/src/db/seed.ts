@@ -1,6 +1,7 @@
-import { count } from "drizzle-orm";
+import { count, eq } from "drizzle-orm";
+import { config } from "../config";
 import { rolePermissions, roles, users } from "../core/schema";
-import { hashPassword } from "../lib/password";
+import { DEFAULT_PASSWORDS, hashPassword, verifyPassword } from "../lib/password";
 import { resolveModules } from "../modules/registry";
 import { db } from "./client";
 
@@ -55,6 +56,17 @@ export async function runSeed() {
     const password = process.env.ADMIN_PASSWORD ?? "admin1234";
     db.insert(users).values({ username, name: "Administrateur", passwordHash: await hashPassword(password), isSuperadmin: true }).run();
     console.log(`Created superadmin "${username}"${process.env.ADMIN_PASSWORD ? "" : ` with default password "${password}" — change it!`}`);
+  }
+  if (config.isProd) await flagDefaultPasswords();
+}
+
+/** Administrators still on a default password must replace it at their next visit (production only). */
+export async function flagDefaultPasswords() {
+  for (const u of db.select().from(users).where(eq(users.isSuperadmin, true)).all()) {
+    if (u.mustChangePassword) continue;
+    for (const p of DEFAULT_PASSWORDS) {
+      if (await verifyPassword(p, u.passwordHash)) db.update(users).set({ mustChangePassword: true }).where(eq(users.id, u.id)).run();
+    }
   }
 }
 

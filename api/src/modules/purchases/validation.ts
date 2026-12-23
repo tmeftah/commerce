@@ -9,7 +9,7 @@ export const purchaseLineInput = z.object({
   supplierSku: zOptStr(64),
   description: z.string().trim().max(1000).default(""),
   unit: zOptStr(10),
-  quantity: z.number().int().refine((n) => n !== 0, "Quantité requise."),
+  quantity: z.number({ error: "Quantité requise." }).int().positive("La quantité doit être positive (pour un retour, faites un avoir fournisseur)."),
   unitPrice: zInt(),
   discountBp: zInt().max(10000).default(0),
   taxBp: zInt().max(10000).default(0),
@@ -27,6 +27,8 @@ export const purchaseInput = z.object({
   /** Invoices only: whether the supplier charged the timbre fiscal. */
   applyStamp: z.boolean().default(true),
   lines: z.array(purchaseLineInput).max(500).default([]),
+  /** Version the draft was loaded at (its updatedAt). */
+  updatedAt: z.string().max(40).nullish(),
   ext: z
     .record(z.string(), z.unknown())
     .refine((v) => JSON.stringify(v).length <= 4000, "Données d'extension trop volumineuses.")

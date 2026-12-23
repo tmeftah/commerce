@@ -4,9 +4,9 @@ import { api } from "@/lib/api";
 import { useForm, useSave } from "@/lib/form";
 import { useHotkey } from "@/lib/hotkeys";
 import { Button } from "@/components/ui/button";
-import { AmountInput, Field, Input, IntInput, RateInput, Textarea } from "@/components/ui/input";
+import { AmountInput, Field, Input, IntInput, RateInput, Select, Textarea } from "@/components/ui/input";
 import { Card, PageHeader } from "@/components/ui/misc";
-import { useSalesSettings, type SalesSettings } from "./api";
+import { useSalesSettings, type ControlMode, type SalesSettings } from "./api";
 
 function preview(format: string, prefix: string) {
   const y = String(new Date().getFullYear());
@@ -20,7 +20,7 @@ export function SalesSettingsPage() {
     if (q.data) form.reset(q.data);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q.data]);
-  const save = useSave((b: SalesSettings) => api.put("/sales/settings", b), { setErrors: form.setErrors, invalidate: [["/sales/settings"]], success: "Paramètres enregistrés" });
+  const save = useSave((b: SalesSettings) => api.put("/sales/settings", b), { form, invalidate: [["/sales/settings"]], success: "Paramètres enregistrés" });
   useHotkey(["mod+s", "mod+enter"], () => form.values && save.mutate(form.values), { inInputs: true });
   const v = form.values;
   if (!v) return null;
@@ -45,6 +45,19 @@ export function SalesSettingsPage() {
               <Field label="Validité des devis" error={form.errors.quoteValidityDays}>
                 <IntInput value={v.quoteValidityDays} onValue={(n) => set("quoteValidityDays", n ?? 0)} suffix="jours" />
               </Field>
+            </div>
+          </Card>
+          <Card title="Contrôles à la validation">
+            <div className="grid grid-cols-2 gap-3.5">
+              {([["belowCostMode", "Vente sous le prix de revient", "CMP, sinon prix fournisseur. Dérogation : « Valider une vente sous le prix de revient »."], ["freeMode", "Prix à 0 ou remise de 100 %", "Dérogation : « Valider un article à prix 0 ou remisé à 100 % »."]] as const).map(([k, label, hint]) => (
+                <Field key={k} label={label} hint={hint}>
+                  <Select value={v[k]} onChange={(e) => set(k, e.target.value as ControlMode)}>
+                    <option value="off">Ne rien faire</option>
+                    <option value="warn">Avertir avant de valider</option>
+                    <option value="block">Bloquer</option>
+                  </Select>
+                </Field>
+              ))}
             </div>
           </Card>
           <Card title="Numérotation">

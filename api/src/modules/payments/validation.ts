@@ -21,10 +21,20 @@ export const paymentInput = z.object({
   reference: zOptStr(100),
   notes: zOptStr(2000),
   allocations: z.array(allocation).max(500).default([]),
+  /** The user confirmed that a cheque number already entered is really another cheque. */
+  allowDuplicate: z.boolean().default(false),
 });
-export type PaymentInput = z.infer<typeof paymentInput>;
+export type PaymentInput = Omit<z.infer<typeof paymentInput>, "allowDuplicate"> & { allowDuplicate?: boolean };
 
 export const allocationsInput = z.object({ allocations: z.array(allocation).max(500) });
+
+export const imputationInput = z.object({
+  kind: z.enum(["customer", "supplier"]),
+  creditNoteId: zId,
+  invoiceId: zId,
+  /** Default: as much as possible. */
+  amount: zInt(1).nullish(),
+});
 
 export const instrumentActionInput = z.object({
   ids: z.array(zId).min(1, "Choisissez au moins un effet.").max(200),

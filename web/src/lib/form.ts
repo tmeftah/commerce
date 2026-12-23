@@ -1,12 +1,23 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { ApiError } from "./api";
+import { clearUnsaved, markUnsaved } from "./unsaved";
 
 export function useForm<T extends object | null>(initial: T) {
   const [values, setValues] = useState<T>(initial);
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [dirty, setDirty] = useState(false);
+  const [dirty, setDirtyState] = useState(false);
+  // leaving the page while the form is dirty asks for confirmation (see unsaved.ts)
+  const token = useRef({}).current;
+  const setDirty = useCallback((d: boolean) => {
+    setDirtyState(d);
+    if (d) markUnsaved(token);
+    else clearUnsaved(token);
+  }, [token]);
+  /** The changes are saved (or given up): navigating away is fine, even before the next render. */
+  const release = useCallback(() => clearUnsaved(token), [token]);
+  useEffect(() => release, [release]);
   const set = useCallback(<K extends keyof T>(key: K, value: T[K]) => {
     setValues((v) => ({ ...(v as object), [key]: value }) as T);
     setErrors((e) => {
@@ -15,13 +26,13 @@ export function useForm<T extends object | null>(initial: T) {
       return rest;
     });
     setDirty(true);
-  }, []);
+  }, [setDirty]);
   const reset = useCallback((v: T) => {
     setValues(v);
     setErrors({});
     setDirty(false);
-  }, []);
-  return { values, set, setValues: (fn: (v: T) => T) => { setValues(fn); setDirty(true); }, errors, setErrors, reset, dirty, setDirty };
+  }, [setDirty]);
+  return { values, set, setValues: (fn: (v: T) => T) => { setValues(fn); setDirty(true); }, errors, setErrors, reset, dirty, setDirty, release };
 }
 
 /**
@@ -30,7 +41,10 @@ export function useForm<T extends object | null>(initial: T) {
 export function useSave<TInput, TOut>(
   fn: (input: TInput) => Promise<TOut>,
   opts: {
-    setErrors?: (e: Record<string, string>) => void;
+    /** The form being saved: receives field errors, and counts as saved on success. */
+    form?: { setErrors: (e: Record<string, string>) => void; release?: () => void };
+    /** Adds a "Recharger" button when someone else saved in the meantime. */
+    onStale?: () => void;
     invalidate?: string[][];
     success?: string | ((out: TOut) => string);
     onSuccess?: (out: TOut) => void;
@@ -43,12 +57,17 @@ export function useSave<TInput, TOut>(
       opts.invalidate?.forEach((k) => qc.invalidateQueries({ queryKey: k }));
       const msg = typeof opts.success === "function" ? opts.success(out) : opts.success;
       if (msg) toast.success(msg);
+      opts.form?.release?.();
       opts.onSuccess?.(out);
     },
     onError: (e) => {
       if (e instanceof ApiError) {
         const fieldMessages = Object.values(e.fields);
-        if (fieldMessages.length && opts.setErrors) opts.setErrors(e.fields);
+        if (fieldMessages.length) opts.form?.setErrors(e.fields);
+        if (e.code === "stale" && opts.onStale) {
+          toast.error(e.message, { duration: 15_000, action: { label: "Recharger", onClick: opts.onStale } });
+          return;
+        }
         // field errors on rows (e.g. lines.3.quantity) may not have a visible label: name the first one
         toast.error(e.message, fieldMessages.length ? { description: fieldMessages[0] } : undefined);
       } else {

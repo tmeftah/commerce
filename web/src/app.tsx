@@ -1,9 +1,13 @@
+import { useState } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router";
 import { ShieldOff } from "lucide-react";
 import { Layout } from "@/components/layout";
 import { Spinner } from "@/components/ui/button";
+import { UnsavedGuard } from "@/components/unsaved-guard";
 import { EmptyState } from "@/components/ui/misc";
 import { useAuth } from "@/lib/auth";
+import { ChoosePasswordPage } from "@/modules/core/choose-password";
+import { SessionExpired } from "@/modules/core/session-expired";
 import { LoginPage } from "@/modules/core/login";
 import { activeModules } from "@/modules/registry";
 import type { RouteDef } from "@/modules/types";
@@ -23,6 +27,8 @@ function Guard({ route }: { route: RouteDef }) {
 export function App() {
   const { me, loading } = useAuth();
   const location = useLocation();
+  // bumped when changes are given up: the page starts afresh, even when the next one uses the same screen
+  const [epoch, setEpoch] = useState(0);
 
   if (loading) {
     return (
@@ -39,8 +45,12 @@ export function App() {
       </Routes>
     );
   }
+  if (me.user.mustChangePassword) return <ChoosePasswordPage />;
   const routes = activeModules(me).flatMap((m) => m.routes);
   return (
+    <>
+    <UnsavedGuard onDiscard={() => setEpoch((n) => n + 1)} />
+    <SessionExpired />
     <Routes>
       <Route path="/login" element={<Navigate to={(location.state as { from?: string })?.from ?? "/"} replace />} />
       {routes.filter((r) => r.bare).map((r) => (
@@ -48,10 +58,11 @@ export function App() {
       ))}
       <Route element={<Layout />}>
         {routes.filter((r) => !r.bare).map((r) => (
-          <Route key={r.path} path={r.path} element={<Guard route={r} />} />
+          <Route key={r.path} path={r.path} element={<Guard key={epoch} route={r} />} />
         ))}
         <Route path="*" element={<EmptyState title="Page introuvable">Cette adresse n'existe pas.</EmptyState>} />
       </Route>
     </Routes>
+    </>
   );
 }

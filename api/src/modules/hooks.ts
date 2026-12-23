@@ -2,6 +2,7 @@
 // so modules never import each other's internals (e.g. sales doesn't know about stock).
 import type { DocumentType, PurchaseType } from "@app/shared";
 import type { Tx } from "../db/client";
+import type { Issue } from "./issues";
 import { enabledModules } from "./state";
 import type { AuthUser } from "./types";
 
@@ -39,12 +40,15 @@ export function enrichRows<T extends DocumentListRow>(rows: T[], maps: Map<numbe
 }
 
 export interface HookMap {
-  /** Runs inside the validation transaction, after numbering. Throw to refuse the validation. */
-  "sales.document.validated": (tx: Tx, doc: SalesDocumentEvent, user: AuthUser | null) => void;
+  /**
+   * Runs inside the validation transaction, after numbering. Throw to refuse the validation, or add
+   * to `issues` what the user should confirm (or may not override). Also run for a dry run.
+   */
+  "sales.document.validated": (tx: Tx, doc: SalesDocumentEvent, user: AuthUser | null, issues: Issue[]) => void;
   /** Runs inside the cancellation transaction. Throw to refuse the cancellation. */
   "sales.document.cancelled": (tx: Tx, doc: SalesDocumentEvent, user: AuthUser | null) => void;
   /** Same as the sales hooks, for purchase documents. */
-  "purchases.document.validated": (tx: Tx, doc: PurchaseDocumentEvent, user: AuthUser | null) => void;
+  "purchases.document.validated": (tx: Tx, doc: PurchaseDocumentEvent, user: AuthUser | null, issues: Issue[]) => void;
   "purchases.document.cancelled": (tx: Tx, doc: PurchaseDocumentEvent, user: AuthUser | null) => void;
   /** Adds fields to rows of the sales / purchase document lists (e.g. payment state). Returns extra fields per document id. */
   "sales.documents.list": (rows: DocumentListRow[]) => Map<number, Record<string, unknown>>;
@@ -59,6 +63,8 @@ export interface HookMap {
    * Variants left out fall back to the preferred supplier's net price.
    */
   "products.costs": (tx: Tx, variantIds: number[]) => Map<number, number>;
+  /** How many documents / operations use any of these variants (they can then only be archived). */
+  "products.usage": (tx: Tx, variantIds: number[]) => number;
 }
 
 export type HookHandlers = { [K in keyof HookMap]?: HookMap[K] };

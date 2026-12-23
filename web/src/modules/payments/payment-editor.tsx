@@ -6,7 +6,7 @@ import {
   BP, formatAmount, formatRate, INSTRUMENT_METHODS, NORMAL_DIRECTION, PAYMENT_LABELS, PAYMENT_METHOD_LABELS, PAYMENT_METHODS, roundHalfUp,
   type PartyKind, type PaymentDirection, type PaymentMethod,
 } from "@app/shared";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useForm, useSave } from "@/lib/form";
 import { useHotkey } from "@/lib/hotkeys";
@@ -46,6 +46,7 @@ export function PaymentNew() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const confirm = useConfirm();
   const { can } = useAuth();
   const settings = usePaymentSettings();
   const documentId = Number(params.get("documentId")) || null;
@@ -93,21 +94,30 @@ export function PaymentNew() {
   }, [docs, v.value, manual, documentId]);
 
   const save = useSave(
-    async () => {
+    async (_: void) => {
       if (!v.partyId) {
         form.setErrors({ partyId: kind === "customer" ? "Choisissez un client." : "Choisissez un fournisseur." });
         throw new Error("party");
       }
       const allocations = docs.filter((d) => (alloc[d.id] ?? 0) > 0).map((d) => ({ documentId: d.id, amount: alloc[d.id] }));
-      return api.post<Payment>("/payments/payments", {
+      const body = {
         partyKind: kind, direction: v.direction, partyId: v.partyId, date: v.date, method: v.method, amount,
         withholdingBase: withholding ? v.value : 0, withholdingBp: withholding ? v.withholdingBp : 0, withholdingRef: v.withholdingRef || null,
         instrumentNumber: v.instrumentNumber || null, bank: v.bank || null, drawer: v.drawer || null, dueDate: v.dueDate || null,
         reference: v.reference || null, notes: v.notes || null, allocations,
-      });
+      };
+      try {
+        return await api.post<Payment>("/payments/payments", body);
+      } catch (e) {
+        // a number already entered is nearly always the same cheque typed twice
+        if (!(e instanceof ApiError) || e.code !== "duplicate") throw e;
+        const other = await confirm({ title: "Effet déjà enregistré ?", message: `${e.message} Enregistrer quand même s'il s'agit d'un autre effet ?`, danger: true, confirmLabel: "Enregistrer quand même" });
+        if (other === false) throw e;
+        return api.post<Payment>("/payments/payments", { ...body, allowDuplicate: true });
+      }
     },
     {
-      setErrors: (e) => form.setErrors(mapAllocErrors(e, docs, alloc)),
+      form: { ...form, setErrors: (e) => form.setErrors(mapAllocErrors(e, docs, alloc)) },
       success: (p) => `${PAYMENT_LABELS[p.partyKind][p.direction].one} ${p.number} enregistré`,
       onSuccess: (p) => {
         invalidateMoney(qc);
@@ -501,7 +511,7 @@ function Relettrage({ payment: p, onDone }: { payment: Payment; onDone: () => vo
   const [errors, setErrors] = useState<Record<string, string>>({});
   const save = useSave(
     () => api.put<Payment>(`/payments/payments/${p.id}/allocations`, { allocations: docs.filter((d) => (alloc[d.id] ?? 0) > 0).map((d) => ({ documentId: d.id, amount: alloc[d.id] })) }),
-    { setErrors: (e) => setErrors(mapAllocErrors(e, docs, alloc)), success: "Lettrage enregistré", onSuccess: () => { invalidateMoney(qc); onDone(); } },
+    { form: { setErrors: (e) => setErrors(mapAllocErrors(e, docs, alloc)) }, success: "Lettrage enregistré", onSuccess: () => { invalidateMoney(qc); onDone(); } },
   );
   useHotkey(["mod+s", "mod+enter"], () => save.mutate(undefined), { inInputs: true });
   return (

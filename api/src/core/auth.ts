@@ -3,7 +3,7 @@ import type { Context, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { config } from "../config";
 import { db } from "../db/client";
-import { forbidden, unauthorized } from "../lib/errors";
+import { AppError, forbidden, unauthorized } from "../lib/errors";
 import { newToken, sha256 } from "../lib/password";
 import type { AppEnv, AuthUser } from "../modules/types";
 import { rolePermissions, sessions, userRoles, users } from "./schema";
@@ -64,10 +64,17 @@ export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
     username: u.username,
     name: u.name,
     isSuperadmin: u.isSuperadmin,
+    mustChangePassword: u.mustChangePassword,
     permissions: u.isSuperadmin ? new Set() : loadPermissions(u.id),
     sessionId: sid,
   };
   c.set("user", user);
+  await next();
+};
+
+/** Keeps an account that still has the installation's default password out of everything else. */
+export const requireOwnPassword: MiddlewareHandler<AppEnv> = async (c, next) => {
+  if (c.get("user").mustChangePassword) throw new AppError(403, "password_change_required", "Choisissez d'abord votre propre mot de passe.");
   await next();
 };
 

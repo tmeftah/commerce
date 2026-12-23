@@ -6,7 +6,8 @@ import { useAuth } from "@/lib/auth";
 import { useForm, useSave } from "@/lib/form";
 import { useHotkey } from "@/lib/hotkeys";
 import { Button } from "@/components/ui/button";
-import { Field, Input } from "@/components/ui/input";
+import { formatDate } from "@/lib/utils";
+import { Field, Input, inputClass } from "@/components/ui/input";
 import { Card, PageHeader } from "@/components/ui/misc";
 
 const FIELDS: { key: string; label: string; span?: 2 }[] = [
@@ -24,6 +25,31 @@ const FIELDS: { key: string; label: string; span?: 2 }[] = [
   { key: "rib", label: "RIB", span: 2 },
 ];
 
+/** Nothing dated on or before the closing date can be validated or cancelled any more. */
+function ClosingCard() {
+  const q = useQuery({ queryKey: ["/core/settings/closing"], queryFn: () => api.get<{ closedUntil: string | null }>("/core/settings/closing") });
+  const form = useForm<{ closedUntil: string | null }>({ closedUntil: null });
+  useEffect(() => {
+    if (q.data) form.reset(q.data);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q.data]);
+  const save = useSave((b: { closedUntil: string | null }) => api.put<{ closedUntil: string | null }>("/core/settings/closing", b), {
+    form, invalidate: [["/core/settings/closing"]], onSuccess: form.reset,
+    success: (r) => (r.closedUntil ? `Période clôturée jusqu'au ${formatDate(r.closedUntil)}` : "Aucune période clôturée"),
+  });
+  return (
+    <Card
+      className="mx-auto mt-4 max-w-[760px]"
+      title="Clôture de période"
+      actions={<Button variant="secondary" size="sm" loading={save.isPending} disabled={!form.dirty} onClick={() => save.mutate(form.values)}>Enregistrer la clôture</Button>}
+    >
+      <Field label="Clôturé jusqu'au (inclus)" error={form.errors.closedUntil} hint="Plus aucun document, règlement ou mouvement daté de cette période ne peut être validé ou annulé. Vide = rien n'est clôturé.">
+        <input type="date" className={inputClass} value={form.values.closedUntil ?? ""} onChange={(e) => form.set("closedUntil", e.target.value || null)} />
+      </Field>
+    </Card>
+  );
+}
+
 export function CompanyPage() {
   const { can, refresh } = useAuth();
   const q = useQuery({ queryKey: ["/core/settings/company"], queryFn: () => api.get<Record<string, string>>("/core/settings/company") });
@@ -33,7 +59,7 @@ export function CompanyPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q.data]);
   const save = useSave((b: Record<string, string>) => api.put("/core/settings/company", b), {
-    setErrors: form.setErrors,
+    form,
     invalidate: [["/core/settings/company"]],
     success: "Informations enregistrées",
     onSuccess: refresh,
@@ -68,6 +94,7 @@ export function CompanyPage() {
             ))}
           </div>
         </Card>
+        <ClosingCard />
       </div>
     </div>
   );

@@ -14,6 +14,6 @@ if (!u) {
   console.error(`User not found: ${username}`);
   process.exit(1);
 }
-db.update(users).set({ passwordHash: await hashPassword(password), isActive: true }).where(eq(users.id, u.id)).run();
+db.update(users).set({ passwordHash: await hashPassword(password), mustChangePassword: false, isActive: true }).where(eq(users.id, u.id)).run();
 db.delete(sessions).where(eq(sessions.userId, u.id)).run();
 console.log(`Password reset for ${u.username}.`);

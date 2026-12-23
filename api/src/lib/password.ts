@@ -22,3 +22,6 @@ export async function verifyPassword(password: string, stored: string): Promise<
 
 export const newToken = () => randomBytes(32).toString("base64url");
 export const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
+
+/** Passwords shipped in .env.example, the compose files or the code: fine for a trial, not for real data. */
+export const DEFAULT_PASSWORDS = ["change-me-now", "admin1234"];

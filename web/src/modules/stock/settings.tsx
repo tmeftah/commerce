@@ -6,7 +6,7 @@ import { useForm, useSave } from "@/lib/form";
 import { useHotkey } from "@/lib/hotkeys";
 import { SimpleCrud } from "@/components/simple-crud";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/input";
+import { Checkbox, Field, Select } from "@/components/ui/input";
 import { Badge, Card, PageHeader, Tabs } from "@/components/ui/misc";
 import { useStockSettings, type StockSettings, type Warehouse } from "./api";
 
@@ -65,7 +65,7 @@ export function StockSettingsPage() {
 
 function OptionsForm() {
   const settings = useStockSettings();
-  const form = useForm<StockSettings>({ allowNegative: true, invoiceMovesStock: true, supplierInvoiceMovesStock: true });
+  const form = useForm<StockSettings>({ negativeStock: "block", invoiceMovesStock: true, supplierInvoiceMovesStock: true });
   useEffect(() => {
     if (settings.data) form.reset(settings.data);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -81,12 +81,13 @@ function OptionsForm() {
     <div className="mx-auto max-w-[720px] px-6 py-6">
       <Card title="Règles" actions={<Button variant="primary" size="sm" loading={save.isPending} disabled={!form.dirty} onClick={() => save.mutate(form.values)} shortcut="mod+s">Enregistrer</Button>}>
         <div className="flex flex-col gap-4">
-          <Checkbox
-            checked={form.values.allowNegative}
-            onChange={(b) => form.set("allowNegative", b)}
-            label="Autoriser le stock négatif"
-            hint="Décoché : la validation d'un bon de livraison, d'une facture ou d'une opération est refusée si un article n'est pas disponible en quantité suffisante."
-          />
+          <Field label="Quand une sortie dépasse le stock disponible" hint="La permission « Sortir plus que le stock disponible » permet de passer outre après un avertissement.">
+            <Select value={form.values.negativeStock} onChange={(e) => form.set("negativeStock", e.target.value as StockSettings["negativeStock"])}>
+              <option value="off">Ne rien faire</option>
+              <option value="warn">Avertir avant de valider</option>
+              <option value="block">Bloquer (BL, factures, transferts, ajustements)</option>
+            </Select>
+          </Field>
           <Checkbox
             checked={form.values.invoiceMovesStock}
             onChange={(b) => form.set("invoiceMovesStock", b)}

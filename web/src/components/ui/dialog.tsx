@@ -75,6 +75,8 @@ interface ConfirmOptions {
   message?: ReactNode;
   confirmLabel?: string;
   danger?: boolean;
+  /** Information only: a single "Fermer" button. */
+  alert?: boolean;
   prompt?: { label: string; placeholder?: string; required?: boolean };
 }
 type ConfirmFn = (o: ConfirmOptions) => Promise<string | false>;
@@ -113,11 +115,13 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
           onSubmit={ok}
           footer={
             <>
-              <Button variant="ghost" onClick={() => close(false)} shortcut="escape">
-                Annuler
-              </Button>
+              {!state.alert && (
+                <Button variant="ghost" onClick={() => close(false)} shortcut="escape">
+                  Annuler
+                </Button>
+              )}
               <Button variant={state.danger ? "danger" : "primary"} type="submit" onClick={ok} shortcut="enter">
-                {state.confirmLabel ?? "Confirmer"}
+                {state.alert ? "Fermer" : state.confirmLabel ?? "Confirmer"}
               </Button>
             </>
           }

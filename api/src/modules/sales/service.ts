@@ -1,13 +1,19 @@
-import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lte, ne } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import {
-  computeDocument, DEFAULT_FODEC_BP, formatQty, DEFAULT_STAMP_MILLIMES, DOCUMENT_FLOW, DOCUMENT_LABELS, type DocumentType,
+  computeDocument, DEFAULT_FODEC_BP, formatAmount, formatQty, DEFAULT_STAMP_MILLIMES, DOCUMENT_FLOW, DOCUMENT_LABELS, lossBelowCost, type DocumentType,
 } from "@app/shared";
 import { users } from "../../core/schema";
-import { getSetting, nextSequence } from "../../core/services";
+import { can } from "../../core/auth";
+import { assertFresh, assertPostingDate, getSetting, nextSequence, nextVersion } from "../../core/services";
 import { db, type Tx } from "../../db/client";
+import { ChainQuota, creditableAmount } from "../../lib/chain";
 import { conflict, notFound, validationError } from "../../lib/errors";
+import { frDate, localToday } from "../../lib/http";
+import { listSome, raise, type ControlMode, type Issue } from "../issues";
 import { products, taxRates, units, variants } from "../products/schema";
-import { defaultPriceListId, resolvePrice } from "../products/service";
+import { defaultPriceListId, resolvePrice, unitCosts } from "../products/service";
+import type { AuthUser } from "../types";
 import { customers, salesDocumentLines, salesDocumentLinks, salesDocuments, type CustomerSnapshot } from "./schema";
 import type { DocumentInput } from "./validation";
 
@@ -19,6 +25,10 @@ export interface SalesSettings {
   prefixes: Record<DocumentType, string>;
   footer: string; // printed at the bottom of every document
   invoiceTerms: string;
+  /** Selling below the cost price (CMP, else supplier price). */
+  belowCostMode: ControlMode;
+  /** Articles at price 0 or with a 100 % discount. */
+  freeMode: ControlMode;
 }
 
 export const DEFAULT_SALES_SETTINGS: SalesSettings = {
@@ -29,6 +39,8 @@ export const DEFAULT_SALES_SETTINGS: SalesSettings = {
   prefixes: Object.fromEntries(Object.entries(DOCUMENT_LABELS).map(([k, v]) => [k, v.prefix])) as Record<DocumentType, string>,
   footer: "",
   invoiceTerms: "",
+  belowCostMode: "block",
+  freeMode: "block",
 };
 
 export const salesSettings = (tx: Tx = db) => getSetting("sales", DEFAULT_SALES_SETTINGS, tx);
@@ -125,16 +137,16 @@ export function writeDocument(tx: Tx, input: DocumentInput, userId: number, opts
   });
 
   // a transformed line cannot carry more than what is left on its source line
-  const requested = new Map<number, number>();
+  const quota = new ChainQuota(tx, "sales", input.type, { excludeId: existingId });
   lines.forEach((l, i) => {
     if (!l.sourceLineId) return;
-    const total = (requested.get(l.sourceLineId) ?? 0) + l.quantity;
-    requested.set(l.sourceLineId, total);
-    const left = remainingOnSource(tx, l.sourceLineId, input.type, existingId);
-    if (total > left) throw validationError({ [`lines.${i}.quantity`]: `Dépasse la quantité restante sur le document d'origine (${formatQty(Math.max(0, left))}).` });
+    const left = quota.remaining(l.sourceLineId);
+    quota.take(l.sourceLineId, l.quantity);
+    if (l.quantity > left) throw validationError({ [`lines.${i}.quantity`]: `Dépasse la quantité restante sur le document d'origine (${formatQty(Math.max(0, left))}).` });
   });
 
   const flow = DOCUMENT_FLOW[input.type];
+  if (flow.hasDueDate && input.dueDate && input.dueDate < input.date) throw validationError({ dueDate: "Antérieure à la date du document." });
   const stamp = flow.stamped && !customer.stampExempt ? settings.stampMillimes : 0;
   const totals = computeDocument(lines, { fodecBp: settings.fodecBp, stamp });
 
@@ -157,11 +169,12 @@ export function writeDocument(tx: Tx, input: DocumentInput, userId: number, opts
 
   let docId: number;
   if (existingId) {
-    const cur = tx.select({ status: salesDocuments.status, type: salesDocuments.type }).from(salesDocuments).where(eq(salesDocuments.id, existingId)).get();
+    const cur = tx.select({ status: salesDocuments.status, type: salesDocuments.type, updatedAt: salesDocuments.updatedAt }).from(salesDocuments).where(eq(salesDocuments.id, existingId)).get();
     if (!cur) throw notFound("Document introuvable.");
     if (cur.status !== "draft") throw conflict("Seuls les brouillons peuvent être modifiés.");
     if (cur.type !== input.type) throw conflict("Le type d'un document ne peut pas être changé : utilisez « Convertir ».");
-    tx.update(salesDocuments).set(docRow).where(eq(salesDocuments.id, existingId)).run();
+    assertFresh(tx, "sales.document", existingId, cur.updatedAt, input.updatedAt);
+    tx.update(salesDocuments).set({ ...docRow, updatedAt: nextVersion(cur.updatedAt) }).where(eq(salesDocuments.id, existingId)).run();
     tx.delete(salesDocumentLines).where(eq(salesDocumentLines.documentId, existingId)).run();
     docId = existingId;
   } else {
@@ -177,50 +190,41 @@ export function writeDocument(tx: Tx, input: DocumentInput, userId: number, opts
       )
       .run();
   }
+  if (existingId && input.type === "credit_note") assertCreditable(tx, docId, totals.total);
   return docId;
 }
 
-/**
- * Quantity of a source line not yet carried into non-cancelled documents of `type`
- * (conversion is tracked per target type), ignoring the document `excludeId`.
- */
-function remainingOnSource(tx: Tx, sourceLineId: number, type: DocumentType, excludeId?: number): number {
-  const src = tx.select({ quantity: salesDocumentLines.quantity }).from(salesDocumentLines).where(eq(salesDocumentLines.id, sourceLineId)).get();
-  const carried = tx
-    .select({ qty: sql<number>`coalesce(sum(${salesDocumentLines.quantity}), 0)` })
-    .from(salesDocumentLines)
-    .innerJoin(salesDocuments, eq(salesDocuments.id, salesDocumentLines.documentId))
-    .where(
-      and(
-        eq(salesDocumentLines.sourceLineId, sourceLineId),
-        eq(salesDocuments.type, type),
-        ne(salesDocuments.status, "cancelled"),
-        excludeId ? ne(salesDocuments.id, excludeId) : undefined,
-      ),
-    )
-    .get()!.qty;
-  return (src?.quantity ?? 0) - carried;
+/** A credit note can't give back more than what its invoices still have to be credited. */
+function assertCreditable(tx: Tx, id: number, total: number) {
+  const c = creditableAmount(tx, "sales", id);
+  if (c && total > c.left) throw conflict(`Cet avoir (${formatAmount(total)} DT) dépasse ce qui peut encore être crédité sur ${c.invoices} : ${formatAmount(c.left)} DT.`);
 }
 
 /** Locks a draft: assigns its legal number and freezes the customer details. */
-export function validateDocument(tx: Tx, id: number, userId: number) {
+export function validateDocument(tx: Tx, id: number, userId: number, sentVersion?: string | null) {
   const doc = tx.select().from(salesDocuments).where(eq(salesDocuments.id, id)).get();
   if (!doc) throw notFound("Document introuvable.");
   if (doc.status !== "draft") throw conflict("Ce document est déjà validé ou annulé.");
-  const lineCount = tx.select({ id: salesDocumentLines.id }).from(salesDocumentLines).where(eq(salesDocumentLines.documentId, id)).all().length;
-  if (!lineCount) throw conflict("Ajoutez au moins une ligne avant de valider.");
-  // another draft built from the same source may have been validated in the meantime
-  const sourced = tx
-    .select({ sourceLineId: salesDocumentLines.sourceLineId, qty: sql<number>`sum(${salesDocumentLines.quantity})` })
+  assertFresh(tx, "sales.document", id, doc.updatedAt, sentVersion);
+  assertPostingDate(doc.date, tx);
+  const lines = tx
+    .select({ sourceLineId: salesDocumentLines.sourceLineId, quantity: salesDocumentLines.quantity })
     .from(salesDocumentLines)
-    .where(and(eq(salesDocumentLines.documentId, id), sql`${salesDocumentLines.sourceLineId} is not null`))
-    .groupBy(salesDocumentLines.sourceLineId)
+    .where(eq(salesDocumentLines.documentId, id))
+    .orderBy(asc(salesDocumentLines.position))
     .all();
-  for (const r of sourced) {
-    if (r.qty > remainingOnSource(tx, r.sourceLineId!, doc.type, id)) {
+  if (!lines.length) throw conflict("Ajoutez au moins une ligne avant de valider.");
+  if (lines.some((l) => l.quantity <= 0)) throw conflict("Les quantités doivent être positives. Pour un retour ou une remise après facture, faites un avoir.");
+  // another draft built from the same source may have been validated in the meantime
+  const quota = new ChainQuota(tx, "sales", doc.type, { excludeId: id });
+  for (const l of lines) {
+    if (!l.sourceLineId) continue;
+    if (l.quantity > quota.remaining(l.sourceLineId)) {
       throw conflict("Certaines quantités dépassent ce qui reste à transformer sur le document d'origine. Ouvrez le brouillon et ajustez-les.");
     }
+    quota.take(l.sourceLineId, l.quantity);
   }
+  if (doc.type === "credit_note") assertCreditable(tx, id, doc.total);
   const settings = salesSettings(tx);
   const year = doc.date.slice(0, 4);
   const seq = nextSequence(`sales.${doc.type}.${year}`, tx);
@@ -230,6 +234,56 @@ export function validateDocument(tx: Tx, id: number, userId: number) {
     .where(eq(salesDocuments.id, id))
     .run();
   return number;
+}
+
+/**
+ * Commercial rules checked at validation: free or loss-making lines, and the date order of
+ * invoice numbers. Lines taken over unchanged from a validated document were already accepted there.
+ */
+export function checkSalesRules(tx: Tx, id: number, user: AuthUser, issues: Issue[]) {
+  const doc = tx.select({ type: salesDocuments.type, date: salesDocuments.date }).from(salesDocuments).where(eq(salesDocuments.id, id)).get()!;
+  const settings = salesSettings(tx);
+
+  if (doc.type !== "credit_note") {
+    const src = alias(salesDocumentLines, "src");
+    const lines = tx
+      .select({
+        variantId: salesDocumentLines.variantId, sku: salesDocumentLines.sku, description: salesDocumentLines.description, quantity: salesDocumentLines.quantity,
+        unitPrice: salesDocumentLines.unitPrice, discountBp: salesDocumentLines.discountBp, net: salesDocumentLines.net,
+        srcPrice: src.unitPrice, srcDiscount: src.discountBp,
+      })
+      .from(salesDocumentLines)
+      .leftJoin(src, eq(src.id, salesDocumentLines.sourceLineId))
+      .where(eq(salesDocumentLines.documentId, id))
+      .orderBy(asc(salesDocumentLines.position))
+      .all()
+      .filter((l) => l.srcPrice == null || l.unitPrice < l.srcPrice || l.discountBp > l.srcDiscount!);
+    const name = (l: (typeof lines)[number]) => l.sku ?? l.description;
+    // a free-text line without price is a comment, not a gift
+    const free = lines.filter((l) => l.net <= 0 && (l.variantId || l.unitPrice > 0));
+    if (free.length) raise(issues, settings.freeMode, can(user, "sales.prices.free"), `Prix à 0 ou remise de 100 % : ${listSome(free.map(name))}.`);
+
+    const costs = unitCosts(lines.flatMap((l) => (l.variantId ? [l.variantId] : [])), tx);
+    const showCost = can(user, "products.costs.view");
+    const loss = lines.filter((l) => l.net > 0 && l.variantId && lossBelowCost(l, costs.get(l.variantId)?.cost) > 0);
+    if (loss.length) {
+      const text = loss.map((l) => (showCost ? `${name(l)} (${formatAmount(Math.round((l.net * 1000) / l.quantity))} pour un coût de ${formatAmount(costs.get(l.variantId!)!.cost)})` : name(l)));
+      raise(issues, settings.belowCostMode, can(user, "sales.prices.belowcost"), `Vente à perte : ${listSome(text)}.`);
+    }
+  }
+
+  if (doc.type === "invoice" || doc.type === "credit_note") {
+    const last = tx
+      .select({ number: salesDocuments.number, date: salesDocuments.date })
+      .from(salesDocuments)
+      .where(and(eq(salesDocuments.type, doc.type), ne(salesDocuments.status, "draft"), ne(salesDocuments.id, id), lte(salesDocuments.date, localToday())))
+      .orderBy(desc(salesDocuments.date), desc(salesDocuments.id))
+      .limit(1)
+      .get();
+    if (last && doc.date < last.date) {
+      raise(issues, "block", can(user, "sales.documents.backdate"), `Date antérieure à ${last.number} du ${frDate(last.date)} : les numéros ne suivraient plus l'ordre des dates.`);
+    }
+  }
 }
 
 export function loadDocument(id: number) {
@@ -250,28 +304,21 @@ export function loadDocument(id: number) {
     .innerJoin(salesDocuments, eq(salesDocuments.id, salesDocumentLinks.targetId))
     .where(eq(salesDocumentLinks.sourceId, id))
     .all();
-  // how much of each line has already been carried into documents of each next type
-  const transformed = lines.length
-    ? db
-        .select({ sourceLineId: salesDocumentLines.sourceLineId, type: salesDocuments.type, qty: sql<number>`sum(${salesDocumentLines.quantity})` })
-        .from(salesDocumentLines)
-        .innerJoin(salesDocuments, eq(salesDocuments.id, salesDocumentLines.documentId))
-        .where(and(inArray(salesDocumentLines.sourceLineId, lines.map((l) => l.id)), ne(salesDocuments.status, "cancelled")))
-        .groupBy(salesDocumentLines.sourceLineId, salesDocuments.type)
-        .all()
-    : [];
+  // how much of each line has already been carried into each next type, directly or further down the chain
+  const targets = doc.status === "validated" ? DOCUMENT_FLOW[doc.type].targets : [];
+  const quotas = targets.map((t) => ({ type: t, quota: new ChainQuota(db, "sales", t) }));
   const nameOf = (uid: number | null) => (uid ? db.select({ name: users.name }).from(users).where(eq(users.id, uid)).get()?.name ?? null : null);
   return {
     ...doc,
     lines: lines.map((l) => ({
       ...l,
-      transformed: Object.fromEntries(transformed.filter((t) => t.sourceLineId === l.id).map((t) => [t.type, t.qty])),
+      transformed: Object.fromEntries(quotas.map((q) => [q.type, l.quantity - q.quota.remaining(l.id)])) as Partial<Record<DocumentType, number>>,
     })),
     customer: doc.status === "draft" || !doc.customerSnapshot ? (customer ? { id: customer.id, ...customerSnapshot(customer.id) } : null) : { id: doc.customerId, ...doc.customerSnapshot },
     customerDefaults: customer ? { discountBp: customer.discountBp, vatExempt: customer.vatExempt, stampExempt: customer.stampExempt, priceListId: customer.priceListId } : null,
     sources,
     derived,
-    targets: doc.status === "validated" ? DOCUMENT_FLOW[doc.type].targets : [],
+    targets,
     createdByName: nameOf(doc.createdBy),
     validatedByName: nameOf(doc.validatedBy),
   };
@@ -305,19 +352,10 @@ export function convertDocuments(
     .where(inArray(salesDocumentLines.documentId, sources.map((s) => s.id)))
     .orderBy(asc(salesDocumentLines.documentId), asc(salesDocumentLines.position))
     .all();
-  const already = new Map(
-    tx
-      .select({ id: salesDocumentLines.sourceLineId, qty: sql<number>`sum(${salesDocumentLines.quantity})` })
-      .from(salesDocumentLines)
-      .innerJoin(salesDocuments, eq(salesDocuments.id, salesDocumentLines.documentId))
-      .where(and(inArray(salesDocumentLines.sourceLineId, srcLines.map((l) => l.id)), eq(salesDocuments.type, type), ne(salesDocuments.status, "cancelled")))
-      .groupBy(salesDocumentLines.sourceLineId)
-      .all()
-      .map((r) => [r.id!, r.qty]),
-  );
+  const quota = new ChainQuota(tx, "sales", type);
   const lines = srcLines.flatMap((l) => {
-    const remaining = l.quantity - (already.get(l.id) ?? 0);
-    if (remaining <= 0) return [];
+    const remaining = quota.takeUpTo(l.id, l.quantity);
+    if (!remaining) return [];
     return [{
       sourceLineId: l.id, variantId: l.variantId, sku: l.sku, description: l.description,
       unit: l.unit, quantity: remaining, unitPrice: l.unitPrice, discountBp: l.discountBp, taxBp: l.taxBp, fodec: l.fodec,

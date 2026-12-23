@@ -142,7 +142,7 @@ export function DepositDialog({ ids, total, onClose }: { ids: number[]; total: n
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings.data]);
   const save = useSave(() => api.post<{ depositId: number }>("/payments/instruments", { ids, action: "deposit", date, bank: bank || null }), {
-    setErrors,
+    form: { setErrors },
     success: "Bordereau de remise créé",
     onSuccess: (r) => {
       invalidateMoney(qc);

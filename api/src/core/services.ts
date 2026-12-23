@@ -1,7 +1,9 @@
-import { eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { db, type Tx } from "../db/client";
 import type { AuthUser } from "../modules/types";
-import { auditLog, sequences, settings } from "./schema";
+import { AppError, conflict } from "../lib/errors";
+import { frDate, localToday } from "../lib/http";
+import { auditLog, sequences, settings, users } from "./schema";
 
 export function audit(
   user: AuthUser | null,
@@ -38,6 +40,50 @@ export function nextSequence(key: string, tx: Tx = db): number {
     .returning({ value: sequences.value })
     .get();
   return row.value;
+}
+
+/* ───────────────────────────── simultaneous edits ───────────────────────────── */
+
+/**
+ * Refuses to overwrite what someone else saved since the user opened the draft. `sent` is the
+ * `updatedAt` the client loaded (absent: no check, e.g. scripts).
+ */
+export function assertFresh(tx: Tx, entity: string, id: number, current: Date, sent: string | null | undefined) {
+  if (!sent || new Date(sent).getTime() === current.getTime()) return;
+  const last = tx
+    .select({ name: users.name })
+    .from(auditLog)
+    .innerJoin(users, eq(users.id, auditLog.userId))
+    .where(and(eq(auditLog.entity, entity), eq(auditLog.entityId, id)))
+    .orderBy(desc(auditLog.id))
+    .limit(1)
+    .get();
+  throw new AppError(409, "stale", `Ce brouillon a été modifié entre-temps${last ? ` par ${last.name}` : ""}. Rechargez-le avant de continuer.`);
+}
+
+/** Timestamp of a save, always after the previous one so two saves never look the same. */
+export const nextVersion = (previous: Date) => new Date(Math.max(Date.now(), previous.getTime() + 1));
+
+/* ───────────────────────────── period closing ───────────────────────────── */
+
+export interface ClosingSettings {
+  /** Nothing dated on or before this day can be validated or cancelled any more. */
+  closedUntil: string | null;
+}
+export const closingSettings = (tx: Tx = db) => getSetting<ClosingSettings>("closing", { closedUntil: null }, tx);
+
+/** Refuses to post in (or take out of) a closed period. */
+export function assertOpenPeriod(date: string, tx: Tx = db) {
+  const { closedUntil } = closingSettings(tx);
+  if (closedUntil && date <= closedUntil) {
+    throw conflict(`La période est clôturée jusqu'au ${frDate(closedUntil)} : le document daté du ${frDate(date)} ne peut pas y être enregistré ou annulé.`);
+  }
+}
+
+/** Date of something being recorded for good: not in the future, nor in a closed period. */
+export function assertPostingDate(date: string, tx: Tx = db) {
+  if (date > localToday()) throw conflict(`La date du ${frDate(date)} est dans le futur : corrigez-la avant d'enregistrer.`);
+  assertOpenPeriod(date, tx);
 }
 
 export interface CompanySettings {

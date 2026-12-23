@@ -2,6 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { DOCUMENT_TYPES, type DocumentStatus, type DocumentType, type TaxGroup } from "@app/shared";
 import { api } from "@/lib/api";
 
+export type ControlMode = "off" | "warn" | "block";
+
 /** URL segment per document type. */
 export const TYPE_SLUGS: Record<DocumentType, string> = {
   quote: "devis",
@@ -84,6 +86,7 @@ export interface SalesDocument {
   validatedAt: string | null;
   cancelReason: string | null;
   createdAt: string;
+  updatedAt: string;
 }
 
 export interface SalesSettings {
@@ -94,6 +97,8 @@ export interface SalesSettings {
   prefixes: Record<DocumentType, string>;
   footer: string;
   invoiceTerms: string;
+  belowCostMode: ControlMode;
+  freeMode: ControlMode;
 }
 
 export const useSalesSettings = () => useQuery({ queryKey: ["/sales/settings"], queryFn: () => api.get<SalesSettings>("/sales/settings"), staleTime: 60_000 });

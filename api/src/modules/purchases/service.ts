@@ -1,11 +1,13 @@
 import { and, asc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import {
-  computeDocument, DEFAULT_FODEC_BP, DEFAULT_STAMP_MILLIMES, formatQty, PURCHASE_FLOW, PURCHASE_LABELS, type PurchaseType,
+  computeDocument, DEFAULT_FODEC_BP, DEFAULT_STAMP_MILLIMES, formatAmount, formatQty, PURCHASE_FLOW, PURCHASE_LABELS, type PurchaseType,
 } from "@app/shared";
 import { users } from "../../core/schema";
-import { getSetting, nextSequence } from "../../core/services";
+import { assertFresh, assertPostingDate, getSetting, nextSequence, nextVersion } from "../../core/services";
 import { db, type Tx } from "../../db/client";
+import { ChainQuota, creditableAmount } from "../../lib/chain";
 import { conflict, notFound, validationError } from "../../lib/errors";
+import { frDate } from "../../lib/http";
 import { productSuppliers, products, suppliers, units, variants } from "../products/schema";
 import { purchaseDocumentLines, purchaseDocumentLinks, purchaseDocuments, type SupplierSnapshot } from "./schema";
 import type { PurchaseInput } from "./validation";
@@ -99,18 +101,6 @@ function updateSupplierPrices(tx: Tx, docId: number, supplierId: number): number
 
 /* ───────────────────────────── write ───────────────────────────── */
 
-/** Quantity of a source line not yet carried into non-cancelled documents of `type` (excluding `excludeId`). */
-function remainingOnSource(tx: Tx, sourceLineId: number, type: PurchaseType, excludeId?: number): number {
-  const src = tx.select({ quantity: purchaseDocumentLines.quantity }).from(purchaseDocumentLines).where(eq(purchaseDocumentLines.id, sourceLineId)).get();
-  const carried = tx
-    .select({ qty: sql<number>`coalesce(sum(${purchaseDocumentLines.quantity}), 0)` })
-    .from(purchaseDocumentLines)
-    .innerJoin(purchaseDocuments, eq(purchaseDocuments.id, purchaseDocumentLines.documentId))
-    .where(and(eq(purchaseDocumentLines.sourceLineId, sourceLineId), eq(purchaseDocuments.type, type), ne(purchaseDocuments.status, "cancelled"), excludeId ? ne(purchaseDocuments.id, excludeId) : undefined))
-    .get()!.qty;
-  return (src?.quantity ?? 0) - carried;
-}
-
 export function writePurchase(tx: Tx, input: PurchaseInput, userId: number | null, existingId?: number): number {
   const supplier = tx.select().from(suppliers).where(eq(suppliers.id, input.supplierId)).get();
   if (!supplier) throw validationError({ supplierId: "Fournisseur introuvable." });
@@ -150,16 +140,17 @@ export function writePurchase(tx: Tx, input: PurchaseInput, userId: number | nul
   });
 
   // a transformed line cannot carry more than what is left on its source line
-  const requested = new Map<number, number>();
+  const quota = new ChainQuota(tx, "purchases", input.type, { excludeId: existingId });
   lines.forEach((l, i) => {
     if (!l.sourceLineId) return;
-    const total = (requested.get(l.sourceLineId) ?? 0) + l.quantity;
-    requested.set(l.sourceLineId, total);
-    const left = remainingOnSource(tx, l.sourceLineId, input.type, existingId);
-    if (total > left) throw validationError({ [`lines.${i}.quantity`]: `Dépasse la quantité restante sur le document d'origine (${formatQty(Math.max(0, left))}).` });
+    const left = quota.remaining(l.sourceLineId);
+    quota.take(l.sourceLineId, l.quantity);
+    if (l.quantity > left) throw validationError({ [`lines.${i}.quantity`]: `Dépasse la quantité restante sur le document d'origine (${formatQty(Math.max(0, left))}).` });
   });
 
   const flow = PURCHASE_FLOW[input.type];
+  if (flow.hasDueDate && input.dueDate && input.dueDate < input.date) throw validationError({ dueDate: "Antérieure à la date du document." });
+  assertNewReference(tx, input, existingId);
   const totals = computeDocument(lines, { fodecBp: DEFAULT_FODEC_BP, stamp: flow.stamped && input.applyStamp ? DEFAULT_STAMP_MILLIMES : 0 });
   const row = {
     type: input.type, supplierId: input.supplierId, date: input.date,
@@ -171,11 +162,12 @@ export function writePurchase(tx: Tx, input: PurchaseInput, userId: number | nul
 
   let docId: number;
   if (existingId) {
-    const cur = tx.select({ status: purchaseDocuments.status, type: purchaseDocuments.type }).from(purchaseDocuments).where(eq(purchaseDocuments.id, existingId)).get();
+    const cur = tx.select({ status: purchaseDocuments.status, type: purchaseDocuments.type, updatedAt: purchaseDocuments.updatedAt }).from(purchaseDocuments).where(eq(purchaseDocuments.id, existingId)).get();
     if (!cur) throw notFound("Document introuvable.");
     if (cur.status !== "draft") throw conflict("Seuls les brouillons peuvent être modifiés.");
     if (cur.type !== input.type) throw conflict("Le type d'un document ne peut pas être changé : utilisez « Transformer ».");
-    tx.update(purchaseDocuments).set(row).where(eq(purchaseDocuments.id, existingId)).run();
+    assertFresh(tx, "purchases.document", existingId, cur.updatedAt, input.updatedAt);
+    tx.update(purchaseDocuments).set({ ...row, updatedAt: nextVersion(cur.updatedAt) }).where(eq(purchaseDocuments.id, existingId)).run();
     tx.delete(purchaseDocumentLines).where(eq(purchaseDocumentLines.documentId, existingId)).run();
     docId = existingId;
   } else {
@@ -186,23 +178,55 @@ export function writePurchase(tx: Tx, input: PurchaseInput, userId: number | nul
       .values(lines.map((l, i) => ({ ...l, documentId: docId, gross: totals.lines[i].gross, discount: totals.lines[i].discount, net: totals.lines[i].net, fodecAmount: totals.lines[i].fodec, tax: totals.lines[i].tax, total: totals.lines[i].total })))
       .run();
   }
+  if (existingId && input.type === "credit_note") assertCreditable(tx, docId, totals.total);
   return docId;
+}
+
+/** The same supplier invoice (or credit note) entered twice would be paid twice. */
+function assertNewReference(tx: Tx, doc: { type: PurchaseType; supplierId: number; date: string; supplierReference: string | null }, selfId?: number) {
+  if (!doc.supplierReference || (doc.type !== "invoice" && doc.type !== "credit_note")) return;
+  const twin = tx
+    .select({ id: purchaseDocuments.id, number: purchaseDocuments.number, date: purchaseDocuments.date })
+    .from(purchaseDocuments)
+    .where(
+      and(
+        eq(purchaseDocuments.type, doc.type), eq(purchaseDocuments.supplierId, doc.supplierId), ne(purchaseDocuments.status, "cancelled"),
+        selfId ? ne(purchaseDocuments.id, selfId) : undefined,
+        // some suppliers restart their numbers every year
+        sql`substr(${purchaseDocuments.date}, 1, 4) = ${doc.date.slice(0, 4)}`,
+        sql`upper(replace(${purchaseDocuments.supplierReference}, ' ', '')) = ${doc.supplierReference.replace(/ /g, "").toUpperCase()}`,
+      ),
+    )
+    .limit(1)
+    .get();
+  if (twin) throw validationError({ supplierReference: `Déjà saisi : ${twin.number ?? `brouillon #${twin.id}`} du ${frDate(twin.date)}.` }, `Le n° ${doc.supplierReference} de ce fournisseur est déjà enregistré.`);
+}
+
+function assertCreditable(tx: Tx, id: number, total: number) {
+  const c = creditableAmount(tx, "purchases", id);
+  if (c && total > c.left) throw conflict(`Cet avoir (${formatAmount(total)} DT) dépasse ce qui peut encore être crédité sur ${c.invoices} : ${formatAmount(c.left)} DT.`);
 }
 
 /* ───────────────────────────── validate ───────────────────────────── */
 
-export function validatePurchase(tx: Tx, id: number, userId: number | null): { number: string; pricesUpdated: number } {
+export function validatePurchase(tx: Tx, id: number, userId: number | null, sentVersion?: string | null): { number: string; pricesUpdated: number } {
   const doc = tx.select().from(purchaseDocuments).where(eq(purchaseDocuments.id, id)).get();
   if (!doc) throw notFound("Document introuvable.");
   if (doc.status !== "draft") throw conflict("Ce document est déjà validé ou annulé.");
+  assertFresh(tx, "purchases.document", id, doc.updatedAt, sentVersion);
+  assertPostingDate(doc.date, tx);
   const lines = tx.select({ sourceLineId: purchaseDocumentLines.sourceLineId, qty: purchaseDocumentLines.quantity }).from(purchaseDocumentLines).where(eq(purchaseDocumentLines.documentId, id)).all();
   if (!lines.length) throw conflict("Ajoutez au moins une ligne avant de valider.");
+  if (lines.some((l) => l.qty <= 0)) throw conflict("Les quantités doivent être positives. Pour un retour, faites un avoir fournisseur.");
   if (doc.type === "invoice" && !doc.supplierReference) throw validationError({ supplierReference: "Indiquez le n° de la facture du fournisseur." });
-  const sourced = new Map<number, number>();
-  for (const l of lines) if (l.sourceLineId) sourced.set(l.sourceLineId, (sourced.get(l.sourceLineId) ?? 0) + l.qty);
-  for (const [lineId, qty] of sourced) {
-    if (qty > remainingOnSource(tx, lineId, doc.type, id)) throw conflict("Certaines quantités dépassent ce qui reste à transformer sur le document d'origine. Ouvrez le brouillon et ajustez-les.");
+  const quota = new ChainQuota(tx, "purchases", doc.type, { excludeId: id });
+  for (const l of lines) {
+    if (!l.sourceLineId) continue;
+    if (l.qty > quota.remaining(l.sourceLineId)) throw conflict("Certaines quantités dépassent ce qui reste à transformer sur le document d'origine. Ouvrez le brouillon et ajustez-les.");
+    quota.take(l.sourceLineId, l.qty);
   }
+  assertNewReference(tx, doc, id);
+  if (doc.type === "credit_note") assertCreditable(tx, id, doc.total);
   const settings = purchaseSettings(tx);
   const year = doc.date.slice(0, 4);
   const number = formatNumber(settings.numberFormat, settings.prefixes[doc.type] || PURCHASE_LABELS[doc.type].prefix, doc.date, nextSequence(`purchases.${doc.type}.${year}`, tx));
@@ -223,24 +247,17 @@ export function loadPurchase(id: number) {
   const linkCols = { id: purchaseDocuments.id, type: purchaseDocuments.type, number: purchaseDocuments.number, status: purchaseDocuments.status, date: purchaseDocuments.date, total: purchaseDocuments.total };
   const sources = db.select(linkCols).from(purchaseDocumentLinks).innerJoin(purchaseDocuments, eq(purchaseDocuments.id, purchaseDocumentLinks.sourceId)).where(eq(purchaseDocumentLinks.targetId, id)).all();
   const derived = db.select(linkCols).from(purchaseDocumentLinks).innerJoin(purchaseDocuments, eq(purchaseDocuments.id, purchaseDocumentLinks.targetId)).where(eq(purchaseDocumentLinks.sourceId, id)).all();
-  const transformed = lines.length
-    ? db
-        .select({ sourceLineId: purchaseDocumentLines.sourceLineId, type: purchaseDocuments.type, qty: sql<number>`sum(${purchaseDocumentLines.quantity})` })
-        .from(purchaseDocumentLines)
-        .innerJoin(purchaseDocuments, eq(purchaseDocuments.id, purchaseDocumentLines.documentId))
-        .where(and(inArray(purchaseDocumentLines.sourceLineId, lines.map((l) => l.id)), ne(purchaseDocuments.status, "cancelled")))
-        .groupBy(purchaseDocumentLines.sourceLineId, purchaseDocuments.type)
-        .all()
-    : [];
+  const targets = doc.status === "validated" ? PURCHASE_FLOW[doc.type].targets : [];
+  const quotas = targets.map((t) => ({ type: t, quota: new ChainQuota(db, "purchases", t) }));
   const nameOf = (uid: number | null) => (uid ? db.select({ name: users.name }).from(users).where(eq(users.id, uid)).get()?.name ?? null : null);
   const supplier = db.select().from(suppliers).where(eq(suppliers.id, doc.supplierId)).get();
   return {
     ...doc,
-    lines: lines.map((l) => ({ ...l, transformed: Object.fromEntries(transformed.filter((t) => t.sourceLineId === l.id).map((t) => [t.type, t.qty])) })),
+    lines: lines.map((l) => ({ ...l, transformed: Object.fromEntries(quotas.map((q) => [q.type, l.quantity - q.quota.remaining(l.id)])) as Partial<Record<PurchaseType, number>> })),
     supplier: doc.status !== "draft" && doc.supplierSnapshot ? { id: doc.supplierId, ...doc.supplierSnapshot } : supplier ? { id: supplier.id, ...supplierSnapshot(supplier.id, db) } : null,
     sources,
     derived,
-    targets: doc.status === "validated" ? PURCHASE_FLOW[doc.type].targets : [],
+    targets,
     createdByName: nameOf(doc.createdBy),
     validatedByName: nameOf(doc.validatedBy),
   };
@@ -259,9 +276,10 @@ export function convertPurchases(tx: Tx, sourceIds: number[], type: PurchaseType
   if (new Set(sources.map((s) => s.supplierId)).size > 1) throw conflict("Les documents à regrouper doivent appartenir au même fournisseur.");
 
   const srcLines = tx.select().from(purchaseDocumentLines).where(inArray(purchaseDocumentLines.documentId, sources.map((s) => s.id))).orderBy(asc(purchaseDocumentLines.documentId), asc(purchaseDocumentLines.position)).all();
+  const quota = new ChainQuota(tx, "purchases", type);
   const lines = srcLines.flatMap((l) => {
-    const remaining = remainingOnSource(tx, l.id, type);
-    if (remaining <= 0) return [];
+    const remaining = quota.takeUpTo(l.id, l.quantity);
+    if (!remaining) return [];
     return [{ sourceLineId: l.id, variantId: l.variantId, sku: l.sku, supplierSku: l.supplierSku, description: l.description, unit: l.unit, quantity: remaining, unitPrice: l.unitPrice, discountBp: l.discountBp, taxBp: l.taxBp, fodec: l.fodec }];
   });
   if (!lines.length) throw conflict(`Tout a déjà été transformé en ${PURCHASE_LABELS[type].many.toLowerCase()}.`);

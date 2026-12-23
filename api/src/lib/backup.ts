@@ -25,3 +25,19 @@ export function pruneBackups(keep: number, dir = config.backupDir): string[] {
   for (const f of removed) fs.unlinkSync(path.join(dir, f));
   return removed;
 }
+
+/** Milliseconds since the newest backup, or null when there is none. */
+export function latestBackupAge(dir = config.backupDir): number | null {
+  if (!fs.existsSync(dir)) return null;
+  const times = fs.readdirSync(dir).filter((f) => /^commerce-.*\.db$/.test(f)).map((f) => fs.statSync(path.join(dir, f)).mtimeMs);
+  return times.length ? Date.now() - Math.max(...times) : null;
+}
+
+/** Copies a backup elsewhere, under a temporary name first so a cut never leaves half a file. */
+export function copyBackup(file: string, dir: string): { copy: string; sameDisk: boolean } {
+  fs.mkdirSync(dir, { recursive: true });
+  const copy = path.join(dir, path.basename(file));
+  fs.copyFileSync(file, `${copy}.part`);
+  fs.renameSync(`${copy}.part`, copy);
+  return { copy, sameDisk: fs.statSync(dir).dev === fs.statSync(path.dirname(file)).dev };
+}

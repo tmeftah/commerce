@@ -67,7 +67,7 @@ function UserDialog({ id, onClose }: { id: number | null; onClose: () => void })
   }, [user.data]);
 
   const save = useSave((body: typeof empty) => (id ? api.put(`/core/users/${id}`, body) : api.post("/core/users", body)), {
-    setErrors: form.setErrors,
+    form,
     invalidate: [["/core/users"]],
     success: id ? "Utilisateur mis à jour" : "Utilisateur créé",
     onSuccess: onClose,

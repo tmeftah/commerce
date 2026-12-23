@@ -11,7 +11,8 @@ services:
       - ./data:/data
       - ./backups:/backups
 
-  # Automatic backup every BACKUP_INTERVAL_HOURS (keeps the newest BACKUP_KEEP files).
+  # Automatic backup at startup, then every BACKUP_INTERVAL_HOURS (keeps the newest BACKUP_KEEP files).
+  # BACKUP_COPY_PATH (.env): a second folder, on another disk or a network share, that gets a copy.
   backup:
     image: commerce:latest
     restart: unless-stopped
@@ -20,7 +21,10 @@ services:
       app: { condition: service_healthy }
     # the image's healthcheck probes the HTTP server, which this container doesn't run
     healthcheck: { disable: true }
+    environment:
+      BACKUP_COPY_DIR: ${BACKUP_COPY_PATH:+/backups-copy}
     volumes:
       - ./data:/data
       - ./backups:/backups
-    command: ["sh", "-c", "while true; do sleep $${BACKUP_INTERVAL_HOURS:-24}h; node backup.js; done"]
+      - ${BACKUP_COPY_PATH:-./backups}:/backups-copy
+    command: ["sh", "-c", "while true; do node backup.js --auto || echo BACKUP FAILED; sleep $${BACKUP_INTERVAL_HOURS:-24}h; done"]

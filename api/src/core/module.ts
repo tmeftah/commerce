@@ -6,12 +6,12 @@ import { z } from "zod";
 import { db } from "../db/client";
 import { backupDatabase } from "../lib/backup";
 import { conflict, notFound, validationError } from "../lib/errors";
-import { body, idParam, pageQuery, paged, zOptStr, zStr } from "../lib/http";
+import { body, idParam, localToday, pageQuery, paged, zOptDate, zOptStr, zStr } from "../lib/http";
 import { hashPassword } from "../lib/password";
 import { allPermissionKeys, enabledModules } from "../modules/state";
 import type { ApiModule, AppEnv } from "../modules/types";
 import { requirePerm } from "./auth";
-import { audit, DEFAULT_COMPANY, getSetting, setSetting } from "./services";
+import { audit, closingSettings, DEFAULT_COMPANY, getSetting, setSetting } from "./services";
 import { auditLog, rolePermissions, roles, sessions, userRoles, users } from "./schema";
 
 const P = {
@@ -84,7 +84,7 @@ const usersRoutes = new Hono<AppEnv>()
     const hash = input.password ? await hashPassword(input.password) : undefined;
     db.transaction((tx) => {
       const { password, roleIds, ...fields } = input;
-      const r = tx.update(users).set({ ...fields, ...(hash ? { passwordHash: hash } : {}) }).where(eq(users.id, id)).run();
+      const r = tx.update(users).set({ ...fields, ...(hash ? { passwordHash: hash, mustChangePassword: false } : {}) }).where(eq(users.id, id)).run();
       if (!r.changes) throw notFound();
       tx.delete(userRoles).where(eq(userRoles.userId, id)).run();
       if (roleIds.length) tx.insert(userRoles).values(roleIds.map((roleId) => ({ userId: id, roleId }))).run();
@@ -184,6 +184,15 @@ const settingsRoutes = new Hono<AppEnv>()
     setSetting("company", input);
     audit(c.get("user"), "update", "core.settings", null, "company");
     return c.json(getSetting("company", DEFAULT_COMPANY));
+  })
+  .get("/closing", (c) => c.json(closingSettings()))
+  .put("/closing", requirePerm(P.settings), async (c) => {
+    const { closedUntil } = await body(c, z.object({ closedUntil: zOptDate }));
+    if (closedUntil && closedUntil > localToday()) throw validationError({ closedUntil: "La date de clôture ne peut pas être dans le futur." });
+    const before = closingSettings().closedUntil;
+    setSetting("closing", { closedUntil });
+    audit(c.get("user"), "update", "core.settings", null, "closing", { before, after: closedUntil });
+    return c.json(closingSettings());
   });
 
 /* ------------------------------ module ------------------------------ */

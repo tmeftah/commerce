@@ -269,6 +269,10 @@ export function loadProduct(id: number, opts: { costs: boolean }) {
   };
 }
 
+/** Documents and stock operations using these variants, across modules. */
+export const variantUsage = (variantIds: number[], tx: Tx = db): number =>
+  variantIds.length ? runHook("products.usage", tx, variantIds).reduce((a, b) => a + b, 0) : 0;
+
 /* ───────────────────────────── save ───────────────────────────── */
 
 /**
@@ -341,6 +345,10 @@ export function saveProduct(tx: Tx, input: ProductInput, existingId?: number): n
     if (v.barcodes.length) tx.insert(barcodes).values(v.barcodes.map((b) => ({ variantId: vid, code: b.code, kind: b.kind }))).run();
   });
   const removed = existing.filter((e) => !keep.has(e.id)).map((e) => e.id);
+  if (removed.length && variantUsage(removed, tx)) {
+    const skus = existing.filter((e) => removed.includes(e.id)).map((e) => e.sku).join(", ");
+    throw conflict(`Variante déjà utilisée (${skus}) : désactivez-la au lieu de la supprimer.`);
+  }
   if (removed.length) tx.delete(variants).where(inArray(variants.id, removed)).run();
 
   const variantRef = (sku: string | null | undefined, field: string) => {

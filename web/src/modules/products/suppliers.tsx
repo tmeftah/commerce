@@ -66,7 +66,7 @@ function SupplierDialog({ id, onClose, readOnly }: { id: number | null; onClose:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q.data]);
   const save = useSave((b: typeof empty) => (id ? api.put(`/products/suppliers/${id}`, b) : api.post("/products/suppliers", b)), {
-    setErrors: form.setErrors,
+    form,
     invalidate: [["/products/suppliers"], ["/products/options"]],
     success: "Fournisseur enregistré",
     onSuccess: onClose,

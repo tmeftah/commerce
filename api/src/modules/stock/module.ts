@@ -7,10 +7,10 @@ import { audit, setSetting } from "../../core/services";
 import { db, type Tx } from "../../db/client";
 import { crud } from "../../lib/crud";
 import { conflict, forbidden, notFound, validationError } from "../../lib/errors";
-import { body, idParam, pageQuery, paged } from "../../lib/http";
+import { body, idParam, pageQuery, paged, sentVersion } from "../../lib/http";
 import { products, units, variants } from "../products/schema";
 import type { ApiModule, AppEnv, AuthUser } from "../types";
-import { stockCosts, stockLevels, stockMovements, stockOperations, warehouses, MOVEMENT_KINDS, type MovementKind } from "./schema";
+import { stockCosts, stockLevels, stockMovements, stockOperationLines, stockOperations, warehouses, MOVEMENT_KINDS, type MovementKind } from "./schema";
 import { seedStock, seedStockDemo } from "./seed";
 import {
   DEFAULT_STOCK_SETTINGS, defaultWarehouseId, loadOperation, OPERATION_LABELS, onPurchaseDocumentCancelled, onPurchaseDocumentValidated, onSalesDocumentCancelled, onSalesDocumentValidated,
@@ -24,6 +24,7 @@ export const SK = {
   adjust: "stock.adjustments.manage",
   counts: "stock.counts.manage",
   validate: "stock.operations.validate",
+  negative: "stock.negative.override",
   warehouses: "stock.warehouses.manage",
   settings: "stock.settings.manage",
 };
@@ -270,11 +271,12 @@ const operationsRoutes = new Hono<AppEnv>()
     audit(user, "delete", "stock.operation", op.id, opLabel(op.type, null, op.id));
     return c.json({ ok: true });
   })
-  .post("/:id/validate", requirePerm(SK.validate), (c) => {
+  .post("/:id/validate", requirePerm(SK.validate), async (c) => {
     const user = c.get("user");
     const op = getOp(idParam(c));
+    const version = await sentVersion(c);
     const number = db.transaction((tx) => {
-      const n = validateOperation(tx, op.id, user);
+      const n = validateOperation(tx, op.id, user, version);
       audit(user, "validate", "stock.operation", op.id, opLabel(op.type, n, op.id), undefined, tx);
       return n;
     });
@@ -335,6 +337,7 @@ export const stockModule: ApiModule = {
     { key: SK.adjust, label: "Ajustements, transferts et seuils d'alerte (brouillons)", group: "Opérations" },
     { key: SK.counts, label: "Saisir les inventaires", group: "Opérations" },
     { key: SK.validate, label: "Valider les opérations de stock", group: "Opérations" },
+    { key: SK.negative, label: "Sortir plus que le stock disponible", group: "Opérations" },
     { key: SK.warehouses, label: "Gérer les dépôts", group: "Paramètres" },
     { key: SK.settings, label: "Paramètres du stock", group: "Paramètres" },
   ],
@@ -365,10 +368,13 @@ export const stockModule: ApiModule = {
   seed: seedStock,
   seedDemo: seedStockDemo,
   hooks: {
-    "sales.document.validated": (tx, doc, user) => onSalesDocumentValidated(tx, doc, user),
+    "sales.document.validated": (tx, doc, user, issues) => onSalesDocumentValidated(tx, doc, user, issues),
     "sales.document.cancelled": (tx, doc, user) => onSalesDocumentCancelled(tx, doc, user),
-    "purchases.document.validated": (tx, doc, user) => onPurchaseDocumentValidated(tx, doc, user),
+    "purchases.document.validated": (tx, doc, user, issues) => onPurchaseDocumentValidated(tx, doc, user, issues),
     "purchases.document.cancelled": (tx, doc, user) => onPurchaseDocumentCancelled(tx, doc, user),
+    "products.usage": (tx, variantIds) =>
+      tx.select({ n: count() }).from(stockMovements).where(inArray(stockMovements.variantId, variantIds)).get()!.n +
+      tx.select({ n: count() }).from(stockOperationLines).where(inArray(stockOperationLines.variantId, variantIds)).get()!.n,
     "products.costs": (tx, variantIds) => {
       if (!variantIds.length) return new Map();
       const rows = tx.select({ id: stockCosts.variantId, cost: stockCosts.avgCost }).from(stockCosts).where(inArray(stockCosts.variantId, variantIds)).all();

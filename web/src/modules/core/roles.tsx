@@ -73,7 +73,7 @@ export function RoleEditor() {
   }, [role.data]);
 
   const save = useSave((body: typeof emptyRole) => (id ? api.put(`/core/roles/${id}`, body) : api.post<{ id: number }>("/core/roles", body)), {
-    setErrors: form.setErrors,
+    form,
     invalidate: [["/core/roles"]],
     success: "Rôle enregistré",
     onSuccess: () => navigate("/admin/roles"),

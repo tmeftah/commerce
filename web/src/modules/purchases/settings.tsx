@@ -20,7 +20,7 @@ export function PurchaseSettingsPage() {
     if (q.data) form.reset(q.data);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q.data]);
-  const save = useSave((b: PurchaseSettings) => api.put("/purchases/settings", b), { setErrors: form.setErrors, invalidate: [["/purchases/settings"]], success: "Paramètres enregistrés" });
+  const save = useSave((b: PurchaseSettings) => api.put("/purchases/settings", b), { form, invalidate: [["/purchases/settings"]], success: "Paramètres enregistrés" });
   useHotkey(["mod+s", "mod+enter"], () => form.values && save.mutate(form.values), { inInputs: true });
   const v = form.values;
   if (!v) return null;

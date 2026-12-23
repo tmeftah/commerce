@@ -3,15 +3,16 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { normalizeSearch, PURCHASE_LABELS, PURCHASE_TYPES, type PurchaseType } from "@app/shared";
 import { can, requirePerm } from "../../core/auth";
-import { audit, setSetting } from "../../core/services";
+import { assertOpenPeriod, audit, setSetting } from "../../core/services";
 import { db, type Tx } from "../../db/client";
 import { conflict, forbidden, notFound } from "../../lib/errors";
-import { body, idParam, localToday, pageQuery, paged, zStr } from "../../lib/http";
+import { body, idParam, localToday, pageQuery, paged, sentVersion, zStr } from "../../lib/http";
 import { enrichRows, runHook, type PurchaseDocumentEvent } from "../hooks";
 import { suppliers } from "../products/schema";
+import { assertNoBlock, listSome, previewIssues, type Issue } from "../issues";
 import type { ApiModule, AppEnv, AuthUser, PermissionDef } from "../types";
 import { replenish } from "./replenish";
-import { purchaseDocuments } from "./schema";
+import { purchaseDocumentLines, purchaseDocuments } from "./schema";
 import { seedPurchasesDemo } from "./seed";
 import { convertPurchases, DEFAULT_PURCHASE_SETTINGS, loadPurchase, purchaseSettings, supplierTerms, validatePurchase, writePurchase } from "./service";
 import { purchaseConvertInput, purchaseInput, purchaseSettingsInput, replenishInput } from "./validation";
@@ -39,6 +40,20 @@ function documentEvent(tx: Tx, id: number): PurchaseDocumentEvent {
     .from(purchaseDocuments)
     .where(eq(purchaseDocuments.id, id))
     .get()!;
+}
+
+function runValidation(tx: Tx, d: { id: number; type: PurchaseType }, user: AuthUser, issues: Issue[], version: string | null) {
+  if (d.type !== "credit_note") {
+    const free = tx
+      .select({ sku: purchaseDocumentLines.sku })
+      .from(purchaseDocumentLines)
+      .where(and(eq(purchaseDocumentLines.documentId, d.id), sql`${purchaseDocumentLines.variantId} is not null`, sql`${purchaseDocumentLines.net} <= 0`))
+      .all();
+    if (free.length) issues.push({ level: "warn", message: `Article sans prix d'achat : ${listSome(free.map((l) => l.sku ?? "—"))}. Le coût moyen ne sera pas modifié.` });
+  }
+  const res = validatePurchase(tx, d.id, user.id, version);
+  runHook("purchases.document.validated", tx, documentEvent(tx, d.id), user, issues);
+  return res;
 }
 
 /* ───────────────────────────── documents ───────────────────────────── */
@@ -120,13 +135,21 @@ const documentsRoutes = new Hono<AppEnv>()
     audit(user, "delete", "purchases.document", d.id, docLabel(d.type, null, d.id));
     return c.json({ ok: true });
   })
-  .post("/:id/validate", (c) => {
+  .get("/:id/check", (c) => {
     const user = c.get("user");
     const d = getDoc(idParam(c));
     assertDoc(user, d.type, "validate");
+    return c.json({ issues: previewIssues((tx, issues) => runValidation(tx, d, user, issues, null)) });
+  })
+  .post("/:id/validate", async (c) => {
+    const user = c.get("user");
+    const d = getDoc(idParam(c));
+    assertDoc(user, d.type, "validate");
+    const version = await sentVersion(c);
     const res = db.transaction((tx) => {
-      const r = validatePurchase(tx, d.id, user.id);
-      runHook("purchases.document.validated", tx, documentEvent(tx, d.id), user);
+      const issues: Issue[] = [];
+      const r = runValidation(tx, d, user, issues, version);
+      assertNoBlock(issues);
       audit(user, "validate", "purchases.document", d.id, docLabel(d.type, r.number, d.id), r.pricesUpdated ? { pricesUpdated: r.pricesUpdated } : undefined, tx);
       return r;
     });
@@ -145,6 +168,7 @@ const documentsRoutes = new Hono<AppEnv>()
       .get()!.n;
     if (active) throw conflict("Des documents ont été générés à partir de celui-ci : annulez-les d'abord.");
     db.transaction((tx) => {
+      assertOpenPeriod(documentEvent(tx, d.id).date, tx);
       tx.update(purchaseDocuments).set({ status: "cancelled", cancelledAt: new Date(), cancelReason: reason }).where(eq(purchaseDocuments.id, d.id)).run();
       runHook("purchases.document.cancelled", tx, documentEvent(tx, d.id), user);
       audit(user, "cancel", "purchases.document", d.id, docLabel(d.type, d.number, d.id), { reason }, tx);
@@ -268,6 +292,7 @@ export const purchasesModule: ApiModule = {
   },
   seedDemo: seedPurchasesDemo,
   hooks: {
+    "products.usage": (tx, variantIds) => tx.select({ n: count() }).from(purchaseDocumentLines).where(inArray(purchaseDocumentLines.variantId, variantIds)).get()!.n,
     /** Line entry on purchase documents: the chosen supplier's price and reference for each article. */
     "products.lookup": (variantIds, { query, user }) => {
       const out = new Map<number, Record<string, unknown>>();

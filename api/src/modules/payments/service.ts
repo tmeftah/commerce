@@ -1,13 +1,15 @@
 import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import {
-  agingBucket, AGING_BUCKETS, BP, INSTRUMENT_METHODS, NORMAL_DIRECTION, roundHalfUp, settlementState,
+  agingBucket, AGING_BUCKETS, BP, formatAmount, INSTRUMENT_METHODS, NORMAL_DIRECTION, roundHalfUp, settlementState,
   type AgingKey, type PartyKind, type PaymentDirection,
 } from "@app/shared";
 import { users } from "../../core/schema";
-import { getSetting, nextSequence } from "../../core/services";
+import { assertPostingDate, getSetting, nextSequence } from "../../core/services";
 import { db, type Tx } from "../../db/client";
-import { conflict, notFound, validationError } from "../../lib/errors";
-import { localToday } from "../../lib/http";
+import { ChainQuota } from "../../lib/chain";
+import { AppError, conflict, notFound, validationError } from "../../lib/errors";
+import { frDate, localToday } from "../../lib/http";
+import { raise, type Issue } from "../issues";
 import { suppliers } from "../products/schema";
 import { customers } from "../sales/schema";
 import { paymentAllocations, paymentDeposits, payments } from "./schema";
@@ -217,6 +219,8 @@ export function writePayment(tx: Tx, input: PaymentInput, userId: number | null)
   const instrument = INSTRUMENT_METHODS.includes(input.method);
   if (instrument && !input.instrumentNumber) throw validationError({ instrumentNumber: "Numéro requis." });
   if (input.method === "draft" && !input.dueDate) throw validationError({ dueDate: "Échéance requise pour une traite." });
+  assertPostingDate(input.date, tx);
+  if (instrument && !input.allowDuplicate) assertNewInstrument(tx, input);
   checkAllocations(tx, kind, direction, partyId, input.amount + withholding, input.allocations);
 
   const row = tx
@@ -237,6 +241,36 @@ export function writePayment(tx: Tx, input: PaymentInput, userId: number | null)
     tx.insert(paymentAllocations).values(input.allocations.filter((a) => a.amount > 0).map((a) => ({ module: MODULE_OF[kind], documentId: a.documentId, paymentId: row.id, amount: a.amount }))).run();
   }
   return row.id;
+}
+
+/** The same cheque or traite entered twice: refused until the user confirms it is another one. */
+function assertNewInstrument(tx: Tx, input: PaymentInput) {
+  const party = sql`p.${PAY_PARTY[input.partyKind]} = ${input.partyId}`;
+  const twin = tx.get<{ number: string; date: string; amount: number }>(sql`
+    select p.number, p.date, p.amount from payments p
+    where p.status = 'validated' and p.party_kind = ${input.partyKind} and p.direction = ${input.direction} and p.method = ${input.method}
+      and upper(replace(p.instrument_number, ' ', '')) = ${input.instrumentNumber!.replace(/ /g, "").toUpperCase()}
+      and (${party} ${input.bank ? sql`or upper(trim(p.bank)) = ${input.bank.trim().toUpperCase()}` : sql``})
+    limit 1`);
+  if (twin) {
+    throw new AppError(409, "duplicate", `Le n° ${input.instrumentNumber} est déjà enregistré : ${twin.number} du ${frDate(twin.date)}, ${formatAmount(twin.amount)} DT.`);
+  }
+}
+
+/* ───────────────────────────── credit notes used on invoices ───────────────────────────── */
+
+/** Uses what is left of a credit note to settle an open invoice of the same party (imputation). */
+export function imputeOn(tx: Tx, kind: PartyKind, creditNoteId: number, invoiceId: number, amount?: number | null): number {
+  const credit = openDocuments(tx, kind, { ids: [creditNoteId], type: "credit_note" })[0];
+  const invoice = openDocuments(tx, kind, { ids: [invoiceId] })[0];
+  if (!credit) throw conflict("Cet avoir est déjà entièrement utilisé, ou n'est pas validé.");
+  if (!invoice) throw conflict("Cette facture est déjà réglée, ou n'est pas validée.");
+  if (credit.partyId !== invoice.partyId) throw conflict("L'avoir et la facture ne concernent pas le même tiers.");
+  const max = Math.min(credit.remaining, invoice.remaining);
+  const value = amount ?? max;
+  if (value <= 0 || value > max) throw validationError({ amount: `Montant maximum : ${formatAmount(max)} DT.` });
+  tx.insert(paymentAllocations).values({ module: MODULE_OF[kind], documentId: invoiceId, creditDocumentId: creditNoteId, amount: value }).run();
+  return value;
 }
 
 /** Re-does the lettrage of a payment (e.g. an advance allocated later to its invoice). */
@@ -285,6 +319,8 @@ export function instrumentAction(tx: Tx, ids: number[], action: InstrumentAction
   const bad = rows.find((p) => !allow[action].includes(p.instrumentStatus));
   if (bad) throw conflict(`${bad.number} : action impossible dans son état actuel.`);
 
+  assertPostingDate(opts.date, tx);
+
   let depositId: number | null = null;
   if (action === "deposit") {
     if (rows.some((p) => p.direction !== "in")) throw conflict("Seuls les effets reçus peuvent être remis en banque.");
@@ -298,10 +334,11 @@ export function instrumentAction(tx: Tx, ids: number[], action: InstrumentAction
     tx.update(payments).set({ instrumentStatus: "rejected", rejectedAt: opts.date, rejectReason: opts.reason, paidAt: null }).where(inArray(payments.id, ids)).run();
   } else {
     // back to the portfolio: out of its deposit slip, or a rejected effect presented again
+    // one by one, so that each effect sees what the previous one settles again
     for (const p of rows) {
       if (p.instrumentStatus === "rejected") assertAllocationsStillFit(tx, p.id, p.partyKind);
+      tx.update(payments).set({ instrumentStatus: "pending", depositId: null, rejectedAt: null, rejectReason: null }).where(eq(payments.id, p.id)).run();
     }
-    tx.update(payments).set({ instrumentStatus: "pending", depositId: null, rejectedAt: null, rejectReason: null }).where(inArray(payments.id, ids)).run();
   }
   return depositId;
 }
@@ -384,7 +421,20 @@ export function partyBalances(tx: Tx, kind: PartyKind, opts: { partyIds?: number
 export function partySummary(tx: Tx, kind: PartyKind, partyId: number) {
   const b = partyBalances(tx, kind, { partyIds: [partyId] })[0];
   if (!b) throw notFound();
-  return { ...b, exposure: b.balance + (kind === "customer" ? b.pending : 0) };
+  const unbilled = kind === "customer" ? unbilledDeliveries(tx, partyId) : 0;
+  return { ...b, unbilled, exposure: b.balance + (kind === "customer" ? b.pending : 0) + unbilled };
+}
+
+/** Value (TTC) of goods delivered to a customer and not invoiced yet. */
+function unbilledDeliveries(tx: Tx, customerId: number): number {
+  const lines = tx.all<{ id: number; quantity: number; total: number }>(sql`
+    select l.id, l.quantity, l.total from sales_document_lines l join sales_documents d on d.id = l.document_id
+    where d.customer_id = ${customerId} and d.type = 'delivery' and d.status = 'validated' and l.quantity > 0 and l.total > 0
+      and l.quantity > (select coalesce(sum(c.quantity), 0) from sales_document_lines c join sales_documents cd on cd.id = c.document_id
+        where c.source_line_id = l.id and cd.type = 'invoice' and cd.status = 'validated')
+    order by d.date, d.id, l.position`);
+  const quota = new ChainQuota(tx, "sales", "invoice", { validatedOnly: true });
+  return lines.reduce((sum, l) => sum + roundHalfUp((l.total * quota.takeUpTo(l.id, l.quantity)) / l.quantity), 0);
 }
 
 /* ───────────────────────────── statement ───────────────────────────── */
@@ -476,23 +526,30 @@ export function onDocumentCancelled(tx: Tx, module: DocModule, documentId: numbe
     select count(*) as n from payment_allocations a join payments p on p.id = a.payment_id
     where a.module = ${module} and a.document_id = ${documentId} and ${ACTIVE_PAYMENT}`)!.n;
   if (active) throw conflict("Des règlements sont lettrés sur ce document : annulez-les ou modifiez leur lettrage d'abord.");
-  // inactive (cancelled / rejected) payments simply let go of it
-  tx.delete(paymentAllocations).where(and(eq(paymentAllocations.module, module), eq(paymentAllocations.documentId, documentId), sql`${paymentAllocations.paymentId} is not null`)).run();
+  // inactive (cancelled / rejected) payments and credit notes imputed on it simply let go of it
+  tx.delete(paymentAllocations).where(and(eq(paymentAllocations.module, module), eq(paymentAllocations.documentId, documentId))).run();
   if (type === "credit_note") tx.delete(paymentAllocations).where(and(eq(paymentAllocations.module, module), eq(paymentAllocations.creditDocumentId, documentId))).run();
 }
 
-/** Credit limit check when a sales document is validated (mode "block"). */
-export function checkCreditLimit(tx: Tx, customerId: number, docId: number, type: string, canOverride: boolean) {
-  if (!["order", "delivery", "invoice"].includes(type) || canOverride) return;
-  if (paymentSettings(tx).creditLimitMode !== "block") return;
+/** Credit limit: what the customer owes, cheques not cashed, goods delivered and not invoiced, and this document. */
+export function checkCreditLimit(tx: Tx, customerId: number, docId: number, type: string, canOverride: boolean, issues: Issue[]) {
+  if (!["order", "delivery", "invoice"].includes(type)) return;
+  const mode = paymentSettings(tx).creditLimitMode;
+  if (mode === "off") return;
   const c = tx.select({ limit: customers.creditLimit }).from(customers).where(eq(customers.id, customerId)).get();
   if (c?.limit == null) return;
+  if (type === "invoice") {
+    // invoicing goods already delivered doesn't lend the customer anything more
+    const fresh = tx.get<{ n: number }>(sql`
+      select count(*) as n from sales_document_lines l where l.document_id = ${docId} and not exists (
+        select 1 from sales_document_lines s join sales_documents sd on sd.id = s.document_id where s.id = l.source_line_id and sd.type = 'delivery')`)!.n;
+    if (!fresh) return;
+  }
   const s = partySummary(tx, "customer", customerId);
-  // an invoice is already in the balance; an order or delivery adds its amount
-  const doc = type === "invoice" ? 0 : tx.get<{ total: number }>(sql`select total from sales_documents where id = ${docId}`)!.total;
+  // validated invoices and deliveries are already counted; an order adds its amount
+  const doc = type === "order" ? tx.get<{ total: number }>(sql`select total from sales_documents where id = ${docId}`)!.total : 0;
   const exposure = s.exposure + doc;
   if (exposure > c.limit) {
-    const f = (n: number) => (n / 1000).toLocaleString("fr-FR", { minimumFractionDigits: 3 });
-    throw conflict(`Plafond de crédit dépassé : l'encours du client atteindrait ${f(exposure)} DT pour un plafond de ${f(c.limit)} DT.`);
+    raise(issues, mode, canOverride, `Plafond de crédit dépassé : l'encours du client atteindrait ${formatAmount(exposure)} DT pour un plafond de ${formatAmount(c.limit)} DT.`);
   }
 }

@@ -30,7 +30,7 @@ export const lineInput = z.object({
   sku: zOptStr(64),
   description: z.string().trim().max(1000).default(""),
   unit: zOptStr(10),
-  quantity: z.number().int().refine((n) => n !== 0, "Quantité requise."),
+  quantity: z.number({ error: "Quantité requise." }).int().positive("La quantité doit être positive (pour un retour, faites un avoir)."),
   unitPrice: zInt(),
   discountBp: zInt().max(10000).default(0),
   taxBp: zInt().max(10000).default(0),
@@ -47,6 +47,8 @@ export const documentInput = z.object({
   notes: zOptStr(5000),
   internalNotes: zOptStr(5000),
   lines: z.array(lineInput).max(500).default([]),
+  /** Version the draft was loaded at (its updatedAt): refuses to overwrite someone else's save. */
+  updatedAt: z.string().max(40).nullish(),
   /** Other modules' data (see hooks.ts). Omitted = keep the stored value. */
   ext: z
     .record(z.string(), z.unknown())

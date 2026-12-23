@@ -10,6 +10,7 @@ import {
 } from "@app/shared";
 import { api, type Paged } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { useValidationConfirm } from "@/lib/document-check";
 import { useForm, useSave } from "@/lib/form";
 import { useHotkey } from "@/lib/hotkeys";
 import { cn, formatDate, formatDateTime, narrowStale, todayISO, useDebounced } from "@/lib/utils";
@@ -55,6 +56,8 @@ interface Header {
   ext: Record<string, unknown>;
 }
 
+const loadKey = (d: SalesDocument) => `${d.id}:${d.status}:${d.updatedAt}`;
+
 export function DocumentEditor() {
   const { id: idParam, type: typeSlug } = useParams();
   const id = idParam ? Number(idParam) : null;
@@ -70,19 +73,34 @@ export function DocumentEditor() {
   const form = useForm<Header>({ customerId: null, date: todayISO(), dueDate: null, reference: "", priceListId: null, notes: "", internalNotes: "", lines: [], ext: {} });
   const { values: v, set, errors } = form;
   const loadedFor = useRef<string | null>(null);
+  /** `updatedAt` of what is on screen: the server refuses to overwrite a more recent save. */
+  const version = useRef<string | null>(null);
+  /** Lines whose quantity changed, with the quantity their price was set for (see quantity breaks). */
+  const qtyBasis = useRef(new Map<string, number>());
+  const confirmValidation = useValidationConfirm();
 
   useEffect(() => {
-    if (!doc.data) return;
-    const k = `${doc.data.id}:${doc.data.status}:${doc.data.total}:${doc.data.lines.length}`;
-    if (loadedFor.current === k) return;
-    loadedFor.current = k;
     const d = doc.data;
+    if (!d || loadedFor.current === loadKey(d)) return;
+    // a save made by someone else and refetched meanwhile must not wipe what is being typed
+    if (form.dirty && loadedFor.current?.startsWith(`${d.id}:`)) return;
+    load(d);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc.data]);
+  const load = (d: SalesDocument) => {
+    loadedFor.current = loadKey(d);
+    version.current = d.updatedAt;
+    qtyBasis.current.clear();
     form.reset({
       customerId: d.customerId, date: d.date, dueDate: d.dueDate, reference: d.reference ?? "", priceListId: d.priceListId,
       notes: d.notes ?? "", internalNotes: d.internalNotes ?? "", lines: d.lines.map((l) => ({ ...l, key: newKey() })), ext: d.ext ?? {},
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doc.data]);
+  };
+  /** Gives up the changes for the version someone else saved. */
+  const reload = async () => {
+    const r = await doc.refetch();
+    if (r.data) load(r.data);
+  };
 
   const customer = useQuery({ queryKey: ["/sales/customers", v.customerId], queryFn: () => api.get<CustomerDetail>(`/sales/customers/${v.customerId}`), enabled: !!v.customerId });
 
@@ -200,11 +218,11 @@ export function DocumentEditor() {
 
   /* ─────────── persistence ─────────── */
 
-  const payload = () => ({
+  const payload = (lines: Line[]) => ({
     type, customerId: v.customerId, date: v.date, dueDate: v.dueDate, reference: v.reference || null, priceListId: v.priceListId,
     notes: v.notes || null, internalNotes: v.internalNotes || null,
-    lines: v.lines.map(({ key: _k, transformed: _t, id: _id, ...l }) => l),
-    ext: v.ext,
+    lines: lines.map(({ key: _k, transformed: _t, id: _id, ...l }) => l),
+    ext: v.ext, updatedAt: id ? version.current : undefined,
   });
 
   const save = useSave(
@@ -213,13 +231,18 @@ export function DocumentEditor() {
         form.setErrors({ customerId: "Choisissez un client." });
         throw new Error("Client requis");
       }
-      return id ? api.put<SalesDocument>(`/sales/documents/${id}`, payload()) : api.post<SalesDocument>("/sales/documents", payload());
+      // saving right after typing a quantity: apply its price break first
+      const prices = await breakPrices(v.lines);
+      const body = payload(v.lines.map((l) => (prices.has(l.key) ? { ...l, unitPrice: prices.get(l.key)! } : l)));
+      return id ? api.put<SalesDocument>(`/sales/documents/${id}`, body) : api.post<SalesDocument>("/sales/documents", body);
     },
     {
-      setErrors: form.setErrors,
+      form,
       invalidate: [["/sales/documents"]],
       success: id ? "Document enregistré" : "Brouillon créé",
+      onStale: reload,
       onSuccess: (d) => {
+        version.current = d.updatedAt;
         qc.setQueryData(["/sales/documents", d.id], d);
         loadedFor.current = null;
         if (!id) navigate(`/sales/${d.id}`, { replace: true });
@@ -235,32 +258,32 @@ export function DocumentEditor() {
     },
     {
       // validation/cancellation may change stock figures shown during line entry
-      invalidate: [["/sales/documents"], ["/products/lookup"]],
+      invalidate: [["/sales/documents"], ["/products/lookup"], ["/payments/parties"]],
+      onStale: reload,
       onSuccess: (d) => {
         loadedFor.current = null;
         if (d && "id" in d && d.id !== id) navigate(`/sales/${d.id}`);
         else if (d && "id" in d) qc.setQueryData(["/sales/documents", d.id], d);
-        else navigate(type ? `/sales/t/${TYPE_SLUGS[type]}` : "/");
+        else {
+          form.release(); // draft deleted
+          navigate(type ? `/sales/t/${TYPE_SLUGS[type]}` : "/");
+        }
       },
     },
   );
 
   const validate = async () => {
     if (!type || !id) return;
-    const ok = await confirm({
+    // the checks run on the server: save first, so that they see what is on screen
+    if (form.dirty && !(await save.mutateAsync().catch(() => null))) return;
+    const ok = await confirmValidation(`/sales/documents/${id}`, {
       title: `Valider ${DOCUMENT_LABELS[type].one.toLowerCase()} ?`,
       message: "Un numéro définitif lui sera attribué et le document ne pourra plus être modifié.",
-      confirmLabel: "Valider",
     });
-    if (!ok) return;
-    if (form.dirty) await save.mutateAsync();
-    action.mutate({ kind: "validate" });
+    if (ok) action.mutate({ kind: "validate", body: { updatedAt: version.current } });
   };
 
-  const back = async () => {
-    if (form.dirty && editable && !(await confirm({ title: "Quitter sans enregistrer ?", danger: true, confirmLabel: "Quitter" }))) return;
-    navigate(type ? `/sales/t/${TYPE_SLUGS[type]}` : "/");
-  };
+  const back = () => navigate(type ? `/sales/t/${TYPE_SLUGS[type]}` : "/");
 
   useHotkey(["mod+s"], () => editable && save.mutate(), { inInputs: true });
   useHotkey("escape", back);
@@ -274,7 +297,7 @@ export function DocumentEditor() {
     const existing = v.lines.find((l) => l.variantId === item.variantId && !l.sourceLineId);
     if (existing && qty === 1000 && v.lines[v.lines.length - 1]?.key === existing.key) {
       // repeated scan of the same article: increment
-      form.setValues((f) => ({ ...f, lines: f.lines.map((l) => (l.key === existing.key ? { ...l, quantity: l.quantity + 1000 } : l)) }));
+      changeQuantity(existing, existing.quantity + 1000);
       return;
     }
     const line: Line = {
@@ -288,6 +311,47 @@ export function DocumentEditor() {
     const line: Line = { key: newKey(), sourceLineId: null, variantId: null, sku: null, description: text, unit: null, quantity: 1000, unitPrice: 0, discountBp: 0, taxBp: catalog.data?.taxRates.find((t) => t.isDefault)?.rateBp ?? 1900, fodec: false };
     form.setValues((f) => ({ ...f, lines: [...f.lines, line] }));
     setFocusKey(line.key);
+  };
+  /**
+   * Quantity breaks: when a quantity changes, the line follows the price list, unless its price was
+   * typed by hand (it then differs from the list price of the quantity it had).
+   */
+  const breakPrices = async (lines: Line[]): Promise<Map<string, number>> => {
+    const out = new Map<string, number>();
+    const todo = lines.filter((l) => qtyBasis.current.has(l.key) && l.variantId && !l.sourceLineId && l.quantity > 0);
+    if (!todo.length || !effectivePriceList) return out;
+    try {
+      const r = await api.post<{ ht: number | null }[]>("/products/prices/resolve", {
+        priceListId: effectivePriceList, date: v.date,
+        items: todo.flatMap((l) => [{ variantId: l.variantId, qty: qtyBasis.current.get(l.key)! }, { variantId: l.variantId, qty: l.quantity }]),
+      });
+      todo.forEach((l, i) => {
+        const [was, now] = [r[2 * i]?.ht, r[2 * i + 1]?.ht];
+        if (now != null && was === l.unitPrice && now !== was) out.set(l.key, now);
+      });
+    } catch {
+      // keep the prices on screen
+    }
+    return out;
+  };
+  const linesRef = useRef(v.lines);
+  linesRef.current = v.lines;
+  const breakTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(breakTimer.current), []);
+  const changeQuantity = (l: Line, quantity: number) => {
+    if (!qtyBasis.current.has(l.key)) qtyBasis.current.set(l.key, l.quantity);
+    patchLine(l.key, { quantity });
+    clearTimeout(breakTimer.current);
+    breakTimer.current = setTimeout(async () => {
+      const asked = linesRef.current;
+      const prices = await breakPrices(asked);
+      // lines edited again meanwhile are left to the next round
+      const settled = new Map(asked.filter((a) => linesRef.current.find((x) => x.key === a.key)?.quantity === a.quantity).map((a) => [a.key, a.unitPrice]));
+      for (const [key] of settled) if (asked.find((a) => a.key === key)!.quantity > 0) qtyBasis.current.delete(key);
+      if ([...prices.keys()].some((k) => settled.has(k))) {
+        form.setValues((f) => ({ ...f, lines: f.lines.map((x) => (prices.has(x.key) && settled.get(x.key) === x.unitPrice ? { ...x, unitPrice: prices.get(x.key)! } : x)) }));
+      }
+    }, 250);
   };
   const patchLine = (key: string, p: Partial<Line>) => form.setValues((f) => ({ ...f, lines: f.lines.map((l) => (l.key === key ? { ...l, ...p } : l)) }));
   const removeLine = (key: string) => {
@@ -427,7 +491,7 @@ export function DocumentEditor() {
                   })()}
                 </div>
               )}
-              <Slot name="sales.document.customer" customerId={v.customerId} total={totals.total} editable={editable} />
+              <Slot name="sales.document.customer" customerId={v.customerId} total={d?.sources.length && d.sources.every((s) => s.type === "delivery") ? 0 : totals.total} editable={editable} />
             </Card>
             <Card title="Document">
               <div className="grid grid-cols-2 gap-3">
@@ -435,7 +499,7 @@ export function DocumentEditor() {
                   <input type="date" className={inputClass} value={v.date} onChange={(e) => set("date", e.target.value)} />
                 </Field>
                 {flow?.hasDueDate ? (
-                  <Field label={flow.dueDateLabel} hint={!v.dueDate ? "Calculée automatiquement" : undefined}>
+                  <Field label={flow.dueDateLabel} error={errors.dueDate} hint={!v.dueDate ? "Calculée automatiquement" : undefined}>
                     <input type="date" className={inputClass} value={v.dueDate ?? ""} onChange={(e) => set("dueDate", e.target.value || null)} />
                   </Field>
                 ) : <div />}
@@ -524,7 +588,7 @@ export function DocumentEditor() {
                             title={errors[`lines.${i}.quantity`]}
                             value={l.quantity}
                             suffix={l.unit ?? undefined}
-                            onValue={(n) => patchLine(l.key, { quantity: n ?? 0 })}
+                            onValue={(n) => changeQuantity(l, n ?? 0)}
                             onKeyDown={(e) => {
                               if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) { e.preventDefault(); document.getElementById("line-search")?.focus(); }
                             }}

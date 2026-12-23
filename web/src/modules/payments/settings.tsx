@@ -28,7 +28,7 @@ export function PaymentSettingsPage() {
     if (q.data) form.reset(q.data);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q.data]);
-  const save = useSave((b: PaymentSettings) => api.put("/payments/settings", b), { setErrors: form.setErrors, invalidate: [["/payments/settings"]], success: "Paramètres enregistrés" });
+  const save = useSave((b: PaymentSettings) => api.put("/payments/settings", b), { form, invalidate: [["/payments/settings"]], success: "Paramètres enregistrés" });
   useHotkey(["mod+s", "mod+enter"], () => form.values && save.mutate(form.values), { inInputs: true });
   const v = form.values;
   if (!v) return null;
@@ -44,10 +44,10 @@ export function PaymentSettingsPage() {
       <div className="min-h-0 flex-1 overflow-auto px-6 py-5">
         <div className="mx-auto flex max-w-[760px] flex-col gap-4">
           <Card title="Plafond de crédit client">
-            <Field label="Quand une vente dépasse le plafond du client" hint="L'encours compte le solde et les effets non encaissés. Le plafond se règle sur la fiche client. La permission « Valider au-delà du plafond » permet de passer outre.">
+            <Field label="Quand une vente dépasse le plafond du client" hint="L'encours compte le solde, les effets non encaissés et les BL non facturés. Le plafond se règle sur la fiche client. La permission « Valider au-delà du plafond » permet de passer outre.">
               <Select value={v.creditLimitMode} onChange={(ev) => set("creditLimitMode", ev.target.value as PaymentSettings["creditLimitMode"])}>
                 <option value="off">Ne rien faire</option>
-                <option value="warn">Avertir dans le document</option>
+                <option value="warn">Avertir</option>
                 <option value="block">Bloquer la validation (commandes, BL, factures)</option>
               </Select>
             </Field>

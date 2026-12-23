@@ -8,6 +8,8 @@ export const config = {
   port: Number(env.PORT ?? 3000),
   databasePath: path.resolve(env.DATABASE_PATH ?? "../data/commerce.db"),
   backupDir: path.resolve(env.BACKUP_DIR ?? "../backups"),
+  /** Second place for automatic backups, off this disk. */
+  backupCopyDir: env.BACKUP_COPY_DIR ? path.resolve(env.BACKUP_COPY_DIR) : null,
   migrationsDir: path.resolve(env.MIGRATIONS_DIR ?? "./drizzle"),
   /** Static web build served by the API in production. */
   webDir: env.WEB_DIR ? path.resolve(env.WEB_DIR) : null,

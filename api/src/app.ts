@@ -5,7 +5,7 @@ import { logger } from "hono/logger";
 import { secureHeaders } from "hono/secure-headers";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { config } from "./config";
-import { requireAuth } from "./core/auth";
+import { requireAuth, requireOwnPassword } from "./core/auth";
 import { authRoutes } from "./core/auth.routes";
 import { db } from "./db/client";
 import { AppError } from "./lib/errors";
@@ -34,7 +34,7 @@ export function createApp() {
   api.route("/auth", authRoutes);
 
   const secured = new Hono<AppEnv>();
-  secured.use("*", requireAuth);
+  secured.use("*", requireAuth, requireOwnPassword);
   secured.get("/search", (c) => {
     const q = (c.req.query("q") ?? "").trim();
     if (q.length < 1) return c.json({ items: [] });

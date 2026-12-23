@@ -89,6 +89,7 @@ export interface PurchaseDocument {
   validatedAt: string | null;
   cancelReason: string | null;
   createdAt: string;
+  updatedAt: string;
 }
 
 export interface PurchaseSettings {

@@ -71,7 +71,7 @@ function CustomerDialog({ id, onClose, readOnly }: { id: number | null; onClose:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q.data]);
   const save = useSave((b: typeof empty) => (id ? api.put(`/sales/customers/${id}`, b) : api.post("/sales/customers", b)), {
-    setErrors: form.setErrors,
+    form,
     invalidate: [["/sales/customers"]],
     success: "Client enregistré",
     onSuccess: onClose,

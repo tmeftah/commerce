@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { DOCUMENT_TYPES, NORMAL_DIRECTION, normalizeSearch, PAYMENT_LABELS, type PartyKind } from "@app/shared";
 import { can, requirePerm } from "../../core/auth";
-import { audit, setSetting } from "../../core/services";
+import { assertOpenPeriod, audit, setSetting } from "../../core/services";
 import { db } from "../../db/client";
 import { conflict, forbidden, notFound, validationError } from "../../lib/errors";
 import { body, idParam, localToday, pageQuery, paged, zStr } from "../../lib/http";
@@ -14,11 +14,11 @@ import type { ApiModule, AppEnv, AuthUser } from "../types";
 import { paymentAllocations, paymentDeposits, payments } from "./schema";
 import { seedPaymentsDemo } from "./seed";
 import {
-  checkCreditLimit, DEFAULT_PAYMENT_SETTINGS, documentSettlement, imputeCreditNote, instrumentAction, listSettlements, loadPayment,
+  checkCreditLimit, DEFAULT_PAYMENT_SETTINGS, documentSettlement, imputeCreditNote, imputeOn, instrumentAction, listSettlements, loadPayment,
   MODULE_OF, onDocumentCancelled, openDocuments, partyBalances, partyStatement, partySummary, paymentSettings, setAllocations, targetType, writePayment,
   type DocModule,
 } from "./service";
-import { allocationsInput, instrumentActionInput, paymentInput, paymentSettingsInput } from "./validation";
+import { allocationsInput, imputationInput, instrumentActionInput, paymentInput, paymentSettingsInput } from "./validation";
 
 export const PAY = {
   customerView: "payments.customer.view",
@@ -141,6 +141,7 @@ const paymentRoutes = new Hono<AppEnv>()
     if (p.status !== "validated") throw conflict("Ce règlement est déjà annulé.");
     if (p.instrumentStatus === "deposited") throw conflict("Cet effet est sur un bordereau de remise : retirez-le du bordereau d'abord.");
     db.transaction((tx) => {
+      assertOpenPeriod(p.date, tx);
       tx.update(payments).set({ status: "cancelled", cancelledAt: new Date(), cancelReason: reason }).where(eq(payments.id, p.id)).run();
       audit(user, "cancel", "payments.payment", p.id, payLabel(p), { reason }, tx);
     });
@@ -209,6 +210,29 @@ export const paymentsModule: ApiModule = {
         const kind: PartyKind = module === "sales" ? "customer" : "supplier";
         assertKind(c.get("user"), kind, "view");
         return c.json(documentSettlement(module, idParam(c)));
+      })
+      /** Use an open credit note on another invoice of the same party, or undo it. */
+      .post("/imputations", async (c) => {
+        const user = c.get("user");
+        const input = await body(c, imputationInput);
+        assertKind(user, input.kind, "edit");
+        const amount = db.transaction((tx) => {
+          const amount = imputeOn(tx, input.kind, input.creditNoteId, input.invoiceId, input.amount);
+          audit(user, "impute", `${MODULE_OF[input.kind]}.document`, input.invoiceId, "Avoir imputé sur la facture", { creditNoteId: input.creditNoteId, amount }, tx);
+          return amount;
+        });
+        return c.json({ amount }, 201);
+      })
+      .delete("/imputations/:id", (c) => {
+        const user = c.get("user");
+        const a = db.select().from(paymentAllocations).where(eq(paymentAllocations.id, idParam(c))).get();
+        if (!a?.creditDocumentId) throw notFound("Imputation introuvable.");
+        assertKind(user, a.module === "sales" ? "customer" : "supplier", "edit");
+        db.transaction((tx) => {
+          tx.delete(paymentAllocations).where(eq(paymentAllocations.id, a.id)).run();
+          audit(user, "unimpute", `${a.module}.document`, a.documentId, "Imputation d'avoir retirée", { creditNoteId: a.creditDocumentId, amount: a.amount }, tx);
+        });
+        return c.json({ ok: true });
       })
       .get("/balances/:kind", (c) => {
         const kind = kindParam(c.req.param("kind"));
@@ -314,9 +338,9 @@ export const paymentsModule: ApiModule = {
   },
   seedDemo: seedPaymentsDemo,
   hooks: {
-    "sales.document.validated": (tx, doc, user) => {
+    "sales.document.validated": (tx, doc, user, issues) => {
       if (doc.type === "credit_note") imputeCreditNote(tx, "sales", doc.id);
-      else checkCreditLimit(tx, doc.customerId, doc.id, doc.type, !user || can(user, PAY.creditOverride));
+      else checkCreditLimit(tx, doc.customerId, doc.id, doc.type, !user || can(user, PAY.creditOverride), issues);
     },
     "sales.document.cancelled": (tx, doc) => onDocumentCancelled(tx, "sales", doc.id, doc.type),
     "purchases.document.validated": (tx, doc) => {
