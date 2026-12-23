@@ -208,3 +208,146 @@ describe("permissions", () => {
     expect(res.status).toBe(403);
   });
 });
+
+describe("stock", () => {
+  let main: number;
+  let shop: number;
+  let hammer: { variantId: number; productId: number };
+
+  /** Quantity of an article in a warehouse (or all warehouses). */
+  const onHand = async (sku: string, warehouseId?: number) => {
+    const r = await admin.get(`/stock/levels?q=${sku}${warehouseId ? `&warehouseId=${warehouseId}` : ""}`);
+    const row = r.data.items.find((i: any) => i.sku === sku);
+    return { onHand: row?.onHand ?? 0, reserved: row?.reserved ?? 0, available: row?.available ?? 0 };
+  };
+  const doc = async (type: string, customer: string, lines: { variantId: number; quantity: number }[], ext?: unknown) => {
+    const res = await admin.post("/sales/documents", {
+      type, customerId: await customerId(customer), date: "2026-04-01", ext,
+      lines: lines.map((l) => ({ ...l, unitPrice: 10_000, discountBp: 0, taxBp: 1900, fodec: false })),
+    });
+    expect(res.status).toBe(201);
+    return res.data;
+  };
+  const validate = async (id: number) => {
+    const r = await admin.post(`/sales/documents/${id}/validate`);
+    expect(r.status, JSON.stringify(r.data)).toBe(200);
+    return r.data;
+  };
+  const convert = async (id: number, type: string) => {
+    const r = await admin.post("/sales/documents/convert", { type, sourceIds: [id] });
+    expect(r.status, JSON.stringify(r.data)).toBe(201);
+    return r.data;
+  };
+
+  beforeAll(async () => {
+    const whs = (await admin.get("/stock/warehouses/options")).data;
+    main = whs.find((w: any) => w.isDefault).id;
+    shop = whs.find((w: any) => w.code === "SOUS").id;
+    hammer = await variantId("MART-500");
+  });
+
+  it("has demo stock in the default warehouse", async () => {
+    expect((await onHand("PERC-GSB13", main)).onHand).toBeGreaterThan(0);
+  });
+
+  it("shows the warehouse's stock in product lookup", async () => {
+    const r = await admin.get(`/products/lookup?q=MART-500&warehouseId=${main}`);
+    expect(r.data.items[0].stock.onHand).toBe((await onHand("MART-500", main)).onHand);
+    const service = await admin.get("/products/lookup?q=SRV-POSE");
+    expect(service.data.items[0].stock).toBeNull();
+  });
+
+  it("takes goods out on delivery once, and puts them back when it is cancelled", async () => {
+    const before = (await onHand("MART-500", main)).onHand;
+    const quote = await validate((await doc("quote", "C0003", [{ variantId: hammer.variantId, quantity: 3_000 }])).id);
+    const bl = await validate((await convert(quote.id, "delivery")).id);
+    expect((await onHand("MART-500", main)).onHand).toBe(before - 3_000);
+
+    const inv = await validate((await convert(bl.id, "invoice")).id);
+    expect((await onHand("MART-500", main)).onHand).toBe(before - 3_000); // already out with the BL
+
+    expect((await admin.post(`/sales/documents/${inv.id}/cancel`, { reason: "test" })).status).toBe(200);
+    expect((await admin.post(`/sales/documents/${bl.id}/cancel`, { reason: "test" })).status).toBe(200);
+    expect((await onHand("MART-500", main)).onHand).toBe(before);
+  });
+
+  it("reserves ordered quantities and moves stock once whether invoiced or delivered first", async () => {
+    const before = await onHand("MART-500", main);
+    const order = await validate((await doc("order", "C0003", [{ variantId: hammer.variantId, quantity: 4_000 }])).id);
+    const reserved = await onHand("MART-500", main);
+    expect(reserved.reserved).toBe(before.reserved + 4_000);
+    expect(reserved.available).toBe(before.onHand - before.reserved - 4_000);
+
+    await validate((await convert(order.id, "invoice")).id); // direct invoice: goods leave now
+    const afterInvoice = await onHand("MART-500", main);
+    expect(afterInvoice.onHand).toBe(before.onHand - 4_000);
+    expect(afterInvoice.reserved).toBe(before.reserved);
+
+    await validate((await convert(order.id, "delivery")).id); // the BL of the same order moves nothing more
+    expect((await onHand("MART-500", main)).onHand).toBe(before.onHand - 4_000);
+  });
+
+  it("returns goods on credit notes unless restocking is unticked", async () => {
+    const before = (await onHand("MART-500", main)).onHand;
+    await validate((await doc("credit_note", "C0003", [{ variantId: hammer.variantId, quantity: 2_000 }])).id);
+    expect((await onHand("MART-500", main)).onHand).toBe(before + 2_000);
+    await validate((await doc("credit_note", "C0003", [{ variantId: hammer.variantId, quantity: 2_000 }], { stock: { restock: false } })).id);
+    expect((await onHand("MART-500", main)).onHand).toBe(before + 2_000);
+  });
+
+  it("uses the warehouse chosen on the document", async () => {
+    const before = (await onHand("MART-500", shop)).onHand;
+    await validate((await doc("delivery", "C0003", [{ variantId: hammer.variantId, quantity: 1_000 }], { stock: { warehouseId: shop } })).id);
+    expect((await onHand("MART-500", shop)).onHand).toBe(before - 1_000);
+  });
+
+  it("transfers between warehouses", async () => {
+    const a = (await onHand("MART-500", main)).onHand;
+    const b = (await onHand("MART-500", shop)).onHand;
+    const op = await admin.post("/stock/operations", { type: "transfer", date: "2026-04-02", warehouseId: main, targetWarehouseId: shop, lines: [{ variantId: hammer.variantId, quantity: 3_000 }] });
+    expect(op.status).toBe(201);
+    const v = await admin.post(`/stock/operations/${op.data.id}/validate`);
+    expect(v.data.number).toMatch(/^TR26-\d{5}$/);
+    expect((await onHand("MART-500", main)).onHand).toBe(a - 3_000);
+    expect((await onHand("MART-500", shop)).onHand).toBe(b + 3_000);
+    const same = await admin.post("/stock/operations", { type: "transfer", date: "2026-04-02", warehouseId: main, targetWarehouseId: main, lines: [] });
+    expect(same.status).toBe(422);
+  });
+
+  it("sets counted quantities and zeroes uncounted items on a full inventory", async () => {
+    const before = await admin.get(`/stock/levels?warehouseId=${shop}&filter=instock`);
+    expect(before.data.total).toBeGreaterThan(1);
+    const op = await admin.post("/stock/operations", {
+      type: "count", date: "2026-04-03", warehouseId: shop, fullCount: true,
+      lines: [{ variantId: hammer.variantId, quantity: 2_000 }, { variantId: hammer.variantId, quantity: 3_000 }], // scanned twice
+    });
+    expect(op.data.lines).toHaveLength(1);
+    expect(op.data.lines[0].quantity).toBe(5_000);
+    const v = await admin.post(`/stock/operations/${op.data.id}/validate`);
+    expect(v.status).toBe(200);
+    expect(v.data.lines.length).toBe(before.data.total + (before.data.items.some((i: any) => i.sku === "MART-500") ? 0 : 1));
+    expect((await onHand("MART-500", shop)).onHand).toBe(5_000);
+    const after = await admin.get(`/stock/levels?warehouseId=${shop}&filter=instock`);
+    expect(after.data.items.map((i: any) => i.sku)).toEqual(["MART-500"]);
+  });
+
+  it("can refuse negative stock", async () => {
+    expect((await admin.put("/stock/settings", { allowNegative: false, invoiceMovesStock: true })).status).toBe(200);
+    const have = (await onHand("MART-500", main)).onHand;
+    const bl = await doc("delivery", "C0003", [{ variantId: hammer.variantId, quantity: have + 1_000 }]);
+    const r = await admin.post(`/sales/documents/${bl.id}/validate`);
+    expect(r.status).toBe(409);
+    expect(r.data.error.message).toMatch(/Stock insuffisant/);
+    expect((await admin.get(`/sales/documents/${bl.id}`)).data.status).toBe("draft"); // rolled back, no number used
+    expect((await onHand("MART-500", main)).onHand).toBe(have);
+    await admin.put("/stock/settings", { allowNegative: true, invoiceMovesStock: true });
+  });
+
+  it("keeps the ledger: every change is a movement with a running balance", async () => {
+    const r = await admin.get(`/stock/movements?variantId=${hammer.variantId}&warehouseId=${main}&pageSize=500`);
+    const latest = r.data.items[0];
+    expect(latest.balance).toBe((await onHand("MART-500", main)).onHand);
+    const sum = r.data.items.reduce((s: number, m: any) => s + m.quantity, 0);
+    expect(sum).toBe(latest.balance);
+  });
+});

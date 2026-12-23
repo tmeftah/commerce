@@ -1,0 +1,36 @@
+import { z } from "zod";
+import { zDate, zId, zOptId, zOptStr, zStr } from "../../lib/http";
+
+export const operationInput = z.object({
+  type: z.enum(["adjustment", "transfer", "count"]),
+  date: zDate,
+  warehouseId: zId,
+  targetWarehouseId: zOptId,
+  reason: zOptStr(200),
+  notes: zOptStr(5000),
+  fullCount: z.boolean().default(false),
+  lines: z
+    .array(z.object({ variantId: zId, quantity: z.number().int() }))
+    .max(5000)
+    .default([]),
+});
+export type OperationInput = z.infer<typeof operationInput>;
+
+export const warehouseInput = z.object({
+  code: zStr(16).transform((s) => s.toUpperCase()),
+  name: zStr(100),
+  address: zOptStr(500),
+  isDefault: z.boolean().default(false),
+  isActive: z.boolean().default(true),
+});
+
+export const settingsInput = z.object({
+  allowNegative: z.boolean(),
+  invoiceMovesStock: z.boolean(),
+});
+
+export const minQtyInput = z.object({
+  variantId: zId,
+  warehouseId: zId,
+  minQty: z.number().int().min(0).nullable(),
+});

@@ -1,5 +1,6 @@
 import type { Hono } from "hono";
 import type { DB } from "../db/client";
+import type { HookHandlers } from "./hooks";
 
 export interface AuthUser {
   id: number;
@@ -40,4 +41,6 @@ export interface ApiModule {
   seed?: (db: DB) => void | Promise<void>;
   /** Sample data for demos (`make seed-demo`). */
   seedDemo?: (db: DB) => void | Promise<void>;
+  /** Handlers for other modules' extension points (see hooks.ts). */
+  hooks?: HookHandlers;
 }

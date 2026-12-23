@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DropdownMenu } from "radix-ui";
-import { ArrowLeft, Ban, CheckCircle2, ChevronDown, Copy, CornerDownLeft, GripVertical, Printer, Search, Shuffle, Trash2, X } from "lucide-react";
+import { ArrowLeft, Ban, CheckCircle2, ChevronDown, Copy, GripVertical, Printer, Shuffle, Trash2, X } from "lucide-react";
 import {
   computeDocument, DOCUMENT_FLOW, DOCUMENT_LABELS, formatAmount, formatQty, formatRate, STATUS_LABELS, type DocumentType,
 } from "@app/shared";
@@ -12,6 +12,8 @@ import { useForm, useSave } from "@/lib/form";
 import { useHotkey } from "@/lib/hotkeys";
 import { cn, formatDate, formatDateTime, todayISO, useDebounced } from "@/lib/utils";
 import { useCatalogOptions } from "@/modules/products/api";
+import { LineSearch, type LookupItem } from "@/modules/products/line-search";
+import { Slot } from "@/modules/slots";
 import { Button, Spinner } from "@/components/ui/button";
 import { Autocomplete } from "@/components/ui/combobox";
 import { useConfirm } from "@/components/ui/dialog";
@@ -20,19 +22,6 @@ import { Kbd } from "@/components/ui/kbd";
 import { Badge, Card, EmptyState, PageHeader } from "@/components/ui/misc";
 import { docPerm, TYPE_SLUGS, typeFromSlug, useSalesSettings, type CustomerRow, type DocLine, type SalesDocument } from "./api";
 import { StatusBadge } from "./documents";
-
-interface LookupItem {
-  variantId: number;
-  productId: number;
-  sku: string;
-  label: string;
-  unit: string | null;
-  allowDecimal: boolean | null;
-  taxBp: number;
-  fodec: boolean;
-  priceHt: number | null;
-  type: string;
-}
 
 interface CustomerDetail {
   id: number;
@@ -60,6 +49,8 @@ interface Header {
   notes: string;
   internalNotes: string;
   lines: Line[];
+  /** Other modules' data (warehouse…), edited through the header slot. */
+  ext: Record<string, unknown>;
 }
 
 export function DocumentEditor() {
@@ -74,7 +65,7 @@ export function DocumentEditor() {
 
   const doc = useQuery({ queryKey: ["/sales/documents", id], queryFn: () => api.get<SalesDocument>(`/sales/documents/${id}`), enabled: !!id });
   const type: DocumentType | null = id ? doc.data?.type ?? null : typeFromSlug(typeSlug);
-  const form = useForm<Header>({ customerId: null, date: todayISO(), dueDate: null, reference: "", priceListId: null, notes: "", internalNotes: "", lines: [] });
+  const form = useForm<Header>({ customerId: null, date: todayISO(), dueDate: null, reference: "", priceListId: null, notes: "", internalNotes: "", lines: [], ext: {} });
   const { values: v, set, errors } = form;
   const loadedFor = useRef<string | null>(null);
 
@@ -86,7 +77,7 @@ export function DocumentEditor() {
     const d = doc.data;
     form.reset({
       customerId: d.customerId, date: d.date, dueDate: d.dueDate, reference: d.reference ?? "", priceListId: d.priceListId,
-      notes: d.notes ?? "", internalNotes: d.internalNotes ?? "", lines: d.lines.map((l) => ({ ...l, key: newKey() })),
+      notes: d.notes ?? "", internalNotes: d.internalNotes ?? "", lines: d.lines.map((l) => ({ ...l, key: newKey() })), ext: d.ext ?? {},
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc.data]);
@@ -114,6 +105,7 @@ export function DocumentEditor() {
     type, customerId: v.customerId, date: v.date, dueDate: v.dueDate, reference: v.reference || null, priceListId: v.priceListId,
     notes: v.notes || null, internalNotes: v.internalNotes || null,
     lines: v.lines.map(({ key: _k, transformed: _t, id: _id, ...l }) => l),
+    ext: v.ext,
   });
 
   const save = useSave(
@@ -143,7 +135,8 @@ export function DocumentEditor() {
       return api.post<SalesDocument>(`/sales/documents/${id}/${kind}`, body ?? {});
     },
     {
-      invalidate: [["/sales/documents"]],
+      // validation/cancellation may change stock figures shown during line entry
+      invalidate: [["/sales/documents"], ["/products/lookup"]],
       onSuccess: (d) => {
         loadedFor.current = null;
         if (d && "id" in d && d.id !== id) navigate(`/sales/${d.id}`);
@@ -355,6 +348,7 @@ export function DocumentEditor() {
                     {catalog.data.priceLists.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                   </Select>
                 </Field>
+                <Slot name="sales.document.header" type={type} status={status ?? "draft"} ext={v.ext} onExt={(ext) => set("ext", ext)} editable={editable} />
               </div>
             </Card>
           </fieldset>
@@ -454,7 +448,7 @@ export function DocumentEditor() {
               </tbody>
             </table>
             {editable ? (
-              <LineSearch priceListId={effectivePriceList} onPick={addItem} onFree={addFree} />
+              <LineSearch priceListId={effectivePriceList} params={{ warehouseId: (v.ext.stock as { warehouseId?: number } | undefined)?.warehouseId }} onPick={addItem} onFree={addFree} />
             ) : !v.lines.length ? (
               <div className="py-8 text-center text-fg-subtle">Aucune ligne</div>
             ) : null}
@@ -526,93 +520,6 @@ function MenuItem({ icon: Icon, children, onSelect, danger }: { icon: typeof Cop
       <Icon size={14} className={danger ? "" : "text-fg-subtle"} />
       {children}
     </DropdownMenu.Item>
-  );
-}
-
-/* ───────────────────────────── line search ───────────────────────────── */
-
-function LineSearch({ priceListId, onPick, onFree }: { priceListId: number | null; onPick: (i: LookupItem, qty?: number) => void; onFree: (text: string) => void }) {
-  const [q, setQ] = useState("");
-  const [active, setActive] = useState(0);
-  const [open, setOpen] = useState(false);
-  const dq = useDebounced(q.trim(), 120);
-  // "3*perceuse" or "3 x perceuse" sets the quantity directly
-  const m = dq.match(/^(\d+(?:[.,]\d+)?)\s*[*x×]\s*(.+)$/i);
-  const qty = m ? Math.round(Number(m[1].replace(",", ".")) * 1000) : 1000;
-  const term = m ? m[2] : dq;
-  const res = useQuery({
-    queryKey: ["/products/lookup", term, priceListId],
-    queryFn: () => api.get<{ items: LookupItem[]; exact: boolean }>("/products/lookup", { q: term, priceListId, limit: 12 }),
-    enabled: term.length > 0,
-    staleTime: 10_000,
-  });
-  const items = res.data?.items ?? [];
-  useEffect(() => setActive(0), [term]);
-
-  const pick = (i: LookupItem) => {
-    onPick(i, qty);
-    setQ("");
-    setOpen(false);
-  };
-
-  return (
-    <div className="relative border-t border-transparent p-2">
-      <div className="relative">
-        <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-fg-subtle" />
-        <input
-          id="line-search"
-          value={q}
-          autoComplete="off"
-          onChange={(e) => { setQ(e.target.value); setOpen(true); }}
-          onFocus={() => setOpen(true)}
-          onBlur={() => setTimeout(() => setOpen(false), 120)}
-          onKeyDown={async (e) => {
-            if (e.key === "ArrowDown") { e.preventDefault(); setActive((a) => Math.min(a + 1, items.length - 1)); }
-            else if (e.key === "ArrowUp") { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)); }
-            else if (e.key === "Escape" && q) { e.preventDefault(); e.stopPropagation(); setQ(""); }
-            else if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) {
-              e.preventDefault();
-              if (e.shiftKey && q.trim()) { onFree(q.trim()); setQ(""); return; }
-              // scanner: query may not be debounced yet → fetch exact match now
-              if (term !== q.trim() && q.trim()) {
-                const r = await api.get<{ items: LookupItem[]; exact: boolean }>("/products/lookup", { q: (q.trim().match(/^(?:\d+(?:[.,]\d+)?\s*[*x×]\s*)?(.+)$/i)?.[1]) ?? q.trim(), priceListId, limit: 2 });
-                if (r.items.length === 1 || r.exact) return pick(r.items[0]);
-              }
-              if (items[active]) pick(items[active]);
-            }
-          }}
-          placeholder="Ajouter un article : nom, référence ou code-barres…   (3*ref pour la quantité)"
-          className="h-9 w-full rounded-md border border-dashed border-border-strong bg-transparent pl-8 pr-36 text-[13px] outline-none placeholder:text-fg-subtle focus:border-solid focus:border-fg/50 focus:bg-panel"
-        />
-        <span className="pointer-events-none absolute right-2.5 top-1/2 flex -translate-y-1/2 items-center gap-1.5 text-[11px] text-fg-subtle">
-          <Kbd>shift+enter</Kbd> ligne libre
-        </span>
-      </div>
-      {open && term && (
-        <div className="absolute left-2 right-2 top-[calc(100%-4px)] z-30 overflow-hidden rounded-lg border border-border bg-panel shadow-pop animate-pop">
-          {res.isLoading && <div className="px-3 py-3 text-[12.5px] text-fg-subtle">Recherche…</div>}
-          {!res.isLoading && !items.length && (
-            <div className="flex items-center gap-2 px-3 py-3 text-[12.5px] text-fg-subtle">
-              Aucun article. <Kbd>shift+enter</Kbd> pour ajouter « {q.trim()} » en ligne libre.
-            </div>
-          )}
-          {items.map((i, k) => (
-            <button
-              key={i.variantId}
-              type="button"
-              onMouseDown={(e) => { e.preventDefault(); pick(i); }}
-              onMouseMove={() => setActive(k)}
-              className={cn("flex h-9 w-full items-center gap-3 px-3 text-left text-[12.5px]", k === active && "bg-hover")}
-            >
-              <span className="w-[150px] shrink-0 truncate font-mono text-[11.5px] text-fg-muted">{i.sku}</span>
-              <span className="truncate">{i.label}</span>
-              <span className="ml-auto shrink-0 tnum">{i.priceHt != null ? `${formatAmount(i.priceHt)} HT` : <span className="text-fg-subtle">sans prix</span>}</span>
-              {k === active && <CornerDownLeft size={13} className="shrink-0 text-fg-subtle" />}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
   );
 }
 

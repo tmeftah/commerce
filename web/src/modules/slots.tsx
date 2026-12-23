@@ -1,0 +1,37 @@
+// Places where a module can render UI inside another module's screens, without either
+// importing the other (e.g. the stock module adds a warehouse picker to sales documents).
+import type { ComponentType } from "react";
+import type { DocumentType } from "@app/shared";
+import { useAuth } from "@/lib/auth";
+import { activeModules } from "./registry";
+
+export interface SlotProps {
+  /** Inside the "Document" card of a sales document. `ext` is the document's per-module data. */
+  "sales.document.header": {
+    type: DocumentType;
+    status: "draft" | "validated" | "cancelled";
+    ext: Record<string, unknown>;
+    onExt: (ext: Record<string, unknown>) => void;
+    editable: boolean;
+  };
+  /** Right column of the product page, for an existing product. */
+  "products.editor.aside": { productId: number; productType: string };
+}
+
+export type SlotName = keyof SlotProps;
+export type SlotComponents = { [K in SlotName]?: ComponentType<SlotProps[K]> };
+
+/** Renders every enabled module's component for this slot. */
+export function Slot<K extends SlotName>({ name, ...props }: { name: K } & SlotProps[K]) {
+  const { me } = useAuth();
+  const parts = activeModules(me)
+    .map((m) => ({ id: m.id, C: m.slots?.[name] as ComponentType<SlotProps[K]> | undefined }))
+    .filter((p): p is { id: string; C: ComponentType<SlotProps[K]> } => !!p.C);
+  return (
+    <>
+      {parts.map(({ id, C }) => (
+        <C key={id} {...(props as unknown as SlotProps[K])} />
+      ))}
+    </>
+  );
+}

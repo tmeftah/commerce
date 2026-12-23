@@ -1,8 +1,9 @@
 # Gestion commerciale
 
 Modular commercial management app for a Tunisian business: product catalogue (suppliers,
-price lists, variants) and sales documents (devis → bon de commande → bon de livraison →
-facture → avoir). French UI, keyboard-first, REST API, SQLite, Docker.
+price lists, variants), sales documents (devis → bon de commande → bon de livraison →
+facture → avoir) and stock (warehouses, movements, transfers, inventories). French UI,
+keyboard-first, REST API, SQLite, Docker.
 
 ## Quick start
 
@@ -108,6 +109,34 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
   the catalogue and the customer's terms, ignoring whatever the client sent.
 - Permissions are per type: `sales.<type>.view|edit|validate`.
 
+### Stock
+
+- **Warehouses (dépôts).** One is the default. A sales document can pick another one (stored in
+  the document's `ext.stock.warehouseId`).
+- **Ledger.** Every change of quantity is a row in `stock_movements`; nothing edits a quantity
+  directly. `stock_levels` caches the running sum per article and warehouse, updated in the
+  same transaction. `postMovements` in `api/src/modules/stock/service.ts` is the only writer.
+- **Sales documents move stock when validated:**
+  - a delivery note (BL) takes the goods out
+  - an invoice takes them out only for what nothing upstream already took out (counter sale),
+    and only if *Paramètres → Stock* allows it
+  - a credit note (avoir) brings them back, unless "Retour en stock" is unticked
+  - cancelling a document reverses its movements
+  - each unit of a line leaves the stock once, whichever of BL or invoice comes first, across the
+    whole devis → BC → BL/facture chain
+- **Reserved** = validated orders not yet delivered or invoiced. **Available** = on hand − reserved.
+- **Operations**, all drafts until validated (then numbered `AJ26-…`, `TR26-…`, `INV26-…` and immutable):
+  - adjustment: signed changes with a reason (casse, perte, stock initial…)
+  - transfer between two warehouses
+  - inventory count: counted quantities replace the expected ones. A *full* count also sets
+    every uncounted article of the warehouse to zero.
+- Negative stock is allowed by default. When it is disabled, validations that would go below
+  zero are refused.
+- Reorder thresholds per article and warehouse, with a "Sous le seuil" view.
+- Valuation uses the current reference purchase cost and needs `products.costs.view`.
+  A weighted average cost (CMP) will come with the Purchases module.
+- Only products of type "Article stocké" are tracked; services and consumables are not.
+
 ## Adding a module
 
 1. **API.** Create `api/src/modules/<id>/` with `schema.ts` (Drizzle tables) and
@@ -121,8 +150,22 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
    same id: nav items (with `g x` shortcuts), routes, ⌘K commands and settings entries.
    Register it in `web/src/modules/registry.ts`.
 
-A module whose id is not listed in `MODULES` is not mounted, and its nav, routes and
-permissions disappear. Its tables remain in the database.
+Modules never import each other's internals. They meet through two extension points:
+
+- **API hooks** (`api/src/modules/hooks.ts`). A module emits a hook with `runHook(name, …)`, and
+  any enabled module handles it through `ApiModule.hooks`. Current hooks:
+  - `sales.document.validated` and `sales.document.cancelled`: run inside the transaction, so
+    throwing refuses the action
+  - `products.lookup`: adds fields to line-entry search results
+  Stock uses all three.
+- **Web slots** (`web/src/modules/slots.tsx`). A screen renders `<Slot name="…" />`, and modules
+  contribute components through `WebModule.slots`. Current slots:
+  - `sales.document.header`: stock adds the warehouse picker
+  - `products.editor.aside`: stock adds the stock card
+- Per-module data on a sales document goes in its `ext` JSON, keyed by module id.
+
+A module whose id is not listed in `MODULES` is not mounted, and its nav, routes, permissions,
+hooks and slots disappear. Its tables remain in the database.
 
 ## Keyboard
 
@@ -132,6 +175,7 @@ Press `?` in the app for the full list.
 |---|---|
 | `Ctrl/⌘ K` | Command palette and global search |
 | `g` then `h p o d l f c u` | Go to dashboard, products, suppliers, devis, livraisons, factures, clients, users |
+| `g` then `s m i` | Go to stock, movements, stock operations |
 | `/` | Search the current list |
 | `n` | New item |
 | `↑ ↓` or `j k`, `Enter` | Move in lists, open |
@@ -141,9 +185,10 @@ Press `?` in the app for the full list.
 | `Esc` | Close / leave |
 | `Alt 1…5` | Jump to a section of the product form |
 
-In document lines:
-- Type a reference, a name or scan a barcode, then `Enter`. Scanning the same item again
-  increments its quantity.
+In document lines (sales documents and stock operations):
+- Type a reference, a name or scan a barcode, then `Enter`. The results show the available
+  stock of the document's warehouse. Scanning the same item again increments its quantity, which
+  makes inventory counts a matter of scanning shelf by shelf.
 - `3*ref` adds the item with quantity 3.
 - `Shift Enter` adds a free-text line.
 - `Ctrl Backspace` deletes the current line, and `Alt ↑/↓` moves it.
@@ -161,3 +206,5 @@ The API tests (`api/src/api.test.ts`) exercise the real app:
 - the quote → partial delivery → invoice flow with remaining quantities
 - the fiscal stamp
 - cost hiding, server-side price resolution and per-type permissions
+- stock: delivery/invoice/order interplay, reservations, cancellation, credit notes, warehouse
+  choice, transfers, full inventory counts, refusing negative stock, ledger consistency

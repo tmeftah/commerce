@@ -1,5 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
+import type { SlotComponents } from "./slots";
 
 export interface NavItem {
   to: string;
@@ -41,4 +42,6 @@ export interface WebModule {
   settings?: NavItem[];
   routes: RouteDef[];
   commands?: CommandDef[];
+  /** UI contributed to other modules' screens (see slots.tsx). */
+  slots?: SlotComponents;
 }

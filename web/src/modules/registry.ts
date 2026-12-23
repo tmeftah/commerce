@@ -3,10 +3,11 @@ import { coreModule } from "./core";
 import { homeModule } from "./home";
 import { productsModule } from "./products";
 import { salesModule } from "./sales";
+import { stockModule } from "./stock";
 import type { WebModule } from "./types";
 
 /** Order = sidebar order. A module shows only if the API enabled it (see MODULES env). */
-const ALL: WebModule[] = [homeModule, salesModule, productsModule, coreModule];
+const ALL: WebModule[] = [homeModule, salesModule, productsModule, stockModule, coreModule];
 
 export function activeModules(me: Me | null): WebModule[] {
   if (!me) return [];

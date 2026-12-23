@@ -14,6 +14,7 @@ import { useConfirm } from "@/components/ui/dialog";
 import { AmountInput, Checkbox, Field, Input, IntInput, QtyInput, RateInput, Select, Textarea, inputClass } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
 import { Badge, Card, DescList, PageHeader } from "@/components/ui/misc";
+import { Slot } from "@/modules/slots";
 import {
   categoryPath, useCatalogOptions, type CatalogOptions, type PriceForm, type ProductDetail, type ProductForm, type SupplierLineForm, type VariantForm,
 } from "./api";
@@ -343,6 +344,7 @@ export function ProductEditor() {
                   ]}
                 />
               </Card>
+              {id && detail.data && <Slot name="products.editor.aside" productId={Number(id)} productType={detail.data.type} />}
               <nav className="flex flex-col gap-0.5 rounded-lg border border-border bg-panel p-2 text-[12.5px]">
                 {SECTIONS.filter((s) => s.id !== "suppliers" || canCosts).map((s) => (
                   <a key={s.id} href={`#section-${s.id}`} onClick={(e) => { e.preventDefault(); document.getElementById(`section-${s.id}`)?.scrollIntoView({ behavior: "smooth" }); }} className="flex h-7 items-center justify-between rounded-md px-2 text-fg-muted hover:bg-hover hover:text-fg">

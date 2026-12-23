@@ -65,6 +65,8 @@ export const salesDocuments = sqliteTable(
     stamp: integer("stamp").notNull().default(0),
     total: integer("total").notNull().default(0),
     taxGroups: text("tax_groups", { mode: "json" }).$type<TaxGroup[]>().notNull().default([]),
+    /** Data owned by other modules, keyed by module id (e.g. { stock: { warehouseId: 2 } }). */
+    ext: text("ext", { mode: "json" }).$type<Record<string, unknown>>().notNull().default({}),
     createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
     validatedBy: integer("validated_by").references(() => users.id, { onDelete: "set null" }),
     validatedAt: integer("validated_at", { mode: "timestamp_ms" }),

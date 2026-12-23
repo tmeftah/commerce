@@ -58,6 +58,7 @@ export interface SalesDocument {
   status: DocumentStatus;
   number: string | null;
   customerId: number;
+  ext?: Record<string, unknown>;
   date: string;
   dueDate: string | null;
   reference: string | null;

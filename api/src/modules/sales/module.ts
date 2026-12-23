@@ -4,11 +4,12 @@ import { z } from "zod";
 import { DOCUMENT_LABELS, DOCUMENT_TYPES, normalizeSearch, type DocumentType } from "@app/shared";
 import { can, requirePerm } from "../../core/auth";
 import { audit, setSetting } from "../../core/services";
-import { db } from "../../db/client";
+import { db, type Tx } from "../../db/client";
 import { crud } from "../../lib/crud";
 import { conflict, forbidden, notFound } from "../../lib/errors";
 import { body, idParam, localToday, pageQuery, paged, zInt, zStr } from "../../lib/http";
 import { searchWords } from "../products/service";
+import { runHook, type SalesDocumentEvent } from "../hooks";
 import type { ApiModule, AppEnv, AuthUser, PermissionDef } from "../types";
 import { customers, salesDocumentLines, salesDocuments } from "./schema";
 import { seedSales, seedSalesDemo } from "./seed";
@@ -31,6 +32,16 @@ const assertDoc = (user: AuthUser, type: DocumentType, action: DocAction) => {
 };
 const viewableTypes = (user: AuthUser) => DOCUMENT_TYPES.filter((t) => canDoc(user, t, "view"));
 const docLabel = (type: DocumentType, number: string | null, id: number) => `${DOCUMENT_LABELS[type].one} ${number ?? "brouillon #" + id}`;
+
+/** Payload handed to other modules' hooks. */
+function documentEvent(tx: Tx, id: number): SalesDocumentEvent {
+  const d = tx
+    .select({ id: salesDocuments.id, type: salesDocuments.type, number: salesDocuments.number, date: salesDocuments.date, customerId: salesDocuments.customerId, ext: salesDocuments.ext })
+    .from(salesDocuments)
+    .where(eq(salesDocuments.id, id))
+    .get()!;
+  return d;
+}
 
 function getDoc(id: number) {
   const d = db.select({ id: salesDocuments.id, type: salesDocuments.type, status: salesDocuments.status, number: salesDocuments.number }).from(salesDocuments).where(eq(salesDocuments.id, id)).get();
@@ -125,6 +136,7 @@ const documentsRoutes = new Hono<AppEnv>()
     assertDoc(user, d.type, "validate");
     const number = db.transaction((tx) => {
       const n = validateDocument(tx, d.id, user.id);
+      runHook("sales.document.validated", tx, documentEvent(tx, d.id), user);
       audit(user, "validate", "sales.document", d.id, docLabel(d.type, n, d.id), undefined, tx);
       return n;
     });
@@ -142,8 +154,11 @@ const documentsRoutes = new Hono<AppEnv>()
       .where(and(sql`${salesDocuments.id} in (select target_id from sales_document_links where source_id = ${d.id})`, sql`${salesDocuments.status} <> 'cancelled'`))
       .get()!.n;
     if (active) throw conflict("Des documents ont été générés à partir de celui-ci : annulez-les d'abord.");
-    db.update(salesDocuments).set({ status: "cancelled", cancelledAt: new Date(), cancelReason: reason }).where(eq(salesDocuments.id, d.id)).run();
-    audit(user, "cancel", "sales.document", d.id, docLabel(d.type, d.number, d.id), { reason });
+    db.transaction((tx) => {
+      tx.update(salesDocuments).set({ status: "cancelled", cancelledAt: new Date(), cancelReason: reason }).where(eq(salesDocuments.id, d.id)).run();
+      runHook("sales.document.cancelled", tx, documentEvent(tx, d.id), user);
+      audit(user, "cancel", "sales.document", d.id, docLabel(d.type, d.number, d.id), { reason }, tx);
+    });
     return c.json(loadDocument(d.id));
   })
   .post("/convert", async (c) => {
@@ -168,7 +183,7 @@ const documentsRoutes = new Hono<AppEnv>()
         tx,
         {
           type: src.type, customerId: src.customerId, date: localToday(), dueDate: null, reference: null,
-          priceListId: src.priceListId, notes: src.notes, internalNotes: null,
+          priceListId: src.priceListId, notes: src.notes, internalNotes: null, ext: src.ext,
           lines: src.lines.map((l) => ({
             sourceLineId: null, variantId: l.variantId, sku: l.sku, description: l.description, unit: l.unit, quantity: l.quantity,
             unitPrice: l.unitPrice, discountBp: l.discountBp, taxBp: l.taxBp, fodec: l.fodec,

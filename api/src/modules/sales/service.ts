@@ -152,6 +152,7 @@ export function writeDocument(tx: Tx, input: DocumentInput, userId: number, opts
     internalNotes: input.internalNotes,
     gross: totals.gross, discount: totals.discount, net: totals.net, fodec: totals.fodec, tax: totals.tax, stamp: totals.stamp,
     total: totals.total, taxGroups: totals.taxGroups,
+    ...(input.ext !== undefined ? { ext: input.ext } : {}),
   };
 
   let docId: number;
@@ -331,7 +332,7 @@ export function convertDocuments(
     {
       type, customerId: first.customerId, date, dueDate: null, reference: first.reference, priceListId: first.priceListId,
       notes: first.notes, internalNotes: refs ? `Origine : ${refs}` : null,
-      lines,
+      lines, ext: first.ext,
     },
     userId,
     { canOverridePrices: true }, // terms come from validated sources

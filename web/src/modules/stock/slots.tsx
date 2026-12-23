@@ -1,0 +1,106 @@
+import { Link } from "react-router";
+import { useQuery } from "@tanstack/react-query";
+import { formatQty } from "@app/shared";
+import { api } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { cn } from "@/lib/utils";
+import { Checkbox, Field, Select } from "@/components/ui/input";
+import { Card } from "@/components/ui/misc";
+import type { SlotProps } from "@/modules/slots";
+import { useStockSettings, useWarehouses } from "./api";
+
+interface StockExt {
+  warehouseId?: number | null;
+  restock?: boolean;
+}
+
+/** Warehouse of a sales document (and "retour en stock" on credit notes). */
+export function SalesDocumentStock({ type, ext, onExt, editable }: SlotProps["sales.document.header"]) {
+  const warehouses = useWarehouses();
+  const settings = useStockSettings();
+  const stock = (ext.stock ?? {}) as StockExt;
+  const relevant = type === "order" || type === "delivery" || type === "credit_note" || (type === "invoice" && settings.data?.invoiceMovesStock);
+  if (!relevant || !warehouses.data) return null;
+  const single = warehouses.data.length <= 1;
+  const def = warehouses.data.find((w) => w.isDefault);
+  const setStock = (p: StockExt) => onExt({ ...ext, stock: { ...stock, ...p } });
+  const restock = stock.restock !== false;
+
+  return (
+    <>
+      {!single && (
+        <Field label={type === "credit_note" ? "Dépôt de retour" : "Dépôt"} hint={type === "order" ? "Où la marchandise est réservée" : undefined}>
+          <Select value={stock.warehouseId ?? ""} onChange={(e) => setStock({ warehouseId: Number(e.target.value) || null })} disabled={!editable || (type === "credit_note" && !restock)}>
+            <option value="">{def ? `${def.name} (par défaut)` : "Dépôt par défaut"}</option>
+            {warehouses.data.filter((w) => !w.isDefault).map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+          </Select>
+        </Field>
+      )}
+      {type === "credit_note" && (
+        <div className={cn("flex items-end pb-1.5", single && "col-span-2")}>
+          <Checkbox checked={restock} onChange={(b) => setStock({ restock: b })} disabled={!editable} label="Retour en stock" hint="Décochez pour un avoir sans retour de marchandise (geste commercial, erreur de prix)." />
+        </div>
+      )}
+    </>
+  );
+}
+
+interface ProductStock {
+  warehouses: { id: number; code: string; name: string }[];
+  variants: { variantId: number; sku: string; name: string | null; onHand: number; reserved: number; available: number; byWarehouse: Record<string, { quantity: number; minQty: number | null }> }[];
+}
+
+/** Quantities of a product per warehouse (and per variant), on the product page. */
+export function ProductStockCard({ productId, productType }: SlotProps["products.editor.aside"]) {
+  const { can } = useAuth();
+  const enabled = productType === "stock" && can("stock.levels.view");
+  const q = useQuery({ queryKey: ["/stock/levels", "product", productId], queryFn: () => api.get<ProductStock>(`/stock/levels/product/${productId}`), enabled });
+  if (!enabled || !q.data) return null;
+  const { warehouses, variants } = q.data;
+  const total = variants.reduce((s, v) => s + v.onHand, 0);
+  const reserved = variants.reduce((s, v) => s + v.reserved, 0);
+  const multi = variants.length > 1;
+  const byWh = (wid: number) => variants.reduce((s, v) => s + (v.byWarehouse[wid]?.quantity ?? 0), 0);
+  const low = variants.some((v) => Object.values(v.byWarehouse).some((l) => l.minQty != null && l.quantity < l.minQty));
+
+  return (
+    <Card
+      title="Stock"
+      actions={can("stock.movements.view") && !multi ? <Link to={`/stock/movements?variantId=${variants[0]?.variantId}`} className="text-[12px] text-fg-muted hover:text-fg hover:underline">Mouvements</Link> : undefined}
+    >
+      <div className="flex flex-col gap-1.5 text-[12.5px]">
+        {warehouses.map((w) => (
+          <Row key={w.id} label={w.name} value={byWh(w.id)} />
+        ))}
+        <div className="my-1 border-t border-border" />
+        {reserved > 0 && <Row label="Réservé (commandes)" value={reserved} muted />}
+        <Row label="Disponible" value={total - reserved} strong danger={total - reserved <= 0} />
+        {low && <div className="text-[11.5px] text-warn">Sous le seuil d'alerte dans au moins un dépôt</div>}
+      </div>
+      {multi && (
+        <div className="mt-3 flex flex-col border-t border-border pt-2 text-[12px]">
+          {variants.map((v) => (
+            <Link
+              key={v.variantId}
+              to={`/stock/movements?variantId=${v.variantId}`}
+              className="flex h-7 items-center justify-between gap-2 rounded px-1 text-fg-muted hover:bg-hover hover:text-fg"
+              title={warehouses.map((w) => `${w.name} : ${formatQty(v.byWarehouse[w.id]?.quantity ?? 0)}`).join("\n")}
+            >
+              <span className="truncate">{v.name ?? v.sku}</span>
+              <span className={cn("tnum", v.available <= 0 && "text-danger")}>{formatQty(v.available)}</span>
+            </Link>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function Row({ label, value, muted, strong, danger }: { label: string; value: number; muted?: boolean; strong?: boolean; danger?: boolean }) {
+  return (
+    <div className={cn("flex items-center justify-between", muted && "text-fg-muted", strong && "font-medium")}>
+      <span className={strong ? "" : "text-fg-muted"}>{label}</span>
+      <span className={cn("tnum", danger && "text-danger")}>{formatQty(value)}</span>
+    </div>
+  );
+}

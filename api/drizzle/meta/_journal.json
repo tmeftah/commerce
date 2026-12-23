@@ -15,6 +15,13 @@
       "when": 1798023476355,
       "tag": "0001_variant_search",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1798025720494,
+      "tag": "0002_stock",
+      "breakpoints": true
     }
   ]
 }

@@ -9,7 +9,7 @@ const DEFAULT_ROLES: { name: string; description: string; permissions: string[] 
   {
     name: "Gérant",
     description: "Accès complet aux modules métier (hors administration des utilisateurs).",
-    permissions: ["products.*", "sales.*", "core.settings.manage", "core.audit.view"],
+    permissions: ["products.*", "sales.*", "stock.*", "core.settings.manage", "core.audit.view"],
   },
   {
     name: "Commercial",
@@ -17,13 +17,16 @@ const DEFAULT_ROLES: { name: string; description: string; permissions: string[] 
     permissions: [
       "products.items.view", "sales.customers.view", "sales.customers.manage",
       ...["quote", "order", "delivery"].flatMap((t) => [`sales.${t}.view`, `sales.${t}.edit`, `sales.${t}.validate`]),
-      "sales.invoice.view",
+      "sales.invoice.view", "stock.levels.view",
     ],
   },
   {
     name: "Magasinier",
-    description: "Catalogue produits et bons de livraison.",
-    permissions: ["products.items.view", "products.items.create", "products.items.edit", "products.suppliers.view", "sales.delivery.view"],
+    description: "Catalogue produits, bons de livraison, stock et inventaires.",
+    permissions: [
+      "products.items.view", "products.items.create", "products.items.edit", "products.suppliers.view", "sales.delivery.view",
+      "stock.levels.view", "stock.movements.view", "stock.adjustments.manage", "stock.counts.manage",
+    ],
   },
 ];
 

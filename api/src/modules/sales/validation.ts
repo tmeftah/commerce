@@ -47,6 +47,11 @@ export const documentInput = z.object({
   notes: zOptStr(5000),
   internalNotes: zOptStr(5000),
   lines: z.array(lineInput).max(500).default([]),
+  /** Other modules' data (see hooks.ts). Omitted = keep the stored value. */
+  ext: z
+    .record(z.string(), z.unknown())
+    .refine((v) => JSON.stringify(v).length <= 4000, "Données d'extension trop volumineuses.")
+    .optional(),
 });
 
 export type DocumentInput = z.infer<typeof documentInput>;

@@ -15,6 +15,7 @@ import {
 import { bestCost, defaultPriceListId, loadProduct, resolvePrice, saveProduct, searchWords } from "./service";
 import { productInput } from "./validation";
 import { seedProducts, seedProductsDemo } from "./seed";
+import { runHook } from "../hooks";
 
 export const PP = {
   view: "products.items.view",
@@ -188,9 +189,12 @@ const lookupRoutes = new Hono<AppEnv>().get("/", requirePerm(PP.view, "sales.doc
       .limit(limit)
       .all();
   }
+  // other modules may add fields per variant (e.g. stock levels)
+  const extra = runHook("products.lookup", rows.map((r) => r.variantId), { query: c.req.query(), user: c.get("user") });
   const items = rows.map((r) => {
     const price = priceListId ? resolvePrice(r.variantId, priceListId, qty) : null;
     return {
+      ...Object.assign({}, ...extra.map((m) => m.get(r.variantId) ?? {})),
       ...r,
       label: r.hasVariants && r.variantName ? `${r.productName} — ${r.variantName}` : r.productName,
       taxBp: r.taxBp ?? 0,
