@@ -1,0 +1,18 @@
+import path from "node:path";
+
+const env = process.env;
+
+export const config = {
+  env: env.NODE_ENV ?? "development",
+  isProd: env.NODE_ENV === "production",
+  port: Number(env.PORT ?? 3000),
+  databasePath: path.resolve(env.DATABASE_PATH ?? "../data/commerce.db"),
+  backupDir: path.resolve(env.BACKUP_DIR ?? "../backups"),
+  migrationsDir: path.resolve(env.MIGRATIONS_DIR ?? "./drizzle"),
+  /** Static web build served by the API in production. */
+  webDir: env.WEB_DIR ? path.resolve(env.WEB_DIR) : null,
+  /** Comma separated module ids, or "all". */
+  modules: (env.MODULES ?? "all").split(",").map((s) => s.trim()).filter(Boolean),
+  sessionDays: Number(env.SESSION_DAYS ?? 14),
+  cookieSecure: env.COOKIE_SECURE === "true",
+};

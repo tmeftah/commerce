@@ -1,0 +1,98 @@
+# Gestion commerciale — common tasks. Run `make` to list them.
+SHELL := /bin/bash
+DEV  := docker compose -f docker-compose.dev.yml
+PROD := docker compose -f docker-compose.yml
+
+.DEFAULT_GOAL := help
+.PHONY: help dev dev-up dev-down dev-logs dev-shell dev-backup dev-reset db-generate seed-demo \
+        env prod prod-down prod-logs prod-restart prod-shell backup backups restore reset-password \
+        install test typecheck build clean
+
+help: ## Show this help
+	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage: make \033[1m<target>\033[0m\n"} /^[a-zA-Z_-]+:.*?##/ { printf "  \033[1m%-16s\033[0m %s\n", $$1, $$2 } /^##@/ { printf "\n\033[2m%s\033[0m\n", substr($$0, 5) }' $(MAKEFILE_LIST)
+
+##@ Development (Docker, hot reload)
+dev: ## Start the dev stack in the foreground (web: http://localhost:5173)
+	$(DEV) up --build
+
+dev-up: ## Start the dev stack in the background
+	$(DEV) up --build -d
+	@echo "→ http://localhost:$${WEB_PORT:-5173}  (admin / admin1234)"
+
+dev-down: ## Stop the dev stack
+	$(DEV) down
+
+dev-logs: ## Follow dev logs
+	$(DEV) logs -f --tail=100
+
+dev-shell: ## Shell in the dev API container
+	$(DEV) exec api sh
+
+db-generate: ## Generate a migration after changing a schema (NAME=add_stock)
+	$(DEV) exec api npm -w api run db:generate -- $(if $(NAME),--name $(NAME),)
+
+seed-demo: ## Load demo data (catalogue, customers, documents) into the dev database
+	$(DEV) exec api npm -w api run db:seed
+
+dev-backup: ## Back up the dev database to ./backups
+	$(DEV) exec api npx -w api tsx src/scripts/backup.ts
+
+dev-reset: ## Delete the dev database (asks for confirmation)
+	@read -p "Delete ./data/commerce.db ? [y/N] " a && [ "$$a" = "y" ]
+	$(DEV) stop api
+	rm -f data/commerce.db data/commerce.db-wal data/commerce.db-shm
+	$(DEV) start api
+
+##@ Production
+env: ## Create .env from .env.example if missing
+	@test -f .env || (cp .env.example .env && echo "Created .env — edit ADMIN_PASSWORD before going live.")
+
+prod: env ## Build and start production (http://localhost:8080)
+	mkdir -p data backups
+	$(PROD) up -d --build
+	@echo "→ http://localhost:$$(grep -E '^APP_PORT=' .env | cut -d= -f2)"
+
+prod-down: ## Stop production
+	$(PROD) down
+
+prod-logs: ## Follow production logs
+	$(PROD) logs -f --tail=100
+
+prod-restart: ## Restart the production app
+	$(PROD) restart app
+
+prod-shell: ## Shell in the production container
+	$(PROD) exec -u node app sh
+
+backup: ## Back up the production database now (to ./backups)
+	$(PROD) exec -u node app node backup.js
+
+backups: ## List backups
+	@ls -lh backups/ 2>/dev/null || echo "No backups yet."
+
+restore: ## Restore a backup: make restore FILE=commerce-2026-01-01-00-00-00.db
+	@test -n "$(FILE)" || (echo "Usage: make restore FILE=<file in ./backups>"; exit 1)
+	@read -p "Replace the production database with $(FILE)? [y/N] " a && [ "$$a" = "y" ]
+	$(PROD) stop app backup
+	$(PROD) run --rm --no-deps app node restore.js /backups/$(notdir $(FILE))
+	$(PROD) start app backup
+
+reset-password: ## Reset a password: make reset-password LOGIN=admin PASS=newpassword
+	@test -n "$(LOGIN)" -a -n "$(PASS)" || (echo "Usage: make reset-password LOGIN=<username> PASS=<password>"; exit 1)
+	$(PROD) exec -u node app node reset-password.js "$(LOGIN)" "$(PASS)"
+
+##@ Local (without Docker, needs Node 22)
+install: ## Install dependencies locally
+	npm ci
+
+test: ## Run unit tests
+	npm test
+
+typecheck: ## Type-check every package
+	npm run typecheck
+
+build: ## Build the production image
+	$(PROD) build
+
+clean: ## Remove build outputs (keeps data and backups)
+	rm -rf api/dist web/dist

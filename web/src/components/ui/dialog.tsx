@@ -1,0 +1,136 @@
+import { Dialog as D } from "radix-ui";
+import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react";
+import { X } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { Button } from "./button";
+import { Input, Field } from "./input";
+
+export function Dialog({
+  open,
+  onOpenChange,
+  title,
+  description,
+  children,
+  footer,
+  className,
+  onSubmit,
+}: {
+  open: boolean;
+  onOpenChange: (v: boolean) => void;
+  title: ReactNode;
+  description?: ReactNode;
+  children: ReactNode;
+  footer?: ReactNode;
+  className?: string;
+  /** When set, the body is a form: Enter in a field and Ctrl/⌘+Enter submit. */
+  onSubmit?: () => void;
+}) {
+  const Body = onSubmit ? "form" : "div";
+  return (
+    <D.Root open={open} onOpenChange={onOpenChange}>
+      <D.Portal>
+        <D.Overlay className="fixed inset-0 z-40 bg-black/25 animate-in backdrop-blur-[1px] dark:bg-black/50" />
+        <D.Content
+          className={cn(
+            "fixed left-1/2 top-[12vh] z-50 flex max-h-[80vh] w-[min(560px,calc(100vw-32px))] -translate-x-1/2 flex-col rounded-lg border border-border bg-panel shadow-pop outline-none animate-pop",
+            className,
+          )}
+          onKeyDown={(e) => {
+            if (onSubmit && e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+              e.preventDefault();
+              onSubmit();
+            }
+          }}
+        >
+          <div className="flex items-start justify-between gap-4 border-b border-border px-5 py-3.5">
+            <div>
+              <D.Title className="text-[14px] font-semibold tracking-[-0.01em]">{title}</D.Title>
+              {description ? <D.Description className="mt-0.5 text-[12px] text-fg-muted">{description}</D.Description> : <D.Description className="sr-only">{String(title)}</D.Description>}
+            </div>
+            <D.Close className="rounded p-1 text-fg-subtle hover:bg-hover hover:text-fg" aria-label="Fermer">
+              <X size={15} />
+            </D.Close>
+          </div>
+          <Body
+            className="flex min-h-0 flex-1 flex-col"
+            onSubmit={(e) => {
+              e.preventDefault();
+              onSubmit?.();
+            }}
+          >
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
+            {footer && <div className="flex items-center justify-end gap-2 border-t border-border bg-subtle/50 px-5 py-3 rounded-b-lg">{footer}</div>}
+            {onSubmit && <button type="submit" className="hidden" />}
+          </Body>
+        </D.Content>
+      </D.Portal>
+    </D.Root>
+  );
+}
+
+/* ---------------- confirm / prompt helpers ---------------- */
+
+interface ConfirmOptions {
+  title: string;
+  message?: ReactNode;
+  confirmLabel?: string;
+  danger?: boolean;
+  prompt?: { label: string; placeholder?: string; required?: boolean };
+}
+type ConfirmFn = (o: ConfirmOptions) => Promise<string | false>;
+
+const ConfirmCtx = createContext<ConfirmFn>(async () => false);
+export const useConfirm = () => useContext(ConfirmCtx);
+
+export function ConfirmProvider({ children }: { children: ReactNode }) {
+  const [state, setState] = useState<(ConfirmOptions & { open: boolean }) | null>(null);
+  const [text, setText] = useState("");
+  const resolver = useRef<(v: string | false) => void>(undefined);
+
+  const confirm = useCallback<ConfirmFn>((o) => {
+    setText("");
+    setState({ ...o, open: true });
+    return new Promise((resolve) => (resolver.current = resolve));
+  }, []);
+  const close = (v: string | false) => {
+    resolver.current?.(v);
+    setState((s) => (s ? { ...s, open: false } : s));
+  };
+  const ok = () => {
+    if (state?.prompt?.required && !text.trim()) return;
+    close(state?.prompt ? text.trim() || "" : "ok");
+  };
+
+  return (
+    <ConfirmCtx.Provider value={confirm}>
+      {children}
+      {state && (
+        <Dialog
+          open={state.open}
+          onOpenChange={(v) => !v && close(false)}
+          title={state.title}
+          className="w-[min(440px,calc(100vw-32px))]"
+          onSubmit={ok}
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => close(false)} shortcut="escape">
+                Annuler
+              </Button>
+              <Button variant={state.danger ? "danger" : "primary"} type="submit" onClick={ok} shortcut="enter">
+                {state.confirmLabel ?? "Confirmer"}
+              </Button>
+            </>
+          }
+        >
+          {state.message && <div className="text-[13px] leading-relaxed text-fg-muted">{state.message}</div>}
+          {state.prompt && (
+            <Field label={state.prompt.label} className="mt-3">
+              <Input autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder={state.prompt.placeholder} />
+            </Field>
+          )}
+          {!state.prompt && <button autoFocus className="sr-only" type="submit" />}
+        </Dialog>
+      )}
+    </ConfirmCtx.Provider>
+  );
+}

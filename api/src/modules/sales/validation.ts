@@ -1,0 +1,58 @@
+import { z } from "zod";
+import { DOCUMENT_TYPES } from "@app/shared";
+import { zDate, zId, zInt, zOptDate, zOptId, zOptStr, zStr } from "../../lib/http";
+
+export const customerInput = z.object({
+  code: zStr(32).transform((s) => s.toUpperCase()),
+  name: zStr(200),
+  kind: z.enum(["company", "individual"]).default("company"),
+  matriculeFiscal: zOptStr(32),
+  contactName: zOptStr(100),
+  phone: zOptStr(50),
+  email: zOptStr(200),
+  address: zOptStr(500),
+  city: zOptStr(100),
+  postalCode: zOptStr(10),
+  priceListId: zOptId,
+  paymentTermsDays: zInt().max(365).default(0),
+  discountBp: zInt().max(10000).default(0),
+  creditLimit: zInt().nullish().transform((v) => v ?? null),
+  vatExempt: z.boolean().default(false),
+  exemptionRef: zOptStr(100),
+  stampExempt: z.boolean().default(false),
+  notes: zOptStr(5000),
+  isActive: z.boolean().default(true),
+});
+
+export const lineInput = z.object({
+  sourceLineId: zOptId,
+  variantId: zOptId,
+  sku: zOptStr(64),
+  description: z.string().trim().max(1000).default(""),
+  unit: zOptStr(10),
+  quantity: z.number().int().refine((n) => n !== 0, "Quantité requise."),
+  unitPrice: zInt(),
+  discountBp: zInt().max(10000).default(0),
+  taxBp: zInt().max(10000).default(0),
+  fodec: z.boolean().default(false),
+});
+
+export const documentInput = z.object({
+  type: z.enum(DOCUMENT_TYPES),
+  customerId: zId,
+  date: zDate,
+  dueDate: zOptDate,
+  reference: zOptStr(100),
+  priceListId: zOptId,
+  notes: zOptStr(5000),
+  internalNotes: zOptStr(5000),
+  lines: z.array(lineInput).max(500).default([]),
+});
+
+export type DocumentInput = z.infer<typeof documentInput>;
+
+export const convertInput = z.object({
+  type: z.enum(DOCUMENT_TYPES),
+  sourceIds: z.array(zId).min(1, "Choisissez au moins un document.").max(100),
+  date: zOptDate,
+});

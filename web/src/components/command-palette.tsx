@@ -1,0 +1,142 @@
+import { Command } from "cmdk";
+import { Dialog as D } from "radix-ui";
+import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router";
+import { useQuery } from "@tanstack/react-query";
+import { ArrowRight, Box, FileText, Moon, Search, Truck, User, Users, type LucideIcon } from "lucide-react";
+import { api } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { useHotkey } from "@/lib/hotkeys";
+import { useDebounced } from "@/lib/utils";
+import { activeModules } from "@/modules/registry";
+import type { CommandDef } from "@/modules/types";
+import { Kbd } from "./ui/kbd";
+import { itemClass } from "./ui/combobox";
+import { toggleTheme } from "./theme";
+
+interface Hit {
+  type: string;
+  id: number;
+  title: string;
+  subtitle?: string;
+  url: string;
+}
+const HIT_ICONS: Record<string, LucideIcon> = { product: Box, supplier: Truck, customer: Users, user: User };
+const HIT_GROUPS: Record<string, string> = { product: "Produits", supplier: "Fournisseurs", customer: "Clients", user: "Utilisateurs" };
+
+/** ⌘K / Ctrl+K: navigate, create and search across every enabled module. */
+export function CommandPalette() {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const dq = useDebounced(q.trim(), 140);
+  const navigate = useNavigate();
+  const { can, me } = useAuth();
+
+  useHotkey("mod+k", () => setOpen((o) => !o), { inInputs: true, global: true });
+  useEffect(() => {
+    if (!open) setQ("");
+  }, [open]);
+
+  const commands = useMemo(() => {
+    const mods = activeModules(me);
+    const nav: CommandDef[] = mods.flatMap((m) =>
+      [...m.nav, ...(m.settings ?? [])].map((n) => ({ id: `nav:${n.to}`, label: n.label, group: "Aller à" as const, icon: n.icon, shortcut: n.shortcut, perm: n.perm, to: n.to })),
+    );
+    return [...mods.flatMap((m) => m.commands ?? []), ...nav].filter((c) => !c.perm || can(c.perm));
+  }, [me, can]);
+
+  const search = useQuery({
+    queryKey: ["search", dq],
+    queryFn: () => api.get<{ items: Hit[] }>("/search", { q: dq }),
+    enabled: open && dq.length > 0,
+    staleTime: 10_000,
+  });
+
+  const go = (to: string) => {
+    setOpen(false);
+    navigate(to);
+  };
+  const groups = new Map<string, Hit[]>();
+  for (const h of search.data?.items ?? []) {
+    const g = HIT_GROUPS[h.type] ?? "Documents";
+    groups.set(g, [...(groups.get(g) ?? []), h]);
+  }
+
+  return (
+    <D.Root open={open} onOpenChange={setOpen}>
+      <D.Portal>
+        <D.Overlay className="fixed inset-0 z-40 bg-black/20 animate-in dark:bg-black/50" />
+        <D.Content className="fixed left-1/2 top-[14vh] z-50 w-[min(640px,calc(100vw-32px))] -translate-x-1/2 overflow-hidden rounded-xl border border-border bg-panel shadow-pop outline-none animate-pop">
+          <D.Title className="sr-only">Palette de commandes</D.Title>
+          <D.Description className="sr-only">Rechercher, naviguer ou créer</D.Description>
+          <Command shouldFilter={true} filter={(value, search, keywords) => {
+            // server hits are already filtered; only filter local commands
+            if (value.startsWith("hit:")) return 1;
+            const hay = `${value} ${keywords?.join(" ") ?? ""}`.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+            const s = search.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+            return s.split(" ").every((w) => hay.includes(w)) ? 1 : 0;
+          }}>
+            <div className="flex items-center gap-2.5 border-b border-border px-4">
+              <Search size={16} className="text-fg-subtle" />
+              <Command.Input
+                value={q}
+                onValueChange={setQ}
+                placeholder="Rechercher un produit, un client, un document… ou une commande"
+                className="h-12 flex-1 bg-transparent text-[14px] outline-none placeholder:text-fg-subtle"
+              />
+              {search.isFetching && <span className="size-1.5 animate-pulse rounded-full bg-fg-subtle" />}
+              <Kbd>escape</Kbd>
+            </div>
+            <Command.List className="max-h-[min(420px,60vh)] overflow-y-auto p-1.5">
+              <Command.Empty className="py-10 text-center text-[12.5px] text-fg-subtle">{search.isFetching ? "Recherche…" : "Aucun résultat"}</Command.Empty>
+              {[...groups.entries()].map(([g, hits]) => (
+                <Command.Group key={g} heading={g} className={groupClass}>
+                  {hits.map((h) => {
+                    const Icon = HIT_ICONS[h.type] ?? FileText;
+                    return (
+                      <Command.Item key={`${h.type}${h.id}`} value={`hit:${h.type}:${h.id}`} onSelect={() => go(h.url)} className={itemClass + " h-9"}>
+                        <Icon size={15} className="text-fg-subtle" />
+                        <span className="truncate">{h.title}</span>
+                        {h.subtitle && <span className="truncate text-[12px] text-fg-subtle">{h.subtitle}</span>}
+                        <ArrowRight size={13} className="ml-auto text-fg-subtle opacity-0 [[data-selected=true]_&]:opacity-100" />
+                      </Command.Item>
+                    );
+                  })}
+                </Command.Group>
+              ))}
+              {(["Créer", "Aller à", "Actions"] as const).map((g) => {
+                const list = commands.filter((c) => c.group === g);
+                if (!list.length && g !== "Actions") return null;
+                return (
+                  <Command.Group key={g} heading={g} className={groupClass}>
+                    {list.map((c) => (
+                      <Command.Item key={c.id} value={`${c.group} ${c.label}`} keywords={[c.keywords ?? ""]} onSelect={() => go(c.to)} className={itemClass + " h-9"}>
+                        <c.icon size={15} className="text-fg-subtle" />
+                        <span>{c.label}</span>
+                        {c.shortcut && <Kbd className="ml-auto">{c.shortcut}</Kbd>}
+                      </Command.Item>
+                    ))}
+                    {g === "Actions" && (
+                      <Command.Item value="Actions basculer thème sombre clair" onSelect={() => { toggleTheme(); setOpen(false); }} className={itemClass + " h-9"}>
+                        <Moon size={15} className="text-fg-subtle" />
+                        <span>Basculer thème clair / sombre</span>
+                      </Command.Item>
+                    )}
+                  </Command.Group>
+                );
+              })}
+            </Command.List>
+            <div className="flex items-center gap-4 border-t border-border bg-subtle/60 px-4 py-2 text-[11.5px] text-fg-subtle">
+              <span className="flex items-center gap-1.5"><Kbd>arrowup</Kbd><Kbd>arrowdown</Kbd> naviguer</span>
+              <span className="flex items-center gap-1.5"><Kbd>enter</Kbd> ouvrir</span>
+              <span className="ml-auto flex items-center gap-1.5"><Kbd>shift+?</Kbd> raccourcis</span>
+            </div>
+          </Command>
+        </D.Content>
+      </D.Portal>
+    </D.Root>
+  );
+}
+
+const groupClass =
+  "[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:pt-2.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-[0.05em] [&_[cmdk-group-heading]]:text-fg-subtle";

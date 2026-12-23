@@ -1,0 +1,26 @@
+# Production stack: one container serving the API and the built web app.
+name: commerce
+services:
+  app:
+    build: .
+    image: commerce:latest
+    restart: unless-stopped
+    env_file: [.env]
+    ports: ["${APP_PORT:-8080}:3000"]
+    volumes:
+      - ./data:/data
+      - ./backups:/backups
+
+  # Automatic backup every BACKUP_INTERVAL_HOURS (keeps the newest BACKUP_KEEP files).
+  backup:
+    image: commerce:latest
+    restart: unless-stopped
+    env_file: [.env]
+    depends_on:
+      app: { condition: service_healthy }
+    # the image's healthcheck probes the HTTP server, which this container doesn't run
+    healthcheck: { disable: true }
+    volumes:
+      - ./data:/data
+      - ./backups:/backups
+    command: ["sh", "-c", "while true; do sleep $${BACKUP_INTERVAL_HOURS:-24}h; node backup.js; done"]

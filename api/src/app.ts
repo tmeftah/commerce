@@ -1,0 +1,69 @@
+import fs from "node:fs";
+import path from "node:path";
+import { Hono } from "hono";
+import { logger } from "hono/logger";
+import { secureHeaders } from "hono/secure-headers";
+import { serveStatic } from "@hono/node-server/serve-static";
+import { config } from "./config";
+import { requireAuth } from "./core/auth";
+import { authRoutes } from "./core/auth.routes";
+import { db } from "./db/client";
+import { AppError } from "./lib/errors";
+import { resolveModules } from "./modules/registry";
+import type { AppEnv, SearchHit } from "./modules/types";
+
+export function createApp() {
+  const modules = resolveModules();
+  const app = new Hono<AppEnv>();
+
+  if (!config.isProd) app.use("/api/*", logger());
+  app.use("*", secureHeaders({ contentSecurityPolicy: undefined }));
+
+  // Reject cross-site form posts: mutations must be JSON (SameSite cookie + this = CSRF-safe).
+  app.use("/api/*", async (c, next) => {
+    if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method) && !c.req.header("content-type")?.includes("application/json")) {
+      if (c.req.header("content-length") !== "0" && c.req.raw.body) {
+        throw new AppError(415, "unsupported_media_type", "Content-Type application/json requis.");
+      }
+    }
+    await next();
+  });
+
+  const api = new Hono<AppEnv>();
+  api.get("/health", (c) => c.json({ ok: true }));
+  api.route("/auth", authRoutes);
+
+  const secured = new Hono<AppEnv>();
+  secured.use("*", requireAuth);
+  secured.get("/search", (c) => {
+    const q = (c.req.query("q") ?? "").trim();
+    if (q.length < 1) return c.json({ items: [] });
+    const user = c.get("user");
+    const items: SearchHit[] = modules.flatMap((m) => m.search?.(db, q, user) ?? []);
+    return c.json({ items });
+  });
+  for (const m of modules) secured.route(`/${m.id}`, m.routes());
+  api.route("/", secured);
+  api.all("*", (c) => c.json({ error: { code: "not_found", message: "Route inconnue." } }, 404));
+
+  app.route("/api", api);
+
+  // Production: serve the built web app (SPA fallback to index.html).
+  if (config.webDir && fs.existsSync(config.webDir)) {
+    const root = path.relative(process.cwd(), config.webDir);
+    app.use("/assets/*", serveStatic({ root, onFound: (_p, c) => c.header("Cache-Control", "public, max-age=31536000, immutable") }));
+    app.use("*", serveStatic({ root }));
+    const index = fs.readFileSync(path.join(config.webDir, "index.html"), "utf8");
+    app.get("*", (c) => c.html(index));
+  }
+
+  app.onError((err, c) => {
+    if (err instanceof AppError) {
+      return c.json({ error: { code: err.code, message: err.message, fields: err.fields } }, err.status as 400);
+    }
+    console.error(err);
+    return c.json({ error: { code: "internal", message: "Erreur interne du serveur." } }, 500);
+  });
+
+  return app;
+}

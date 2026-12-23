@@ -1,0 +1,160 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { ChevronLeft, ChevronRight, Search } from "lucide-react";
+import { api, type Paged } from "@/lib/api";
+import { useHotkey } from "@/lib/hotkeys";
+import { cn, useDebounced } from "@/lib/utils";
+import { DataTable, type Column } from "./data-table";
+import { Button } from "./ui/button";
+import { Kbd } from "./ui/kbd";
+import { EmptyState, PageHeader } from "./ui/misc";
+
+/** Hook: paged + searchable server list. */
+export function useServerList<T>(path: string, params: Record<string, string | number | boolean | null | undefined> = {}, pageSize = 50) {
+  const [q, setQ] = useState("");
+  const [page, setPage] = useState(1);
+  const dq = useDebounced(q, 160);
+  const key = JSON.stringify(params);
+  useEffect(() => setPage(1), [dq, key]);
+  const query = useQuery({
+    queryKey: [path, "list", dq, page, params],
+    queryFn: () => api.get<Paged<T> & Record<string, unknown>>(path, { q: dq, page, pageSize, ...params }),
+    placeholderData: keepPreviousData,
+  });
+  return { q, setQ, page, setPage, query, rows: query.data?.items ?? [], total: query.data?.total ?? 0, pageSize };
+}
+
+/**
+ * Standard list screen: title, search ("/"), create ("n"), keyboard table, pagination (PageUp/PageDown).
+ */
+export function ListPage<T>({
+  title,
+  subtitle,
+  list,
+  columns,
+  rowKey,
+  onOpen,
+  onCreate,
+  createLabel = "Nouveau",
+  filters,
+  actions,
+  emptyIcon,
+  emptyText,
+  tabs,
+  searchPlaceholder = "Rechercher…",
+  footer,
+  selected,
+  onToggleSelect,
+}: {
+  title: ReactNode;
+  subtitle?: ReactNode;
+  list: ReturnType<typeof useServerList<T>>;
+  columns: Column<T>[];
+  rowKey: (r: T) => string | number;
+  onOpen?: (r: T) => void;
+  onCreate?: () => void;
+  createLabel?: string;
+  filters?: ReactNode;
+  actions?: ReactNode;
+  emptyIcon?: ReactNode;
+  emptyText?: string;
+  tabs?: ReactNode;
+  searchPlaceholder?: string;
+  footer?: ReactNode;
+  selected?: Set<string | number>;
+  onToggleSelect?: (r: T) => void;
+}) {
+  const search = useRef<HTMLInputElement>(null);
+  const [active, setActive] = useState(0);
+  const pages = Math.max(1, Math.ceil(list.total / list.pageSize));
+
+  useHotkey("/", () => search.current?.focus());
+  useHotkey(["n", "c"], () => onCreate?.(), { enabled: !!onCreate });
+  useHotkey("pagedown", () => list.page < pages && list.setPage(list.page + 1));
+  useHotkey("pageup", () => list.page > 1 && list.setPage(list.page - 1));
+  useEffect(() => setActive(0), [list.q, list.page]);
+
+  return (
+    <div className="flex h-full flex-col">
+      <PageHeader
+        title={title}
+        subtitle={subtitle}
+        actions={
+          <>
+            {actions}
+            {onCreate && (
+              <Button variant="primary" onClick={onCreate} shortcut="n">
+                {createLabel}
+              </Button>
+            )}
+          </>
+        }
+      >
+        {tabs}
+      </PageHeader>
+      <div className="flex items-center gap-2 border-b border-border bg-panel px-6 py-2">
+        <div className="relative w-full max-w-[420px]">
+          <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-fg-subtle" />
+          <input
+            ref={search}
+            value={list.q}
+            onChange={(e) => list.setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                if (list.q) list.setQ("");
+                else search.current?.blur();
+                e.preventDefault();
+              } else if (e.key === "ArrowDown") {
+                e.preventDefault();
+                search.current?.blur();
+                setActive(Math.min(active + 1, list.rows.length - 1));
+              } else if (e.key === "Enter" && list.rows[active]) {
+                e.preventDefault();
+                onOpen?.(list.rows[active]);
+              }
+            }}
+            placeholder={searchPlaceholder}
+            className="h-8 w-full rounded-md border border-transparent bg-subtle pl-8 pr-10 text-[13px] outline-none transition-colors placeholder:text-fg-subtle focus:border-border focus:bg-panel"
+          />
+          <Kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2">/</Kbd>
+        </div>
+        {filters}
+        <div className="ml-auto flex items-center gap-1 text-[12px] text-fg-muted tnum">
+          {list.query.isFetching && <span className="mr-2 size-1.5 animate-pulse rounded-full bg-fg-subtle" />}
+          {list.total} élément{list.total > 1 ? "s" : ""}
+          {pages > 1 && (
+            <>
+              <span className="mx-2 text-fg-subtle">·</span>
+              <Button size="icon" variant="ghost" className="size-7" disabled={list.page <= 1} onClick={() => list.setPage(list.page - 1)} title="Page précédente (PageUp)">
+                <ChevronLeft size={14} />
+              </Button>
+              {list.page}/{pages}
+              <Button size="icon" variant="ghost" className="size-7" disabled={list.page >= pages} onClick={() => list.setPage(list.page + 1)} title="Page suivante (PageDown)">
+                <ChevronRight size={14} />
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+      <div className={cn("min-h-0 flex-1 overflow-auto", list.query.isPlaceholderData && "opacity-70")}>
+        <DataTable
+          rows={list.rows}
+          columns={columns}
+          rowKey={rowKey}
+          onOpen={onOpen}
+          loading={list.query.isLoading}
+          active={active}
+          onActiveChange={setActive}
+          selected={selected}
+          onToggleSelect={onToggleSelect}
+          empty={
+            <EmptyState icon={emptyIcon} title={list.q ? "Aucun résultat" : emptyText ?? "Rien pour l'instant"}>
+              {list.q ? `Aucun élément ne correspond à « ${list.q} ».` : onCreate ? <>Appuyez sur <Kbd>n</Kbd> pour créer le premier.</> : null}
+            </EmptyState>
+          }
+        />
+      </div>
+      {footer}
+    </div>
+  );
+}

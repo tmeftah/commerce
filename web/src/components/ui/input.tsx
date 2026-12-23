@@ -1,0 +1,143 @@
+import { forwardRef, useEffect, useState, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
+import { amountToInput, parseAmount, parseQty, parseRate, qtyToInput, rateToInput } from "@app/shared";
+import { cn } from "@/lib/utils";
+
+export const inputClass =
+  "h-8 w-full rounded-md border border-border bg-panel px-2.5 text-[13px] text-fg shadow-soft outline-none transition-colors placeholder:text-fg-subtle hover:border-border-strong focus:border-fg/60 focus:ring-2 focus:ring-fg/10 disabled:opacity-60 aria-[invalid=true]:border-danger/70";
+
+export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement> & { invalid?: boolean }>(
+  ({ className, invalid, ...props }, ref) => <input ref={ref} aria-invalid={invalid || undefined} className={cn(inputClass, className)} {...props} />,
+);
+Input.displayName = "Input";
+
+export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement> & { invalid?: boolean }>(
+  ({ className, invalid, ...props }, ref) => (
+    <textarea ref={ref} aria-invalid={invalid || undefined} className={cn(inputClass, "h-auto min-h-[72px] py-2 leading-snug", className)} {...props} />
+  ),
+);
+Textarea.displayName = "Textarea";
+
+/** Native select: fully keyboard driven (type-ahead, arrows) and accessible. */
+export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSelectElement> & { invalid?: boolean }>(
+  ({ className, invalid, children, ...props }, ref) => (
+    <select
+      ref={ref}
+      aria-invalid={invalid || undefined}
+      className={cn(
+        inputClass,
+        "appearance-none bg-[length:14px] bg-[right_8px_center] bg-no-repeat pr-7",
+        "bg-[url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239a9aa3' stroke-width='2'%3E%3Cpath d='m7 10 5 5 5-5'/%3E%3C/svg%3E\")]",
+        className,
+      )}
+      {...props}
+    >
+      {children}
+    </select>
+  ),
+);
+Select.displayName = "Select";
+
+export function Field({
+  label,
+  error,
+  hint,
+  children,
+  className,
+  required,
+}: {
+  label?: ReactNode;
+  error?: string;
+  hint?: ReactNode;
+  children: ReactNode;
+  className?: string;
+  required?: boolean;
+}) {
+  return (
+    <label className={cn("flex min-w-0 flex-col gap-1", className)}>
+      {label && (
+        <span className="text-[12px] font-medium text-fg-muted">
+          {label}
+          {required && <span className="ml-0.5 text-fg-subtle">*</span>}
+        </span>
+      )}
+      {children}
+      {error ? <span className="text-[11.5px] text-danger">{error}</span> : hint ? <span className="text-[11.5px] text-fg-subtle">{hint}</span> : null}
+    </label>
+  );
+}
+
+const checkboxClass = "mt-[2px] size-[15px] shrink-0 cursor-pointer rounded-[4px] accent-[var(--accent)] disabled:cursor-default";
+
+export function Checkbox({ checked, onChange, label, hint, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: ReactNode; hint?: ReactNode; disabled?: boolean }) {
+  return (
+    <label className={cn("flex cursor-pointer items-start gap-2.5 select-none", disabled && "cursor-default opacity-60")}>
+      <input
+        type="checkbox"
+        disabled={disabled}
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        className={checkboxClass}
+      />
+      <span className="flex flex-col">
+        <span className="text-[13px] text-fg">{label}</span>
+        {hint && <span className="text-[11.5px] text-fg-subtle">{hint}</span>}
+      </span>
+    </label>
+  );
+}
+
+/* ---------- numeric inputs: keep raw text while typing, emit integers ---------- */
+
+type NumProps = Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange"> & {
+  value: number | null | undefined;
+  onValue: (v: number | null) => void;
+  invalid?: boolean;
+  suffix?: string;
+};
+
+function makeNumeric(parse: (s: string) => number | null, format: (n: number | null | undefined) => string) {
+  const C = forwardRef<HTMLInputElement, NumProps>(({ value, onValue, className, invalid, suffix, onBlur, ...props }, ref) => {
+    const [text, setText] = useState(format(value));
+    const [focused, setFocused] = useState(false);
+    useEffect(() => {
+      if (!focused) setText(format(value));
+    }, [value, focused]);
+    return (
+      <div className="relative w-full">
+        <input
+          ref={ref}
+          inputMode="decimal"
+          autoComplete="off"
+          aria-invalid={invalid || undefined}
+          className={cn(inputClass, "tnum text-right", suffix && "pr-8", className)}
+          value={text}
+          onFocus={(e) => {
+            setFocused(true);
+            e.target.select();
+          }}
+          onChange={(e) => {
+            setText(e.target.value);
+            onValue(parse(e.target.value));
+          }}
+          onBlur={(e) => {
+            setFocused(false);
+            setText(format(parse(text)));
+            onBlur?.(e);
+          }}
+          {...props}
+        />
+        {suffix && <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[11.5px] text-fg-subtle">{suffix}</span>}
+      </div>
+    );
+  });
+  C.displayName = "NumericInput";
+  return C;
+}
+
+export const AmountInput = makeNumeric(parseAmount, amountToInput);
+export const QtyInput = makeNumeric(parseQty, qtyToInput);
+export const RateInput = makeNumeric(parseRate, rateToInput);
+export const IntInput = makeNumeric(
+  (s) => (s.trim() === "" || !/^-?\d+$/.test(s.trim()) ? null : Number(s.trim())),
+  (n) => (n == null ? "" : String(n)),
+);

@@ -1,0 +1,331 @@
+import { and, asc, count, desc, eq, gte, inArray, like, lte, or, sql } from "drizzle-orm";
+import { Hono } from "hono";
+import { z } from "zod";
+import { DOCUMENT_LABELS, DOCUMENT_TYPES, normalizeSearch, type DocumentType } from "@app/shared";
+import { can, requirePerm } from "../../core/auth";
+import { audit, setSetting } from "../../core/services";
+import { db } from "../../db/client";
+import { crud } from "../../lib/crud";
+import { conflict, forbidden, notFound } from "../../lib/errors";
+import { body, idParam, localToday, pageQuery, paged, zInt, zStr } from "../../lib/http";
+import { searchWords } from "../products/service";
+import type { ApiModule, AppEnv, AuthUser, PermissionDef } from "../types";
+import { customers, salesDocumentLines, salesDocuments } from "./schema";
+import { seedSales, seedSalesDemo } from "./seed";
+import { convertDocuments, DEFAULT_SALES_SETTINGS, loadDocument, salesSettings, validateDocument, writeDocument } from "./service";
+import { convertInput, customerInput, documentInput } from "./validation";
+
+type DocAction = "view" | "edit" | "validate";
+export const docPerm = (type: DocumentType, action: DocAction) => `sales.${type}.${action}`;
+export const SP = {
+  customersView: "sales.customers.view",
+  customersManage: "sales.customers.manage",
+  cancel: "sales.documents.cancel",
+  override: "sales.prices.override",
+  settings: "sales.settings.manage",
+};
+
+const canDoc = (user: AuthUser, type: DocumentType, action: DocAction) => can(user, docPerm(type, action));
+const assertDoc = (user: AuthUser, type: DocumentType, action: DocAction) => {
+  if (!canDoc(user, type, action)) throw forbidden(`Permission requise : ${DOCUMENT_LABELS[type].many} (${action}).`);
+};
+const viewableTypes = (user: AuthUser) => DOCUMENT_TYPES.filter((t) => canDoc(user, t, "view"));
+const docLabel = (type: DocumentType, number: string | null, id: number) => `${DOCUMENT_LABELS[type].one} ${number ?? "brouillon #" + id}`;
+
+function getDoc(id: number) {
+  const d = db.select({ id: salesDocuments.id, type: salesDocuments.type, status: salesDocuments.status, number: salesDocuments.number }).from(salesDocuments).where(eq(salesDocuments.id, id)).get();
+  if (!d) throw notFound("Document introuvable.");
+  return d;
+}
+
+/* ───────────────────────────── documents ───────────────────────────── */
+
+const documentsRoutes = new Hono<AppEnv>()
+  .get("/", (c) => {
+    const user = c.get("user");
+    const p = pageQuery(c);
+    const qs = c.req.query();
+    const types = (qs.type ? (qs.type.split(",") as DocumentType[]) : viewableTypes(user)).filter((t) => canDoc(user, t, "view"));
+    if (!types.length) throw forbidden();
+    const words = normalizeSearch(p.q).split(" ").filter(Boolean);
+    const where = and(
+      inArray(salesDocuments.type, types),
+      qs.status ? inArray(salesDocuments.status, qs.status.split(",") as ("draft" | "validated" | "cancelled")[]) : undefined,
+      Number(qs.customerId) ? eq(salesDocuments.customerId, Number(qs.customerId)) : undefined,
+      qs.from ? gte(salesDocuments.date, qs.from) : undefined,
+      qs.to ? lte(salesDocuments.date, qs.to) : undefined,
+      ...words.map((w) => or(like(salesDocuments.number, `%${w}%`), like(customers.search, `%${w}%`), like(salesDocuments.reference, `%${w}%`))),
+    );
+    const items = db
+      .select({
+        id: salesDocuments.id, type: salesDocuments.type, status: salesDocuments.status, number: salesDocuments.number,
+        date: salesDocuments.date, dueDate: salesDocuments.dueDate, reference: salesDocuments.reference,
+        customerId: salesDocuments.customerId, customerName: customers.name, customerCode: customers.code,
+        net: salesDocuments.net, tax: salesDocuments.tax, total: salesDocuments.total,
+        lineCount: sql<number>`(select count(*) from sales_document_lines l where l.document_id = ${salesDocuments.id})`,
+        derivedCount: sql<number>`(select count(*) from sales_document_links k join sales_documents t on t.id = k.target_id where k.source_id = ${salesDocuments.id} and t.status <> 'cancelled')`,
+        // lines not yet fully carried into documents of any single next type (conversion is tracked per type)
+        pendingLines: sql<number>`(select count(*) from sales_document_lines l where l.document_id = ${salesDocuments.id} and not exists (select 1 from sales_document_lines c join sales_documents cd on cd.id = c.document_id where c.source_line_id = l.id and cd.status <> 'cancelled' group by cd.type having sum(c.quantity) >= l.quantity))`,
+      })
+      .from(salesDocuments)
+      .innerJoin(customers, eq(customers.id, salesDocuments.customerId))
+      .where(where)
+      .orderBy(desc(salesDocuments.date), desc(salesDocuments.id))
+      .limit(p.pageSize)
+      .offset(p.offset)
+      .all();
+    const agg = db
+      .select({ n: count(), total: sql<number>`coalesce(sum(case when ${salesDocuments.status} <> 'cancelled' then ${salesDocuments.total} end), 0)` })
+      .from(salesDocuments)
+      .innerJoin(customers, eq(customers.id, salesDocuments.customerId))
+      .where(where)
+      .get()!;
+    return c.json({ ...paged(items, agg.n, p), sum: agg.total });
+  })
+  .get("/:id", (c) => {
+    const doc = loadDocument(idParam(c));
+    if (!doc) throw notFound("Document introuvable.");
+    assertDoc(c.get("user"), doc.type, "view");
+    return c.json(doc);
+  })
+  .post("/", async (c) => {
+    const user = c.get("user");
+    const input = await body(c, documentInput);
+    assertDoc(user, input.type, "edit");
+    const id = db.transaction((tx) => {
+      const id = writeDocument(tx, input, user.id, { canOverridePrices: can(user, SP.override) });
+      audit(user, "create", "sales.document", id, docLabel(input.type, null, id), undefined, tx);
+      return id;
+    });
+    return c.json(loadDocument(id), 201);
+  })
+  .put("/:id", async (c) => {
+    const user = c.get("user");
+    const id = idParam(c);
+    const input = await body(c, documentInput);
+    assertDoc(user, input.type, "edit");
+    db.transaction((tx) => {
+      writeDocument(tx, input, user.id, { canOverridePrices: can(user, SP.override) }, id);
+      audit(user, "update", "sales.document", id, docLabel(input.type, null, id), undefined, tx);
+    });
+    return c.json(loadDocument(id));
+  })
+  .delete("/:id", (c) => {
+    const user = c.get("user");
+    const d = getDoc(idParam(c));
+    assertDoc(user, d.type, "edit");
+    if (d.status !== "draft") throw conflict("Un document validé ne peut pas être supprimé : annulez-le.");
+    db.delete(salesDocuments).where(eq(salesDocuments.id, d.id)).run();
+    audit(user, "delete", "sales.document", d.id, docLabel(d.type, null, d.id));
+    return c.json({ ok: true });
+  })
+  .post("/:id/validate", (c) => {
+    const user = c.get("user");
+    const d = getDoc(idParam(c));
+    assertDoc(user, d.type, "validate");
+    const number = db.transaction((tx) => {
+      const n = validateDocument(tx, d.id, user.id);
+      audit(user, "validate", "sales.document", d.id, docLabel(d.type, n, d.id), undefined, tx);
+      return n;
+    });
+    return c.json({ ...loadDocument(d.id), number });
+  })
+  .post("/:id/cancel", requirePerm(SP.cancel), async (c) => {
+    const user = c.get("user");
+    const d = getDoc(idParam(c));
+    assertDoc(user, d.type, "view");
+    const { reason } = await body(c, z.object({ reason: zStr(500) }));
+    if (d.status !== "validated") throw conflict("Seul un document validé peut être annulé (supprimez un brouillon).");
+    const active = db
+      .select({ n: count() })
+      .from(salesDocuments)
+      .where(and(sql`${salesDocuments.id} in (select target_id from sales_document_links where source_id = ${d.id})`, sql`${salesDocuments.status} <> 'cancelled'`))
+      .get()!.n;
+    if (active) throw conflict("Des documents ont été générés à partir de celui-ci : annulez-les d'abord.");
+    db.update(salesDocuments).set({ status: "cancelled", cancelledAt: new Date(), cancelReason: reason }).where(eq(salesDocuments.id, d.id)).run();
+    audit(user, "cancel", "sales.document", d.id, docLabel(d.type, d.number, d.id), { reason });
+    return c.json(loadDocument(d.id));
+  })
+  .post("/convert", async (c) => {
+    const user = c.get("user");
+    const input = await body(c, convertInput);
+    assertDoc(user, input.type, "edit");
+    const id = db.transaction((tx) => {
+      const id = convertDocuments(tx, input.sourceIds, input.type, input.date ?? localToday(), user.id);
+      audit(user, "convert", "sales.document", id, `${DOCUMENT_LABELS[input.type].one} depuis ${input.sourceIds.length} document(s)`, { sourceIds: input.sourceIds }, tx);
+      return id;
+    });
+    return c.json(loadDocument(id), 201);
+  })
+  .post("/:id/duplicate", (c) => {
+    const user = c.get("user");
+    const src = loadDocument(idParam(c));
+    if (!src) throw notFound();
+    assertDoc(user, src.type, "view");
+    assertDoc(user, src.type, "edit");
+    const id = db.transaction((tx) => {
+      const id = writeDocument(
+        tx,
+        {
+          type: src.type, customerId: src.customerId, date: localToday(), dueDate: null, reference: null,
+          priceListId: src.priceListId, notes: src.notes, internalNotes: null,
+          lines: src.lines.map((l) => ({
+            sourceLineId: null, variantId: l.variantId, sku: l.sku, description: l.description, unit: l.unit, quantity: l.quantity,
+            unitPrice: l.unitPrice, discountBp: l.discountBp, taxBp: l.taxBp, fodec: l.fodec,
+          })),
+        },
+        user.id,
+        { canOverridePrices: can(user, SP.override) },
+      );
+      audit(user, "duplicate", "sales.document", id, `depuis ${docLabel(src.type, src.number, src.id)}`, undefined, tx);
+      return id;
+    });
+    return c.json(loadDocument(id), 201);
+  });
+
+/* ───────────────────────────── customers ───────────────────────────── */
+
+const customersRoutes = new Hono<AppEnv>()
+  .get("/", requirePerm(SP.customersView, SP.customersManage, ...DOCUMENT_TYPES.map((t) => docPerm(t, "edit"))), (c) => {
+    const p = pageQuery(c);
+    const where = and(searchWords(customers.search, p.q), c.req.query("active") === "all" ? undefined : eq(customers.isActive, true));
+    const items = db
+      .select({
+        id: customers.id, code: customers.code, name: customers.name, kind: customers.kind, city: customers.city, phone: customers.phone,
+        email: customers.email, matriculeFiscal: customers.matriculeFiscal, isActive: customers.isActive, vatExempt: customers.vatExempt,
+        priceListId: customers.priceListId, discountBp: customers.discountBp,
+        invoiced: sql<number>`(select coalesce(sum(total), 0) from sales_documents d where d.customer_id = ${customers.id} and d.type = 'invoice' and d.status = 'validated')`,
+      })
+      .from(customers).where(where).orderBy(asc(customers.name)).limit(p.pageSize).offset(p.offset).all();
+    const total = db.select({ n: count() }).from(customers).where(where).get()!.n;
+    return c.json(paged(items, total, p));
+  })
+  .route(
+    "/",
+    crud({
+      table: customers,
+      entity: "sales.customer",
+      input: customerInput,
+      viewPerm: [SP.customersView, ...DOCUMENT_TYPES.map((t) => docPerm(t, "edit"))],
+      managePerm: SP.customersManage,
+      label: (r) => `${r.code} · ${r.name}`,
+      toRow: (i) => ({ ...i, search: normalizeSearch([i.code, i.name, i.contactName, i.city, i.matriculeFiscal, i.phone, i.email].join(" ")) }),
+      beforeDelete: (id) => {
+        const n = db.select({ n: count() }).from(salesDocuments).where(eq(salesDocuments.customerId, id)).get()!.n;
+        if (n) throw conflict(`Ce client a ${n} document(s) : désactivez-le plutôt.`);
+      },
+    }),
+  );
+
+/* ───────────────────────────── settings & stats ───────────────────────────── */
+
+const settingsInput = z.object({
+  stampMillimes: zInt(),
+  fodecBp: zInt().max(10000),
+  quoteValidityDays: zInt().max(365),
+  numberFormat: zStr(60).refine((s) => /\{SEQ\d?\}/.test(s), "Le format doit contenir {SEQ}, {SEQ4}, {SEQ5}…"),
+  prefixes: z.object(Object.fromEntries(DOCUMENT_TYPES.map((t) => [t, z.string().trim().max(10)])) as Record<DocumentType, z.ZodString>),
+  footer: z.string().max(2000).default(""),
+  invoiceTerms: z.string().max(2000).default(""),
+});
+
+function stats(user: AuthUser) {
+  const month = localToday().slice(0, 7);
+  const sumInvoices = (from: string, to: string) =>
+    db
+      .select({ net: sql<number>`coalesce(sum(net), 0)`, total: sql<number>`coalesce(sum(total), 0)`, n: count() })
+      .from(salesDocuments)
+      .where(and(eq(salesDocuments.type, "invoice"), eq(salesDocuments.status, "validated"), gte(salesDocuments.date, from), lte(salesDocuments.date, to)))
+      .get()!;
+  const out: Record<string, unknown> = {};
+  if (canDoc(user, "invoice", "view")) {
+    out.month = sumInvoices(`${month}-01`, `${month}-31`);
+    const series = db
+      .select({ month: sql<string>`substr(date, 1, 7)`, net: sql<number>`sum(net)` })
+      .from(salesDocuments)
+      .where(and(eq(salesDocuments.type, "invoice"), eq(salesDocuments.status, "validated"), gte(salesDocuments.date, `${Number(month.slice(0, 4)) - 1}${month.slice(4)}-01`)))
+      .groupBy(sql`substr(date, 1, 7)`)
+      .orderBy(sql`1`)
+      .all();
+    out.series = series;
+    out.topProducts = db
+      .select({ description: salesDocumentLines.description, qty: sql<number>`sum(${salesDocumentLines.quantity})`, net: sql<number>`sum(${salesDocumentLines.net})` })
+      .from(salesDocumentLines)
+      .innerJoin(salesDocuments, eq(salesDocuments.id, salesDocumentLines.documentId))
+      .where(and(eq(salesDocuments.type, "invoice"), eq(salesDocuments.status, "validated"), gte(salesDocuments.date, `${month}-01`)))
+      .groupBy(salesDocumentLines.variantId, salesDocumentLines.description)
+      .orderBy(desc(sql`sum(${salesDocumentLines.net})`))
+      .limit(5)
+      .all();
+  }
+  const types = viewableTypes(user);
+  if (types.length) {
+    out.drafts = db
+      .select({ type: salesDocuments.type, n: count() })
+      .from(salesDocuments)
+      .where(and(eq(salesDocuments.status, "draft"), inArray(salesDocuments.type, types)))
+      .groupBy(salesDocuments.type)
+      .all();
+  }
+  return out;
+}
+
+/* ───────────────────────────── module ───────────────────────────── */
+
+const docPermissions: PermissionDef[] = DOCUMENT_TYPES.flatMap((t) => {
+  const g = DOCUMENT_LABELS[t].many;
+  return [
+    { key: docPerm(t, "view"), label: `Consulter`, group: g },
+    { key: docPerm(t, "edit"), label: `Créer et modifier les brouillons`, group: g },
+    { key: docPerm(t, "validate"), label: `Valider (numérotation définitive)`, group: g },
+  ];
+});
+
+export const salesModule: ApiModule = {
+  id: "sales",
+  name: "Ventes",
+  description: "Clients et documents de vente : devis, commandes, bons de livraison, factures, avoirs.",
+  dependsOn: ["products"],
+  permissions: [
+    { key: SP.customersView, label: "Consulter les clients", group: "Clients" },
+    { key: SP.customersManage, label: "Gérer les clients", group: "Clients" },
+    ...docPermissions,
+    { key: SP.cancel, label: "Annuler un document validé", group: "Contrôle" },
+    { key: SP.override, label: "Modifier prix, remises et TVA sur les lignes", group: "Contrôle" },
+    { key: SP.settings, label: "Paramètres des ventes (timbre, FODEC, numérotation)", group: "Contrôle" },
+  ],
+  routes: () =>
+    new Hono<AppEnv>()
+      .route("/documents", documentsRoutes)
+      .route("/customers", customersRoutes)
+      .get("/settings", (c) => c.json(salesSettings()))
+      .put("/settings", requirePerm(SP.settings), async (c) => {
+        const input = await body(c, settingsInput);
+        setSetting("sales", { ...DEFAULT_SALES_SETTINGS, ...input });
+        audit(c.get("user"), "update", "sales.settings", null);
+        return c.json(salesSettings());
+      })
+      .get("/stats", (c) => c.json(stats(c.get("user")))),
+  search: (database, q, user) => {
+    const hits = [];
+    if (can(user, SP.customersView) || can(user, SP.customersManage)) {
+      const rows = database.select({ id: customers.id, code: customers.code, name: customers.name, city: customers.city }).from(customers).where(searchWords(customers.search, q)).limit(5).all();
+      hits.push(...rows.map((r) => ({ type: "customer", id: r.id, title: r.name, subtitle: [r.code, r.city].filter(Boolean).join(" · "), url: `/customers/${r.id}` })));
+    }
+    const types = viewableTypes(user);
+    if (types.length) {
+      const rows = database
+        .select({ id: salesDocuments.id, type: salesDocuments.type, number: salesDocuments.number, customer: customers.name, total: salesDocuments.total })
+        .from(salesDocuments)
+        .innerJoin(customers, eq(customers.id, salesDocuments.customerId))
+        .where(and(inArray(salesDocuments.type, types), like(salesDocuments.number, `%${q}%`)))
+        .orderBy(desc(salesDocuments.id))
+        .limit(6)
+        .all();
+      hits.push(...rows.map((r) => ({ type: r.type, id: r.id, title: `${DOCUMENT_LABELS[r.type].one} ${r.number}`, subtitle: r.customer, url: `/sales/${r.id}` })));
+    }
+    return hits;
+  },
+  seed: seedSales,
+  seedDemo: seedSalesDemo,
+};

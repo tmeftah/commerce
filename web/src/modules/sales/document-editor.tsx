@@ -1,0 +1,659 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { DropdownMenu } from "radix-ui";
+import { ArrowLeft, Ban, CheckCircle2, ChevronDown, Copy, CornerDownLeft, GripVertical, Printer, Search, Shuffle, Trash2, X } from "lucide-react";
+import {
+  computeDocument, DOCUMENT_FLOW, DOCUMENT_LABELS, formatAmount, formatQty, formatRate, STATUS_LABELS, type DocumentType,
+} from "@app/shared";
+import { api, type Paged } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { useForm, useSave } from "@/lib/form";
+import { useHotkey } from "@/lib/hotkeys";
+import { cn, formatDate, formatDateTime, todayISO, useDebounced } from "@/lib/utils";
+import { useCatalogOptions } from "@/modules/products/api";
+import { Button, Spinner } from "@/components/ui/button";
+import { Autocomplete } from "@/components/ui/combobox";
+import { useConfirm } from "@/components/ui/dialog";
+import { AmountInput, Field, Input, QtyInput, RateInput, Select, Textarea, inputClass } from "@/components/ui/input";
+import { Kbd } from "@/components/ui/kbd";
+import { Badge, Card, EmptyState, PageHeader } from "@/components/ui/misc";
+import { docPerm, TYPE_SLUGS, typeFromSlug, useSalesSettings, type CustomerRow, type DocLine, type SalesDocument } from "./api";
+import { StatusBadge } from "./documents";
+
+interface LookupItem {
+  variantId: number;
+  productId: number;
+  sku: string;
+  label: string;
+  unit: string | null;
+  allowDecimal: boolean | null;
+  taxBp: number;
+  fodec: boolean;
+  priceHt: number | null;
+  type: string;
+}
+
+interface CustomerDetail {
+  id: number;
+  code: string;
+  name: string;
+  priceListId: number | null;
+  discountBp: number;
+  vatExempt: boolean;
+  stampExempt: boolean;
+  paymentTermsDays: number;
+  city: string | null;
+  matriculeFiscal: string | null;
+}
+
+type Line = DocLine & { key: string };
+let keySeq = 0;
+const newKey = () => `l${++keySeq}`;
+
+interface Header {
+  customerId: number | null;
+  date: string;
+  dueDate: string | null;
+  reference: string;
+  priceListId: number | null;
+  notes: string;
+  internalNotes: string;
+  lines: Line[];
+}
+
+export function DocumentEditor() {
+  const { id: idParam, type: typeSlug } = useParams();
+  const id = idParam ? Number(idParam) : null;
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const confirm = useConfirm();
+  const { can } = useAuth();
+  const settings = useSalesSettings();
+  const catalog = useCatalogOptions();
+
+  const doc = useQuery({ queryKey: ["/sales/documents", id], queryFn: () => api.get<SalesDocument>(`/sales/documents/${id}`), enabled: !!id });
+  const type: DocumentType | null = id ? doc.data?.type ?? null : typeFromSlug(typeSlug);
+  const form = useForm<Header>({ customerId: null, date: todayISO(), dueDate: null, reference: "", priceListId: null, notes: "", internalNotes: "", lines: [] });
+  const { values: v, set, errors } = form;
+  const loadedFor = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!doc.data) return;
+    const k = `${doc.data.id}:${doc.data.status}:${doc.data.total}:${doc.data.lines.length}`;
+    if (loadedFor.current === k) return;
+    loadedFor.current = k;
+    const d = doc.data;
+    form.reset({
+      customerId: d.customerId, date: d.date, dueDate: d.dueDate, reference: d.reference ?? "", priceListId: d.priceListId,
+      notes: d.notes ?? "", internalNotes: d.internalNotes ?? "", lines: d.lines.map((l) => ({ ...l, key: newKey() })),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc.data]);
+
+  const customer = useQuery({ queryKey: ["/sales/customers", v.customerId], queryFn: () => api.get<CustomerDetail>(`/sales/customers/${v.customerId}`), enabled: !!v.customerId });
+
+  const status = id ? doc.data?.status : "draft";
+  const editable = !!type && status === "draft" && can(docPerm(type, "edit"));
+  const canOverride = can("sales.prices.override");
+  const flow = type ? DOCUMENT_FLOW[type] : null;
+  const cust = customer.data;
+  const effectivePriceList = v.priceListId ?? cust?.priceListId ?? catalog.data?.priceLists.find((p) => p.isDefault)?.id ?? catalog.data?.priceLists[0]?.id ?? null;
+
+  const totals = useMemo(() => {
+    const stamp = flow?.stamped && !cust?.stampExempt ? settings.data?.stampMillimes ?? 1000 : 0;
+    return computeDocument(
+      v.lines.map((l) => ({ ...l, taxBp: cust?.vatExempt ? 0 : l.taxBp })),
+      { fodecBp: settings.data?.fodecBp, stamp: id && !editable ? doc.data?.stamp : stamp },
+    );
+  }, [v.lines, cust, flow, settings.data, id, editable, doc.data?.stamp]);
+
+  /* ─────────── persistence ─────────── */
+
+  const payload = () => ({
+    type, customerId: v.customerId, date: v.date, dueDate: v.dueDate, reference: v.reference || null, priceListId: v.priceListId,
+    notes: v.notes || null, internalNotes: v.internalNotes || null,
+    lines: v.lines.map(({ key: _k, transformed: _t, id: _id, ...l }) => l),
+  });
+
+  const save = useSave(
+    async (_: void) => {
+      if (!v.customerId) {
+        form.setErrors({ customerId: "Choisissez un client." });
+        throw new Error("Client requis");
+      }
+      return id ? api.put<SalesDocument>(`/sales/documents/${id}`, payload()) : api.post<SalesDocument>("/sales/documents", payload());
+    },
+    {
+      setErrors: form.setErrors,
+      invalidate: [["/sales/documents"]],
+      success: id ? "Document enregistré" : "Brouillon créé",
+      onSuccess: (d) => {
+        qc.setQueryData(["/sales/documents", d.id], d);
+        loadedFor.current = null;
+        if (!id) navigate(`/sales/${d.id}`, { replace: true });
+      },
+    },
+  );
+
+  const action = useSave(
+    async ({ kind, body }: { kind: "validate" | "cancel" | "duplicate" | "delete" | "convert"; body?: unknown }) => {
+      if (kind === "delete") return api.del<SalesDocument>(`/sales/documents/${id}`);
+      if (kind === "convert") return api.post<SalesDocument>("/sales/documents/convert", body);
+      return api.post<SalesDocument>(`/sales/documents/${id}/${kind}`, body ?? {});
+    },
+    {
+      invalidate: [["/sales/documents"]],
+      onSuccess: (d) => {
+        loadedFor.current = null;
+        if (d && "id" in d && d.id !== id) navigate(`/sales/${d.id}`);
+        else if (d && "id" in d) qc.setQueryData(["/sales/documents", d.id], d);
+        else navigate(type ? `/sales/t/${TYPE_SLUGS[type]}` : "/");
+      },
+    },
+  );
+
+  const validate = async () => {
+    if (!type || !id) return;
+    const ok = await confirm({
+      title: `Valider ${DOCUMENT_LABELS[type].one.toLowerCase()} ?`,
+      message: "Un numéro définitif lui sera attribué et le document ne pourra plus être modifié.",
+      confirmLabel: "Valider",
+    });
+    if (!ok) return;
+    if (form.dirty) await save.mutateAsync();
+    action.mutate({ kind: "validate" });
+  };
+
+  const back = async () => {
+    if (form.dirty && editable && !(await confirm({ title: "Quitter sans enregistrer ?", danger: true, confirmLabel: "Quitter" }))) return;
+    navigate(type ? `/sales/t/${TYPE_SLUGS[type]}` : "/");
+  };
+
+  useHotkey(["mod+s"], () => editable && save.mutate(), { inInputs: true });
+  useHotkey("escape", back);
+  useHotkey("mod+p", () => id && window.open(`/sales/${id}/print`, "_blank"), { inInputs: true });
+  useHotkey("mod+enter", () => document.getElementById("line-search")?.focus(), { inInputs: true, enabled: editable });
+
+  /* ─────────── lines ─────────── */
+
+  const [focusKey, setFocusKey] = useState<string | null>(null);
+  const addItem = (item: LookupItem, qty = 1000) => {
+    const existing = v.lines.find((l) => l.variantId === item.variantId && !l.sourceLineId);
+    if (existing && qty === 1000 && v.lines[v.lines.length - 1]?.key === existing.key) {
+      // repeated scan of the same article: increment
+      form.setValues((f) => ({ ...f, lines: f.lines.map((l) => (l.key === existing.key ? { ...l, quantity: l.quantity + 1000 } : l)) }));
+      return;
+    }
+    const line: Line = {
+      key: newKey(), sourceLineId: null, variantId: item.variantId, sku: item.sku, description: item.label, unit: item.unit, quantity: qty,
+      unitPrice: item.priceHt ?? 0, discountBp: cust?.discountBp ?? 0, taxBp: cust?.vatExempt ? 0 : item.taxBp, fodec: item.fodec,
+    };
+    form.setValues((f) => ({ ...f, lines: [...f.lines, line] }));
+    setFocusKey(line.key);
+  };
+  const addFree = (text: string) => {
+    const line: Line = { key: newKey(), sourceLineId: null, variantId: null, sku: null, description: text, unit: null, quantity: 1000, unitPrice: 0, discountBp: 0, taxBp: catalog.data?.taxRates.find((t) => t.isDefault)?.rateBp ?? 1900, fodec: false };
+    form.setValues((f) => ({ ...f, lines: [...f.lines, line] }));
+    setFocusKey(line.key);
+  };
+  const patchLine = (key: string, p: Partial<Line>) => form.setValues((f) => ({ ...f, lines: f.lines.map((l) => (l.key === key ? { ...l, ...p } : l)) }));
+  const removeLine = (key: string) => {
+    const i = v.lines.findIndex((l) => l.key === key);
+    form.setValues((f) => ({ ...f, lines: f.lines.filter((l) => l.key !== key) }));
+    const prev = v.lines[i - 1] ?? v.lines[i + 1];
+    setTimeout(() => (prev ? document.querySelector<HTMLInputElement>(`[data-line="${prev.key}"] [data-col=qty]`)?.focus() : document.getElementById("line-search")?.focus()), 0);
+  };
+  const moveLine = (key: string, dir: -1 | 1) =>
+    form.setValues((f) => {
+      const i = f.lines.findIndex((l) => l.key === key);
+      const j = i + dir;
+      if (j < 0 || j >= f.lines.length) return f;
+      const lines = [...f.lines];
+      [lines[i], lines[j]] = [lines[j], lines[i]];
+      return { ...f, lines };
+    });
+
+  useEffect(() => {
+    if (!focusKey) return;
+    const el = document.querySelector<HTMLInputElement>(`[data-line="${focusKey}"] [data-col=qty]`);
+    el?.focus();
+    setFocusKey(null);
+  }, [focusKey, v.lines]);
+
+  /* ─────────── render ─────────── */
+
+  if ((id && doc.isLoading) || !catalog.data || !settings.data) return <div className="flex h-full items-center justify-center text-fg-subtle"><Spinner /></div>;
+  if (!type || (id && doc.isError)) return <EmptyState title="Document introuvable" />;
+  if (!can(docPerm(type, "view"))) return <EmptyState title="Accès refusé" />;
+
+  const d = doc.data;
+  const labels = DOCUMENT_LABELS[type];
+  const targets = (d?.targets ?? []).filter((t) => can(docPerm(t, "edit")));
+  const transformedInto = (l: Line) => Object.entries(l.transformed ?? {}).filter(([, q]) => q);
+
+  return (
+    <div className="flex h-full flex-col">
+      <PageHeader
+        title={
+          <span className="flex items-center gap-2.5">
+            <button onClick={back} className="rounded p-0.5 text-fg-subtle hover:bg-hover hover:text-fg" title="Retour (Esc)"><ArrowLeft size={16} /></button>
+            {labels.one}
+            {d?.number ? <span className="font-mono">{d.number}</span> : <span className="font-normal text-fg-muted">{id ? `brouillon #${id}` : "nouveau"}</span>}
+            {d && <StatusBadge status={d.status} />}
+            {form.dirty && editable && <span className="size-1.5 rounded-full bg-warn" title="Modifications non enregistrées" />}
+          </span>
+        }
+        subtitle={d ? `Créé par ${d.createdByName ?? "—"} le ${formatDateTime(d.createdAt)}${d.validatedAt ? ` · validé par ${d.validatedByName} le ${formatDateTime(d.validatedAt)}` : ""}` : undefined}
+        actions={
+          <>
+            {id && <Button variant="ghost" icon={<Printer size={14} />} onClick={() => window.open(`/sales/${id}/print`, "_blank")} shortcut="mod+p">Imprimer</Button>}
+            {id && (
+              <DropdownMenu.Root>
+                <DropdownMenu.Trigger asChild><Button variant="ghost" icon={<ChevronDown size={14} />}>Plus</Button></DropdownMenu.Trigger>
+                <DropdownMenu.Portal>
+                  <DropdownMenu.Content align="end" sideOffset={4} className="z-50 w-[230px] rounded-lg border border-border bg-panel p-1 shadow-pop animate-pop">
+                    {can(docPerm(type, "edit")) && <MenuItem icon={Copy} onSelect={() => action.mutate({ kind: "duplicate" })}>Dupliquer</MenuItem>}
+                    {d?.status === "validated" && can("sales.documents.cancel") && (
+                      <MenuItem icon={Ban} danger onSelect={async () => {
+                        const reason = await confirm({ title: "Annuler ce document ?", message: "Le document reste dans l'historique avec le statut « Annulé ». Sa numérotation est conservée.", prompt: { label: "Motif d'annulation", required: true }, danger: true, confirmLabel: "Annuler le document" });
+                        if (reason) action.mutate({ kind: "cancel", body: { reason } });
+                      }}>Annuler le document</MenuItem>
+                    )}
+                    {d?.status === "draft" && can(docPerm(type, "edit")) && (
+                      <MenuItem icon={Trash2} danger onSelect={async () => (await confirm({ title: "Supprimer ce brouillon ?", danger: true, confirmLabel: "Supprimer" })) && action.mutate({ kind: "delete" })}>Supprimer le brouillon</MenuItem>
+                    )}
+                  </DropdownMenu.Content>
+                </DropdownMenu.Portal>
+              </DropdownMenu.Root>
+            )}
+            {targets.length > 0 && (
+              <DropdownMenu.Root>
+                <DropdownMenu.Trigger asChild><Button icon={<Shuffle size={14} />}>Transformer en…</Button></DropdownMenu.Trigger>
+                <DropdownMenu.Portal>
+                  <DropdownMenu.Content align="end" sideOffset={4} className="z-50 w-[220px] rounded-lg border border-border bg-panel p-1 shadow-pop animate-pop">
+                    {targets.map((t) => (
+                      <MenuItem key={t} icon={Shuffle} onSelect={() => action.mutate({ kind: "convert", body: { type: t, sourceIds: [id], date: todayISO() } })}>
+                        {DOCUMENT_LABELS[t].one}
+                      </MenuItem>
+                    ))}
+                  </DropdownMenu.Content>
+                </DropdownMenu.Portal>
+              </DropdownMenu.Root>
+            )}
+            {editable && <Button variant={id ? "secondary" : "primary"} loading={save.isPending} onClick={() => save.mutate()} shortcut="mod+s">Enregistrer</Button>}
+            {editable && id && can(docPerm(type, "validate")) && (
+              <Button variant="primary" icon={<CheckCircle2 size={14} />} loading={action.isPending} onClick={validate}>Valider</Button>
+            )}
+          </>
+        }
+      />
+
+      <div className="min-h-0 flex-1 overflow-auto">
+        <div className="mx-auto flex max-w-[1240px] flex-col gap-4 px-6 py-5">
+          {d?.status === "cancelled" && (
+            <div className="rounded-lg border border-border bg-subtle px-4 py-3 text-[12.5px] text-fg-muted">
+              <span className="font-medium text-fg">Document annulé.</span> Motif : {d.cancelReason}
+            </div>
+          )}
+          {(d?.sources.length || d?.derived.length) ? (
+            <div className="flex flex-wrap items-center gap-2 text-[12px] text-fg-muted">
+              {d.sources.length > 0 && <span>Origine :</span>}
+              {d.sources.map((s) => <DocChip key={s.id} doc={s} />)}
+              {d.derived.length > 0 && <span className={d.sources.length ? "ml-3" : ""}>Transformé en :</span>}
+              {d.derived.map((s) => <DocChip key={s.id} doc={s} />)}
+            </div>
+          ) : null}
+
+          {/* ─────────── header ─────────── */}
+          <fieldset disabled={!editable} className="grid grid-cols-[1.4fr_1fr] gap-4">
+            <Card title="Client">
+              <CustomerPicker
+                value={v.customerId}
+                label={d?.customer ? `${d.customer.name}` : cust?.name}
+                invalid={!!errors.customerId}
+                onChange={(cid) => { set("customerId", cid); form.setValues((f) => ({ ...f, priceListId: null })); }}
+                autoFocus={!id}
+              />
+              {errors.customerId && <div className="mt-1 text-[11.5px] text-danger">{errors.customerId}</div>}
+              {(d?.customer || cust) && (
+                <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-[12px] text-fg-muted">
+                  {(() => {
+                    const c = d && !editable && d.customer ? d.customer : cust;
+                    if (!c) return null;
+                    return (
+                      <>
+                        <span>Code : <span className="font-mono text-fg">{c.code}</span></span>
+                        <span>MF : <span className="font-mono text-fg">{c.matriculeFiscal ?? "—"}</span></span>
+                        <span>{c.city}</span>
+                        <span className="flex gap-1.5">
+                          {cust?.vatExempt && <Badge tone="warn">Exonéré TVA</Badge>}
+                          {cust?.discountBp ? <Badge>Remise {formatRate(cust.discountBp)}</Badge> : null}
+                        </span>
+                      </>
+                    );
+                  })()}
+                </div>
+              )}
+            </Card>
+            <Card title="Document">
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Date" error={errors.date}>
+                  <input type="date" className={inputClass} value={v.date} onChange={(e) => set("date", e.target.value)} />
+                </Field>
+                {flow?.hasDueDate ? (
+                  <Field label={flow.dueDateLabel} hint={!v.dueDate ? "Calculée automatiquement" : undefined}>
+                    <input type="date" className={inputClass} value={v.dueDate ?? ""} onChange={(e) => set("dueDate", e.target.value || null)} />
+                  </Field>
+                ) : <div />}
+                <Field label="Référence client">
+                  <Input value={v.reference} onChange={(e) => set("reference", e.target.value)} placeholder="N° bon de commande…" />
+                </Field>
+                <Field label="Liste de prix">
+                  <Select value={v.priceListId ?? ""} onChange={(e) => set("priceListId", Number(e.target.value) || null)}>
+                    <option value="">Celle du client</option>
+                    {catalog.data.priceLists.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                  </Select>
+                </Field>
+              </div>
+            </Card>
+          </fieldset>
+
+          {/* ─────────── lines ─────────── */}
+          <section className="rounded-lg border border-border bg-panel shadow-soft">
+            <table className="w-full text-[12.5px]">
+              <thead className="text-[11px] uppercase tracking-[0.04em] text-fg-subtle">
+                <tr className="border-b border-border">
+                  <th className="h-9 w-[34px]" />
+                  <th className="w-[150px] px-2 text-left font-medium">Référence</th>
+                  <th className="px-2 text-left font-medium">Désignation</th>
+                  <th className="w-[110px] px-2 text-right font-medium">Qté</th>
+                  <th className="w-[130px] px-2 text-right font-medium">P.U. HT</th>
+                  <th className="w-[84px] px-2 text-right font-medium">Remise</th>
+                  <th className="w-[76px] px-2 text-right font-medium">TVA</th>
+                  <th className="w-[120px] px-2 text-right font-medium">Total HT</th>
+                  <th className="w-[40px]" />
+                </tr>
+              </thead>
+              <tbody>
+                {v.lines.map((l, i) => {
+                  const t = totals.lines[i];
+                  const ro = !editable;
+                  const priceRo = ro || (!canOverride && !!l.variantId);
+                  return (
+                    <tr
+                      key={l.key}
+                      data-line={l.key}
+                      className="group border-b border-border/70 focus-within:bg-subtle/60"
+                      onKeyDown={(e) => {
+                        if (ro) return;
+                        if ((e.metaKey || e.ctrlKey) && e.key === "Backspace") { e.preventDefault(); removeLine(l.key); }
+                        else if (e.altKey && e.key === "ArrowUp") { e.preventDefault(); moveLine(l.key, -1); }
+                        else if (e.altKey && e.key === "ArrowDown") { e.preventDefault(); moveLine(l.key, 1); }
+                      }}
+                    >
+                      <td className="pl-2 text-center text-[11px] text-fg-subtle tnum">
+                        <span className="group-hover:hidden">{i + 1}</span>
+                        <GripVertical size={12} className="mx-auto hidden text-fg-subtle group-hover:block" />
+                      </td>
+                      <td className="px-2 py-1.5 font-mono text-[11.5px] text-fg-muted">{l.sku ?? <span className="font-sans text-fg-subtle">libre</span>}</td>
+                      <td className="px-2 py-1.5">
+                        {ro ? (
+                          <div>
+                            {l.description}
+                            {transformedInto(l).length > 0 && (
+                              <div className="mt-0.5 text-[11px] text-fg-subtle">
+                                {transformedInto(l).map(([tt, q]) => `${formatQty(q)} en ${DOCUMENT_LABELS[tt as DocumentType].one.toLowerCase()}`).join(" · ")}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <input className="h-7 w-full rounded border border-transparent bg-transparent px-1.5 outline-none hover:border-border focus:border-fg/50 focus:bg-panel" value={l.description} onChange={(e) => patchLine(l.key, { description: e.target.value })} />
+                        )}
+                      </td>
+                      <td className="px-1 py-1.5">
+                        {ro ? <div className="text-right tnum">{formatQty(l.quantity)} <span className="text-fg-subtle">{l.unit}</span></div> : (
+                          <QtyInput
+                            data-col="qty"
+                            className="h-7"
+                            invalid={!!errors[`lines.${i}.quantity`]}
+                            title={errors[`lines.${i}.quantity`]}
+                            value={l.quantity}
+                            suffix={l.unit ?? undefined}
+                            onValue={(n) => patchLine(l.key, { quantity: n ?? 0 })}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) { e.preventDefault(); document.getElementById("line-search")?.focus(); }
+                            }}
+                          />
+                        )}
+                      </td>
+                      <td className="px-1 py-1.5">
+                        {priceRo ? <div className="px-1.5 text-right tnum">{formatAmount(l.unitPrice)}</div> : <AmountInput className="h-7" value={l.unitPrice} onValue={(n) => patchLine(l.key, { unitPrice: n ?? 0 })} />}
+                      </td>
+                      <td className="px-1 py-1.5">
+                        {priceRo ? <div className="px-1.5 text-right tnum text-fg-muted">{l.discountBp ? formatRate(l.discountBp) : ""}</div> : <RateInput className="h-7" value={l.discountBp} onValue={(n) => patchLine(l.key, { discountBp: n ?? 0 })} suffix="%" />}
+                      </td>
+                      <td className="px-1 py-1.5">
+                        {priceRo || cust?.vatExempt ? <div className="px-1.5 text-right tnum text-fg-muted">{formatRate(cust?.vatExempt ? 0 : l.taxBp)}{l.fodec ? <span className="ml-1 text-[10px] text-fg-subtle">+F</span> : null}</div> : (
+                          <select className={cn(inputClass, "h-7 px-1.5 text-right")} value={l.taxBp} onChange={(e) => patchLine(l.key, { taxBp: Number(e.target.value) })}>
+                            {catalog.data.taxRates.map((tr) => <option key={tr.id} value={tr.rateBp}>{formatRate(tr.rateBp)}</option>)}
+                          </select>
+                        )}
+                      </td>
+                      <td className="px-2 py-1.5 text-right font-medium tnum">{formatAmount(t?.net)}</td>
+                      <td className="pr-2 text-center">
+                        {!ro && (
+                          <button tabIndex={-1} onClick={() => removeLine(l.key)} className="rounded p-1 text-fg-subtle opacity-0 hover:bg-hover hover:text-fg group-hover:opacity-100" title="Supprimer (⌘⌫)">
+                            <X size={13} />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            {editable ? (
+              <LineSearch priceListId={effectivePriceList} onPick={addItem} onFree={addFree} />
+            ) : !v.lines.length ? (
+              <div className="py-8 text-center text-fg-subtle">Aucune ligne</div>
+            ) : null}
+          </section>
+
+          {/* ─────────── footer: notes + totals ─────────── */}
+          <div className="grid grid-cols-[1fr_340px] gap-4">
+            <fieldset disabled={!editable} className="flex flex-col gap-3">
+              <Field label="Notes (imprimées sur le document)">
+                <Textarea rows={3} value={v.notes} onChange={(e) => set("notes", e.target.value)} />
+              </Field>
+              <Field label="Notes internes">
+                <Textarea rows={2} value={v.internalNotes} onChange={(e) => set("internalNotes", e.target.value)} />
+              </Field>
+              {editable && (
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11.5px] text-fg-subtle">
+                  <span className="flex items-center gap-1.5"><Kbd>mod+enter</Kbd> ajouter une ligne</span>
+                  <span className="flex items-center gap-1.5"><Kbd>mod+backspace</Kbd> supprimer la ligne</span>
+                  <span className="flex items-center gap-1.5"><Kbd>alt+arrowup</Kbd><Kbd>alt+arrowdown</Kbd> déplacer</span>
+                  <span className="flex items-center gap-1.5"><Kbd>mod+s</Kbd> enregistrer</span>
+                </div>
+              )}
+            </fieldset>
+            <Card bodyClassName="p-0">
+              <div className="flex flex-col gap-1.5 p-4 text-[12.5px]">
+                <TotalRow label="Total brut HT" value={totals.gross} muted />
+                {totals.discount > 0 && <TotalRow label="Remises" value={-totals.discount} muted />}
+                <TotalRow label="Total HT" value={totals.net} strong />
+                {totals.fodec > 0 && <TotalRow label={`FODEC ${formatRate(settings.data.fodecBp)}`} value={totals.fodec} muted />}
+                {totals.taxGroups.map((g) => (
+                  <TotalRow key={g.rateBp} label={<>TVA {formatRate(g.rateBp)} <span className="text-fg-subtle">sur {formatAmount(g.base)}</span></>} value={g.amount} muted />
+                ))}
+                {totals.stamp > 0 && <TotalRow label="Timbre fiscal" value={totals.stamp} muted />}
+              </div>
+              <div className="flex items-baseline justify-between border-t border-border bg-subtle/50 px-4 py-3 rounded-b-lg">
+                <span className="text-[12.5px] font-medium">Net à payer TTC</span>
+                <span className="text-[19px] font-semibold tracking-[-0.02em] tnum">{formatAmount(totals.total)} <span className="text-[12px] font-normal text-fg-muted">DT</span></span>
+              </div>
+            </Card>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function TotalRow({ label, value, muted, strong }: { label: React.ReactNode; value: number; muted?: boolean; strong?: boolean }) {
+  return (
+    <div className={cn("flex items-center justify-between", muted && "text-fg-muted", strong && "font-medium text-fg")}>
+      <span>{label}</span>
+      <span className="tnum">{formatAmount(value)}</span>
+    </div>
+  );
+}
+
+function DocChip({ doc }: { doc: { id: number; type: DocumentType; number: string | null; status: string } }) {
+  return (
+    <Link to={`/sales/${doc.id}`} className="inline-flex h-6 items-center gap-1.5 rounded-md border border-border bg-panel px-2 text-[12px] text-fg hover:border-border-strong">
+      {DOCUMENT_LABELS[doc.type].one}
+      <span className="font-mono">{doc.number ?? `#${doc.id}`}</span>
+      {doc.status !== "validated" && <span className="text-fg-subtle">· {STATUS_LABELS[doc.status as "draft"]}</span>}
+    </Link>
+  );
+}
+
+function MenuItem({ icon: Icon, children, onSelect, danger }: { icon: typeof Copy; children: React.ReactNode; onSelect: () => void; danger?: boolean }) {
+  return (
+    <DropdownMenu.Item onSelect={onSelect} className={cn("flex h-8 cursor-default items-center gap-2.5 rounded-md px-2 text-[13px] outline-none data-[highlighted]:bg-hover", danger && "text-danger")}>
+      <Icon size={14} className={danger ? "" : "text-fg-subtle"} />
+      {children}
+    </DropdownMenu.Item>
+  );
+}
+
+/* ───────────────────────────── line search ───────────────────────────── */
+
+function LineSearch({ priceListId, onPick, onFree }: { priceListId: number | null; onPick: (i: LookupItem, qty?: number) => void; onFree: (text: string) => void }) {
+  const [q, setQ] = useState("");
+  const [active, setActive] = useState(0);
+  const [open, setOpen] = useState(false);
+  const dq = useDebounced(q.trim(), 120);
+  // "3*perceuse" or "3 x perceuse" sets the quantity directly
+  const m = dq.match(/^(\d+(?:[.,]\d+)?)\s*[*x×]\s*(.+)$/i);
+  const qty = m ? Math.round(Number(m[1].replace(",", ".")) * 1000) : 1000;
+  const term = m ? m[2] : dq;
+  const res = useQuery({
+    queryKey: ["/products/lookup", term, priceListId],
+    queryFn: () => api.get<{ items: LookupItem[]; exact: boolean }>("/products/lookup", { q: term, priceListId, limit: 12 }),
+    enabled: term.length > 0,
+    staleTime: 10_000,
+  });
+  const items = res.data?.items ?? [];
+  useEffect(() => setActive(0), [term]);
+
+  const pick = (i: LookupItem) => {
+    onPick(i, qty);
+    setQ("");
+    setOpen(false);
+  };
+
+  return (
+    <div className="relative border-t border-transparent p-2">
+      <div className="relative">
+        <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-fg-subtle" />
+        <input
+          id="line-search"
+          value={q}
+          autoComplete="off"
+          onChange={(e) => { setQ(e.target.value); setOpen(true); }}
+          onFocus={() => setOpen(true)}
+          onBlur={() => setTimeout(() => setOpen(false), 120)}
+          onKeyDown={async (e) => {
+            if (e.key === "ArrowDown") { e.preventDefault(); setActive((a) => Math.min(a + 1, items.length - 1)); }
+            else if (e.key === "ArrowUp") { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)); }
+            else if (e.key === "Escape" && q) { e.preventDefault(); e.stopPropagation(); setQ(""); }
+            else if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) {
+              e.preventDefault();
+              if (e.shiftKey && q.trim()) { onFree(q.trim()); setQ(""); return; }
+              // scanner: query may not be debounced yet → fetch exact match now
+              if (term !== q.trim() && q.trim()) {
+                const r = await api.get<{ items: LookupItem[]; exact: boolean }>("/products/lookup", { q: (q.trim().match(/^(?:\d+(?:[.,]\d+)?\s*[*x×]\s*)?(.+)$/i)?.[1]) ?? q.trim(), priceListId, limit: 2 });
+                if (r.items.length === 1 || r.exact) return pick(r.items[0]);
+              }
+              if (items[active]) pick(items[active]);
+            }
+          }}
+          placeholder="Ajouter un article : nom, référence ou code-barres…   (3*ref pour la quantité)"
+          className="h-9 w-full rounded-md border border-dashed border-border-strong bg-transparent pl-8 pr-36 text-[13px] outline-none placeholder:text-fg-subtle focus:border-solid focus:border-fg/50 focus:bg-panel"
+        />
+        <span className="pointer-events-none absolute right-2.5 top-1/2 flex -translate-y-1/2 items-center gap-1.5 text-[11px] text-fg-subtle">
+          <Kbd>shift+enter</Kbd> ligne libre
+        </span>
+      </div>
+      {open && term && (
+        <div className="absolute left-2 right-2 top-[calc(100%-4px)] z-30 overflow-hidden rounded-lg border border-border bg-panel shadow-pop animate-pop">
+          {res.isLoading && <div className="px-3 py-3 text-[12.5px] text-fg-subtle">Recherche…</div>}
+          {!res.isLoading && !items.length && (
+            <div className="flex items-center gap-2 px-3 py-3 text-[12.5px] text-fg-subtle">
+              Aucun article. <Kbd>shift+enter</Kbd> pour ajouter « {q.trim()} » en ligne libre.
+            </div>
+          )}
+          {items.map((i, k) => (
+            <button
+              key={i.variantId}
+              type="button"
+              onMouseDown={(e) => { e.preventDefault(); pick(i); }}
+              onMouseMove={() => setActive(k)}
+              className={cn("flex h-9 w-full items-center gap-3 px-3 text-left text-[12.5px]", k === active && "bg-hover")}
+            >
+              <span className="w-[150px] shrink-0 truncate font-mono text-[11.5px] text-fg-muted">{i.sku}</span>
+              <span className="truncate">{i.label}</span>
+              <span className="ml-auto shrink-0 tnum">{i.priceHt != null ? `${formatAmount(i.priceHt)} HT` : <span className="text-fg-subtle">sans prix</span>}</span>
+              {k === active && <CornerDownLeft size={13} className="shrink-0 text-fg-subtle" />}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ───────────────────────────── customer picker ───────────────────────────── */
+
+function CustomerPicker({ value, label, onChange, invalid, autoFocus }: { value: number | null; label?: string; onChange: (id: number) => void; invalid?: boolean; autoFocus?: boolean }) {
+  const [q, setQ] = useState("");
+  const dq = useDebounced(q, 120);
+  const res = useQuery({
+    queryKey: ["/sales/customers", "pick", dq],
+    queryFn: () => api.get<Paged<CustomerRow>>("/sales/customers", { q: dq, pageSize: 20 }),
+    placeholderData: (prev) => prev,
+  });
+  // while the debounce is pending, keep showing the previous results
+  const items = (res.data?.items ?? []).map((c) => ({ value: c.id, label: c.name, hint: c.city ?? undefined, keywords: c.code, code: c.code }));
+  return (
+    <Autocomplete
+      className="h-9 text-[14px]"
+      autoFocus={autoFocus}
+      selectedLabel={value ? label ?? "…" : undefined}
+      selectedValue={value}
+      items={items}
+      query={q}
+      onQuery={setQ}
+      loading={res.isFetching}
+      invalid={invalid}
+      allowClear={false}
+      placeholder="Rechercher un client (nom, code, ville, matricule…)"
+      emptyLabel="Aucun client"
+      onSelect={(o) => {
+        if (!o) return;
+        onChange(Number(o.value));
+        setTimeout(() => document.getElementById("line-search")?.focus(), 30);
+      }}
+      renderItem={(o) => (
+        <>
+          <span className="w-[64px] shrink-0 font-mono text-[11.5px] text-fg-subtle">{o.keywords}</span>
+          <span className="truncate">{o.label}</span>
+          <span className="ml-auto truncate pl-3 text-[11.5px] text-fg-subtle">{o.hint}</span>
+        </>
+      )}
+    />
+  );
+}

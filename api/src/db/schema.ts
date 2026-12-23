@@ -1,0 +1,5 @@
+// Aggregates every module's tables for drizzle (queries + migrations).
+// Adding a module = add its schema export here, then `make db-generate`.
+export * from "../core/schema";
+export * from "../modules/products/schema";
+export * from "../modules/sales/schema";

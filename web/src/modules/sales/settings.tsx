@@ -1,0 +1,76 @@
+import { useEffect } from "react";
+import { DOCUMENT_LABELS, DOCUMENT_TYPES } from "@app/shared";
+import { api } from "@/lib/api";
+import { useForm, useSave } from "@/lib/form";
+import { useHotkey } from "@/lib/hotkeys";
+import { Button } from "@/components/ui/button";
+import { AmountInput, Field, Input, IntInput, RateInput, Textarea } from "@/components/ui/input";
+import { Card, PageHeader } from "@/components/ui/misc";
+import { useSalesSettings, type SalesSettings } from "./api";
+
+function preview(format: string, prefix: string) {
+  const y = String(new Date().getFullYear());
+  return format.replace("{PREFIX}", prefix).replace("{YYYY}", y).replace("{YY}", y.slice(2)).replace(/\{SEQ(\d)?\}/, (_, n) => "1".padStart(n ? Number(n) : 1, "0"));
+}
+
+export function SalesSettingsPage() {
+  const q = useSalesSettings();
+  const form = useForm<SalesSettings | null>(null);
+  useEffect(() => {
+    if (q.data) form.reset(q.data);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q.data]);
+  const save = useSave((b: SalesSettings) => api.put("/sales/settings", b), { setErrors: form.setErrors, invalidate: [["/sales/settings"]], success: "Paramètres enregistrés" });
+  useHotkey(["mod+s", "mod+enter"], () => form.values && save.mutate(form.values), { inInputs: true });
+  const v = form.values;
+  if (!v) return null;
+  const set = <K extends keyof SalesSettings>(k: K, x: SalesSettings[K]) => form.setValues((f) => ({ ...f!, [k]: x }));
+
+  return (
+    <div className="flex h-full flex-col">
+      <PageHeader
+        title="Paramètres des ventes"
+        actions={<Button variant="primary" loading={save.isPending} disabled={!form.dirty} onClick={() => save.mutate(v)} shortcut="mod+s">Enregistrer</Button>}
+      />
+      <div className="min-h-0 flex-1 overflow-auto px-6 py-5">
+        <div className="mx-auto flex max-w-[760px] flex-col gap-4">
+          <Card title="Fiscalité">
+            <div className="grid grid-cols-3 gap-3.5">
+              <Field label="Timbre fiscal (factures)" error={form.errors.stampMillimes}>
+                <AmountInput value={v.stampMillimes} onValue={(n) => set("stampMillimes", n ?? 0)} suffix="DT" />
+              </Field>
+              <Field label="Taux FODEC" error={form.errors.fodecBp}>
+                <RateInput value={v.fodecBp} onValue={(n) => set("fodecBp", n ?? 0)} suffix="%" />
+              </Field>
+              <Field label="Validité des devis" error={form.errors.quoteValidityDays}>
+                <IntInput value={v.quoteValidityDays} onValue={(n) => set("quoteValidityDays", n ?? 0)} suffix="jours" />
+              </Field>
+            </div>
+          </Card>
+          <Card title="Numérotation">
+            <Field label="Format" error={form.errors.numberFormat} hint="Jetons : {PREFIX} {YYYY} {YY} {SEQ} {SEQ4} {SEQ5} {SEQ6} — compteur remis à zéro chaque année, sans trou.">
+              <Input className="font-mono" value={v.numberFormat} onChange={(e) => set("numberFormat", e.target.value)} />
+            </Field>
+            <div className="mt-4 grid grid-cols-5 gap-3">
+              {DOCUMENT_TYPES.map((t) => (
+                <Field key={t} label={DOCUMENT_LABELS[t].one} hint={<span className="font-mono">{preview(v.numberFormat, v.prefixes[t] ?? "")}</span>}>
+                  <Input className="font-mono" value={v.prefixes[t] ?? ""} onChange={(e) => set("prefixes", { ...v.prefixes, [t]: e.target.value.toUpperCase() })} />
+                </Field>
+              ))}
+            </div>
+          </Card>
+          <Card title="Impression">
+            <div className="flex flex-col gap-3.5">
+              <Field label="Conditions (imprimées sur les factures)">
+                <Textarea rows={3} value={v.invoiceTerms} onChange={(e) => set("invoiceTerms", e.target.value)} placeholder="ex. Paiement à 30 jours fin de mois. Pénalités de retard…" />
+              </Field>
+              <Field label="Pied de page" hint="Vide = raison sociale, MF et RIB de la société">
+                <Textarea rows={2} value={v.footer} onChange={(e) => set("footer", e.target.value)} />
+              </Field>
+            </div>
+          </Card>
+        </div>
+      </div>
+    </div>
+  );
+}

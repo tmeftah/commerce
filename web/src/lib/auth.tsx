@@ -1,0 +1,85 @@
+import { createContext, useCallback, useContext, useEffect, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, ApiError, setUnauthorizedHandler } from "./api";
+
+export interface Me {
+  user: { id: number; username: string; name: string; isSuperadmin: boolean };
+  permissions: string[];
+  modules: { id: string; name: string }[];
+  company: Record<string, string>;
+}
+
+interface AuthCtx {
+  me: Me | null;
+  loading: boolean;
+  can: (permission: string | string[]) => boolean;
+  hasModule: (id: string) => boolean;
+  login: (username: string, password: string) => Promise<void>;
+  logout: () => Promise<void>;
+  refresh: () => void;
+}
+
+const Ctx = createContext<AuthCtx | null>(null);
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const qc = useQueryClient();
+  const meQuery = useQuery({
+    queryKey: ["me"],
+    queryFn: async () => {
+      try {
+        return await api.get<Me>("/auth/me");
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 401) return null;
+        throw e;
+      }
+    },
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  const me = meQuery.data ?? null;
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => qc.setQueryData(["me"], null));
+  }, [qc]);
+
+  const can = useCallback(
+    (permission: string | string[]) => {
+      if (!me) return false;
+      const perms = new Set(me.permissions);
+      if (perms.has("*")) return true;
+      return (Array.isArray(permission) ? permission : [permission]).some((p) => {
+        if (perms.has(p)) return true;
+        const parts = p.split(".");
+        for (let i = parts.length - 1; i > 0; i--) if (perms.has(parts.slice(0, i).join(".") + ".*")) return true;
+        return false;
+      });
+    },
+    [me],
+  );
+
+  const value: AuthCtx = {
+    me,
+    loading: meQuery.isLoading,
+    can,
+    hasModule: (id) => !!me?.modules.some((m) => m.id === id),
+    login: async (username, password) => {
+      await api.post("/auth/login", { username, password });
+      // drop data cached for a previous user, but keep the "me" query the provider observes
+      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "me" });
+      await qc.refetchQueries({ queryKey: ["me"] });
+    },
+    logout: async () => {
+      await api.post("/auth/logout");
+      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "me" });
+      qc.setQueryData(["me"], null);
+    },
+    refresh: () => qc.invalidateQueries({ queryKey: ["me"] }),
+  };
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+export function useAuth() {
+  const c = useContext(Ctx);
+  if (!c) throw new Error("useAuth outside AuthProvider");
+  return c;
+}

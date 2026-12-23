@@ -1,0 +1,79 @@
+import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { bool, id, timestamps } from "../db/columns";
+
+export const users = sqliteTable("users", {
+  id: id(),
+  username: text("username").notNull().unique(),
+  name: text("name").notNull(),
+  email: text("email"),
+  passwordHash: text("password_hash").notNull(),
+  isActive: bool("is_active").notNull().default(true),
+  isSuperadmin: bool("is_superadmin").notNull().default(false),
+  lastLoginAt: integer("last_login_at", { mode: "timestamp_ms" }),
+  ...timestamps(),
+});
+
+export const roles = sqliteTable("roles", {
+  id: id(),
+  name: text("name").notNull().unique(),
+  description: text("description"),
+  ...timestamps(),
+});
+
+export const rolePermissions = sqliteTable(
+  "role_permissions",
+  {
+    roleId: integer("role_id").notNull().references(() => roles.id, { onDelete: "cascade" }),
+    permission: text("permission").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.roleId, t.permission] })],
+);
+
+export const userRoles = sqliteTable(
+  "user_roles",
+  {
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    roleId: integer("role_id").notNull().references(() => roles.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.roleId] })],
+);
+
+export const sessions = sqliteTable(
+  "sessions",
+  {
+    id: text("id").primaryKey(), // sha256 of the cookie token
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+    ip: text("ip"),
+    userAgent: text("user_agent"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+  },
+  (t) => [index("sessions_user_idx").on(t.userId)],
+);
+
+/** Key/value settings, value is JSON. Keys are namespaced: "company", "sales", ... */
+export const settings = sqliteTable("settings", {
+  key: text("key").primaryKey(),
+  value: text("value", { mode: "json" }).notNull(),
+});
+
+/** Gap-free counters used for legal document numbering. */
+export const sequences = sqliteTable("sequences", {
+  key: text("key").primaryKey(),
+  value: integer("value").notNull().default(0),
+});
+
+export const auditLog = sqliteTable(
+  "audit_log",
+  {
+    id: id(),
+    userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
+    action: text("action").notNull(), // create | update | delete | validate | login ...
+    entity: text("entity").notNull(), // "products.product"
+    entityId: integer("entity_id"),
+    summary: text("summary"),
+    data: text("data", { mode: "json" }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+  },
+  (t) => [index("audit_entity_idx").on(t.entity, t.entityId), index("audit_created_idx").on(t.createdAt)],
+);

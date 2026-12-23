@@ -1,0 +1,419 @@
+import { and, asc, count, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { Hono } from "hono";
+import { z } from "zod";
+import { normalizeSearch } from "@app/shared";
+import { can, requirePerm } from "../../core/auth";
+import { audit } from "../../core/services";
+import { db } from "../../db/client";
+import { crud } from "../../lib/crud";
+import { conflict, fromSqliteError, notFound } from "../../lib/errors";
+import { body, idParam, pageQuery, paged, zInt, zOptId, zOptStr, zStr } from "../../lib/http";
+import type { ApiModule, AppEnv } from "../types";
+import {
+  attributeValues, attributes, barcodes, brands, categories, priceLists, products, suppliers, taxRates, units, variants,
+} from "./schema";
+import { bestCost, defaultPriceListId, loadProduct, resolvePrice, saveProduct, searchWords } from "./service";
+import { productInput } from "./validation";
+import { seedProducts, seedProductsDemo } from "./seed";
+
+export const PP = {
+  view: "products.items.view",
+  create: "products.items.create",
+  edit: "products.items.edit",
+  archive: "products.items.archive",
+  costs: "products.costs.view",
+  prices: "products.prices.manage",
+  suppliersView: "products.suppliers.view",
+  suppliersManage: "products.suppliers.manage",
+  catalog: "products.catalog.manage",
+};
+
+/* ───────────────────────────── products ───────────────────────────── */
+
+const itemsRoutes = new Hono<AppEnv>()
+  .get("/", requirePerm(PP.view), (c) => {
+    const user = c.get("user");
+    const p = pageQuery(c);
+    const qs = c.req.query();
+    const categoryId = Number(qs.categoryId) || null;
+    const where = and(
+      searchWords(products.search, p.q),
+      qs.active === "all" ? undefined : eq(products.isActive, qs.active !== "false"),
+      categoryId
+        ? sql`${products.categoryId} in (with recursive t(id) as (select ${categoryId} union all select c.id from categories c join t on c.parent_id = t.id) select id from t)`
+        : undefined,
+      Number(qs.brandId) ? eq(products.brandId, Number(qs.brandId)) : undefined,
+      Number(qs.supplierId)
+        ? sql`exists (select 1 from product_suppliers ps where ps.product_id = ${products.id} and ps.supplier_id = ${Number(qs.supplierId)})`
+        : undefined,
+      qs.type ? eq(products.type, qs.type as "stock") : undefined,
+    );
+    const sortCol = { sku: products.sku, updated: products.updatedAt, name: products.name }[qs.sort ?? "name"] ?? products.name;
+    const rows = db
+      .select({
+        id: products.id, sku: products.sku, name: products.name, type: products.type, isActive: products.isActive,
+        hasVariants: products.hasVariants, updatedAt: products.updatedAt,
+        category: categories.name, brand: brands.name, unit: units.symbol, taxBp: taxRates.rateBp,
+        variantCount: sql<number>`(select count(*) from product_variants v where v.product_id = ${products.id})`,
+        supplierCount: sql<number>`(select count(distinct supplier_id) from product_suppliers ps where ps.product_id = ${products.id})`,
+        defaultVariantId: sql<number>`(select id from product_variants v where v.product_id = ${products.id} order by v.is_default desc, v.position limit 1)`,
+      })
+      .from(products)
+      .leftJoin(categories, eq(categories.id, products.categoryId))
+      .leftJoin(brands, eq(brands.id, products.brandId))
+      .leftJoin(units, eq(units.id, products.unitId))
+      .leftJoin(taxRates, eq(taxRates.id, products.taxRateId))
+      .where(where)
+      .orderBy(qs.dir === "desc" ? desc(sortCol) : asc(sortCol), asc(products.id))
+      .limit(p.pageSize)
+      .offset(p.offset)
+      .all();
+    const total = db.select({ n: count() }).from(products).where(where).get()!.n;
+    const listId = Number(qs.priceListId) || defaultPriceListId();
+    const costs = can(user, PP.costs);
+    const items = rows.map((r) => {
+      const price = listId && r.defaultVariantId ? resolvePrice(r.defaultVariantId, listId) : null;
+      return {
+        ...r,
+        priceHt: price?.ht ?? null,
+        priceTtc: price?.ttc ?? null,
+        cost: costs && r.defaultVariantId ? bestCost(r.defaultVariantId, r.id) : undefined,
+      };
+    });
+    return c.json({ ...paged(items, total, p), priceListId: listId });
+  })
+  .get("/:id", requirePerm(PP.view), (c) => {
+    const p = loadProduct(idParam(c), { costs: can(c.get("user"), PP.costs) });
+    if (!p) throw notFound("Produit introuvable.");
+    return c.json(p);
+  })
+  .post("/", requirePerm(PP.create), async (c) => {
+    const user = c.get("user");
+    const input = await body(c, productInput);
+    if (!can(user, PP.costs)) input.suppliers = undefined;
+    if (!can(user, PP.prices)) input.prices = undefined;
+    try {
+      const id = db.transaction((tx) => {
+        const id = saveProduct(tx, input);
+        audit(user, "create", "products.product", id, `${input.sku} · ${input.name}`, undefined, tx);
+        return id;
+      });
+      return c.json(loadProduct(id, { costs: can(user, PP.costs) }), 201);
+    } catch (e) {
+      throw fromSqliteError(e) ?? e;
+    }
+  })
+  .put("/:id", requirePerm(PP.edit), async (c) => {
+    const user = c.get("user");
+    const id = idParam(c);
+    const input = await body(c, productInput);
+    if (!can(user, PP.costs)) input.suppliers = undefined;
+    if (!can(user, PP.prices)) input.prices = undefined;
+    try {
+      db.transaction((tx) => {
+        saveProduct(tx, input, id);
+        audit(user, "update", "products.product", id, `${input.sku} · ${input.name}`, undefined, tx);
+      });
+    } catch (e) {
+      throw fromSqliteError(e) ?? e;
+    }
+    return c.json(loadProduct(id, { costs: can(user, PP.costs) }));
+  })
+  .post("/:id/archive", requirePerm(PP.archive), async (c) => {
+    const id = idParam(c);
+    const { active } = await body(c, z.object({ active: z.boolean() }));
+    const r = db.update(products).set({ isActive: active }).where(eq(products.id, id)).run();
+    if (!r.changes) throw notFound();
+    audit(c.get("user"), active ? "restore" : "archive", "products.product", id);
+    return c.json({ ok: true });
+  })
+  .delete("/:id", requirePerm(PP.archive), (c) => {
+    const id = idParam(c);
+    // Hard delete only works when no document references the product; otherwise archive it.
+    try {
+      const r = db.delete(products).where(eq(products.id, id)).run();
+      if (!r.changes) throw notFound();
+    } catch (e) {
+      if ((e as { code?: string }).code === "SQLITE_CONSTRAINT_FOREIGNKEY") {
+        throw conflict("Ce produit est utilisé dans des documents : archivez-le plutôt.");
+      }
+      throw e;
+    }
+    audit(c.get("user"), "delete", "products.product", id);
+    return c.json({ ok: true });
+  });
+
+/* ───────────────── lookup (used by document line entry) ───────────────── */
+
+const lookupRoutes = new Hono<AppEnv>().get("/", requirePerm(PP.view, "sales.documents.create"), (c) => {
+  const q = (c.req.query("q") ?? "").trim();
+  const limit = Math.min(50, Number(c.req.query("limit")) || 15);
+  const priceListId = Number(c.req.query("priceListId")) || defaultPriceListId();
+  const qty = Number(c.req.query("qty")) || 1000;
+  const base = db
+    .select({
+      variantId: variants.id, productId: products.id, sku: variants.sku, productName: products.name, variantName: variants.name,
+      hasVariants: products.hasVariants, unit: units.symbol, allowDecimal: units.allowDecimal, taxBp: taxRates.rateBp, fodec: products.fodec,
+      type: products.type,
+    })
+    .from(variants)
+    .innerJoin(products, eq(products.id, variants.productId))
+    .leftJoin(units, eq(units.id, products.unitId))
+    .leftJoin(taxRates, eq(taxRates.id, products.taxRateId));
+
+  // exact barcode / sku hit first (scanner input)
+  let rows = q
+    ? base
+        .where(
+          and(
+            eq(variants.isActive, true),
+            or(eq(variants.sku, q.toUpperCase()), sql`${variants.id} in (select variant_id from product_barcodes where code = ${q})`),
+          ),
+        )
+        .limit(limit)
+        .all()
+    : [];
+  const exact = rows.length > 0;
+  if (!exact) {
+    const words = normalizeSearch(q).split(" ").filter(Boolean);
+    rows = base
+      .where(
+        and(
+          eq(products.isActive, true),
+          eq(variants.isActive, true),
+          ...words.map((w) => sql`${variants.search} like ${"%" + w.replace(/[%_]/g, "") + "%"}`),
+        ),
+      )
+      .orderBy(asc(products.name), asc(variants.position))
+      .limit(limit)
+      .all();
+  }
+  const items = rows.map((r) => {
+    const price = priceListId ? resolvePrice(r.variantId, priceListId, qty) : null;
+    return {
+      ...r,
+      label: r.hasVariants && r.variantName ? `${r.productName} — ${r.variantName}` : r.productName,
+      taxBp: r.taxBp ?? 0,
+      priceHt: price?.ht ?? null,
+      priceTtc: price?.ttc ?? null,
+    };
+  });
+  return c.json({ items, exact, priceListId });
+});
+
+/* ───────────────────────────── suppliers ───────────────────────────── */
+
+const supplierInput = z.object({
+  code: zStr(32).transform((s) => s.toUpperCase()),
+  name: zStr(200),
+  matriculeFiscal: zOptStr(32),
+  contactName: zOptStr(100),
+  phone: zOptStr(50),
+  email: zOptStr(200),
+  address: zOptStr(500),
+  city: zOptStr(100),
+  paymentTermsDays: zInt().default(0),
+  notes: zOptStr(5000),
+  isActive: z.boolean().default(true),
+});
+
+const suppliersRoutes = new Hono<AppEnv>()
+  .get("/", requirePerm(PP.suppliersView, PP.suppliersManage, PP.costs), (c) => {
+    const p = pageQuery(c);
+    const where = and(searchWords(suppliers.search, p.q), c.req.query("active") === "all" ? undefined : eq(suppliers.isActive, true));
+    const items = db
+      .select({
+        id: suppliers.id, code: suppliers.code, name: suppliers.name, city: suppliers.city, phone: suppliers.phone,
+        email: suppliers.email, matriculeFiscal: suppliers.matriculeFiscal, isActive: suppliers.isActive,
+        productCount: sql<number>`(select count(distinct product_id) from product_suppliers where supplier_id = ${suppliers.id})`,
+      })
+      .from(suppliers).where(where).orderBy(asc(suppliers.name)).limit(p.pageSize).offset(p.offset).all();
+    const total = db.select({ n: count() }).from(suppliers).where(where).get()!.n;
+    return c.json(paged(items, total, p));
+  })
+  .route(
+    "/",
+    crud({
+      table: suppliers,
+      entity: "products.supplier",
+      input: supplierInput,
+      viewPerm: [PP.suppliersView, PP.costs],
+      managePerm: PP.suppliersManage,
+      label: (r) => `${r.code} · ${r.name}`,
+      toRow: (i) => ({ ...i, search: normalizeSearch([i.code, i.name, i.contactName, i.city, i.matriculeFiscal, i.phone].join(" ")) }),
+    }),
+  );
+
+/* ───────────────────────────── catalog ───────────────────────────── */
+
+const taxInput = z.object({
+  name: zStr(50),
+  rateBp: zInt().max(10000),
+  isDefault: z.boolean().default(false),
+  isActive: z.boolean().default(true),
+});
+const unitInput = z.object({ name: zStr(50), symbol: zStr(10), allowDecimal: z.boolean().default(false) });
+const brandInput = z.object({ name: zStr(100) });
+const categoryInput = z.object({ name: zStr(100), parentId: zOptId, code: zOptStr(32) });
+const attributeInput = z.object({
+  name: zStr(50),
+  position: zInt().default(0),
+  values: z.array(z.object({ id: z.number().int().optional(), value: zStr(100) })).default([]),
+});
+const priceListInput = z
+  .object({
+    name: zStr(80),
+    code: zStr(20).transform((s) => s.toUpperCase()),
+    pricesIncludeTax: z.boolean().default(false),
+    basis: z.enum(["manual", "list", "cost"]).default("manual"),
+    baseListId: zOptId,
+    adjustmentBp: z.number().int().min(-10000).max(100000).default(0),
+    isDefault: z.boolean().default(false),
+    isActive: z.boolean().default(true),
+    position: zInt().default(0),
+  })
+  .refine((v) => v.basis !== "list" || v.baseListId, { message: "Choisissez la liste de base.", path: ["baseListId"] });
+
+/** Ensures only one row carries isDefault. */
+const singleDefault = (table: typeof taxRates | typeof priceLists) => (tx: any, id: number, input: { isDefault: boolean }) => {
+  if (input.isDefault) tx.update(table).set({ isDefault: false }).where(sql`${table.id} <> ${id}`).run();
+};
+
+function loadAttribute(id: number) {
+  const a = db.select().from(attributes).where(eq(attributes.id, id)).get();
+  if (!a) return null;
+  const values = db.select().from(attributeValues).where(eq(attributeValues.attributeId, id)).orderBy(asc(attributeValues.position)).all();
+  return { ...a, values };
+}
+
+const catalogRoutes = new Hono<AppEnv>()
+  /** Everything a product form needs, in one request. */
+  .get("/options", requirePerm(PP.view, "sales.documents.view"), (c) => {
+    const user = c.get("user");
+    const attrs = db.select().from(attributes).orderBy(asc(attributes.position), asc(attributes.name)).all();
+    const vals = db.select().from(attributeValues).orderBy(asc(attributeValues.position), asc(attributeValues.id)).all();
+    return c.json({
+      categories: db.select().from(categories).orderBy(asc(categories.name)).all(),
+      brands: db.select().from(brands).orderBy(asc(brands.name)).all(),
+      units: db.select().from(units).orderBy(asc(units.name)).all(),
+      taxRates: db.select().from(taxRates).where(eq(taxRates.isActive, true)).orderBy(asc(taxRates.rateBp)).all(),
+      attributes: attrs.map((a) => ({ ...a, values: vals.filter((v) => v.attributeId === a.id) })),
+      priceLists: db.select().from(priceLists).where(eq(priceLists.isActive, true)).orderBy(desc(priceLists.isDefault), asc(priceLists.position), asc(priceLists.name)).all(),
+      suppliers: can(user, PP.costs)
+        ? db.select({ id: suppliers.id, code: suppliers.code, name: suppliers.name }).from(suppliers).where(eq(suppliers.isActive, true)).orderBy(asc(suppliers.name)).all()
+        : [],
+    });
+  })
+  .route("/tax-rates", crud({
+    table: taxRates, entity: "products.tax_rate", input: taxInput, viewPerm: PP.view, managePerm: PP.catalog,
+    orderBy: [taxRates.rateBp], label: (r) => r.name, afterWrite: singleDefault(taxRates),
+  }))
+  .route("/units", crud({
+    table: units, entity: "products.unit", input: unitInput, viewPerm: PP.view, managePerm: PP.catalog,
+    orderBy: [units.name], searchColumns: [units.name, units.symbol], label: (r) => r.name,
+  }))
+  .route("/brands", crud({
+    table: brands, entity: "products.brand", input: brandInput, viewPerm: PP.view, managePerm: PP.catalog,
+    orderBy: [brands.name], searchColumns: [brands.name], label: (r) => r.name,
+  }))
+  .route("/categories", crud({
+    table: categories, entity: "products.category", input: categoryInput, viewPerm: PP.view, managePerm: PP.catalog,
+    orderBy: [categories.name], searchColumns: [categories.name, categories.code], label: (r) => r.name,
+    afterWrite: (tx, id, input) => {
+      // forbid cycles: walk up from the new parent
+      let cur = input.parentId;
+      for (let i = 0; cur && i < 50; i++) {
+        if (cur === id) throw conflict("Une catégorie ne peut pas être son propre parent.", { parentId: "Boucle détectée." });
+        cur = tx.select({ p: categories.parentId }).from(categories).where(eq(categories.id, cur)).get()?.p ?? null;
+      }
+    },
+  }))
+  .route("/attributes", crud({
+    table: attributes, entity: "products.attribute", input: attributeInput, viewPerm: PP.view, managePerm: PP.catalog,
+    orderBy: [attributes.position, attributes.name], label: (r) => r.name,
+    toRow: ({ values, ...row }) => row,
+    load: loadAttribute,
+    afterWrite: (tx, id, input) => {
+      const existing = tx.select().from(attributeValues).where(eq(attributeValues.attributeId, id)).all();
+      const keep = new Set<number>();
+      input.values.forEach((v, position) => {
+        const match = existing.find((e) => e.id === v.id) ?? existing.find((e) => e.value.toLowerCase() === v.value.toLowerCase());
+        if (match) {
+          tx.update(attributeValues).set({ value: v.value, position }).where(eq(attributeValues.id, match.id)).run();
+          keep.add(match.id);
+        } else {
+          keep.add(tx.insert(attributeValues).values({ attributeId: id, value: v.value, position }).returning({ id: attributeValues.id }).get().id);
+        }
+      });
+      const removed = existing.filter((e) => !keep.has(e.id)).map((e) => e.id);
+      if (removed.length) {
+        try {
+          tx.delete(attributeValues).where(inArray(attributeValues.id, removed)).run();
+        } catch {
+          throw conflict("Certaines valeurs sont utilisées par des variantes et ne peuvent pas être supprimées.", { values: "Valeur utilisée." });
+        }
+      }
+    },
+  }))
+  .route("/price-lists", crud({
+    table: priceLists, entity: "products.price_list", input: priceListInput, viewPerm: [PP.view, PP.prices], managePerm: PP.catalog,
+    orderBy: [priceLists.position, priceLists.name], label: (r) => r.name, afterWrite: singleDefault(priceLists),
+  }));
+
+/* ───────────────────────────── module ───────────────────────────── */
+
+export const productsModule: ApiModule = {
+  id: "products",
+  name: "Produits",
+  description: "Catalogue : articles, variantes, codes-barres, fournisseurs, listes de prix.",
+  permissions: [
+    { key: PP.view, label: "Consulter les produits", group: "Articles" },
+    { key: PP.create, label: "Créer des produits", group: "Articles" },
+    { key: PP.edit, label: "Modifier des produits", group: "Articles" },
+    { key: PP.archive, label: "Archiver / supprimer des produits", group: "Articles" },
+    { key: PP.prices, label: "Modifier les prix de vente", group: "Prix" },
+    { key: PP.costs, label: "Voir les prix d'achat et les fournisseurs des articles", group: "Prix" },
+    { key: PP.suppliersView, label: "Consulter les fournisseurs", group: "Fournisseurs" },
+    { key: PP.suppliersManage, label: "Gérer les fournisseurs", group: "Fournisseurs" },
+    { key: PP.catalog, label: "Gérer catégories, marques, unités, attributs, TVA et listes de prix", group: "Paramètres" },
+  ],
+  routes: () =>
+    new Hono<AppEnv>()
+      .route("/items", itemsRoutes)
+      .route("/lookup", lookupRoutes)
+      .route("/suppliers", suppliersRoutes)
+      .route("/", catalogRoutes)
+      .get("/variants/:id/price", requirePerm(PP.view, "sales.documents.create"), (c) => {
+        const id = idParam(c);
+        const listId = Number(c.req.query("priceListId")) || defaultPriceListId();
+        if (!listId) return c.json(null);
+        return c.json(resolvePrice(id, listId, Number(c.req.query("qty")) || 1000));
+      }),
+  search: (database, q, user) => {
+    const hits = [];
+    if (can(user, PP.view)) {
+      const exactVariant = database
+        .select({ productId: variants.productId })
+        .from(barcodes)
+        .innerJoin(variants, eq(variants.id, barcodes.variantId))
+        .where(eq(barcodes.code, q))
+        .get();
+      const rows = database
+        .select({ id: products.id, sku: products.sku, name: products.name, isActive: products.isActive })
+        .from(products)
+        .where(exactVariant ? eq(products.id, exactVariant.productId) : searchWords(products.search, q))
+        .orderBy(desc(products.isActive), asc(products.name))
+        .limit(8)
+        .all();
+      hits.push(...rows.map((r) => ({ type: "product", id: r.id, title: r.name, subtitle: r.sku + (r.isActive ? "" : " · archivé"), url: `/products/${r.id}` })));
+    }
+    if (can(user, PP.suppliersView) || can(user, PP.suppliersManage)) {
+      const rows = database.select({ id: suppliers.id, code: suppliers.code, name: suppliers.name }).from(suppliers).where(searchWords(suppliers.search, q)).limit(4).all();
+      hits.push(...rows.map((r) => ({ type: "supplier", id: r.id, title: r.name, subtitle: r.code, url: `/suppliers/${r.id}` })));
+    }
+    return hits;
+  },
+  seed: seedProducts,
+  seedDemo: seedProductsDemo,
+};
+
