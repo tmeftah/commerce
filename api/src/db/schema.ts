@@ -4,3 +4,4 @@ export * from "../core/schema";
 export * from "../modules/products/schema";
 export * from "../modules/sales/schema";
 export * from "../modules/stock/schema";
+export * from "../modules/purchases/schema";

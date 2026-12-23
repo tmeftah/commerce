@@ -19,6 +19,8 @@ export interface LookupItem {
   type: string;
   /** Added by the stock module when enabled (null for services). */
   stock?: { warehouseId: number; onHand: number; available: number } | null;
+  /** Added by the purchases module when a supplierId is given (null: not bought from that supplier yet). */
+  purchase?: { unitPrice: number; discountBp: number; supplierSku: string | null; minQty: number | null; leadTimeDays: number | null } | null;
 }
 
 type LookupResult = { items: LookupItem[]; exact: boolean };
@@ -34,6 +36,8 @@ export function LineSearch({
   onPick,
   onFree,
   showPrice = true,
+  priceOf = (i) => i.priceHt,
+  hintOf,
   placeholder = "Ajouter un article : nom, référence ou code-barres…   (3*ref pour la quantité)",
 }: {
   priceListId?: number | null;
@@ -43,6 +47,10 @@ export function LineSearch({
   /** Shift+Enter adds the text as a free line; omit to disable. */
   onFree?: (text: string) => void;
   showPrice?: boolean;
+  /** Price shown in the results (default: the sale price of the chosen price list). */
+  priceOf?: (i: LookupItem) => number | null;
+  /** Small text before the stock/price columns (e.g. the supplier's reference). */
+  hintOf?: (i: LookupItem) => string | null | undefined;
   placeholder?: string;
 }) {
   const [q, setQ] = useState("");
@@ -126,8 +134,9 @@ export function LineSearch({
               <span className="w-[150px] shrink-0 truncate font-mono text-[11.5px] text-fg-muted">{i.sku}</span>
               <span className="truncate">{i.label}</span>
               <span className="ml-auto flex shrink-0 items-center gap-4">
+                {hintOf && <span className="max-w-[140px] truncate font-mono text-[11px] text-fg-subtle">{hintOf(i)}</span>}
                 {i.stock !== undefined && <StockHint stock={i.stock} unit={i.unit} />}
-                {showPrice && <span className="w-[110px] text-right tnum">{i.priceHt != null ? `${formatAmount(i.priceHt)} HT` : <span className="text-fg-subtle">sans prix</span>}</span>}
+                {showPrice && <span className="w-[110px] text-right tnum">{priceOf(i) != null ? `${formatAmount(priceOf(i)!)} HT` : <span className="text-fg-subtle">sans prix</span>}</span>}
               </span>
               <CornerDownLeft size={13} className={cn("shrink-0 text-fg-subtle", k !== active && "invisible")} />
             </button>

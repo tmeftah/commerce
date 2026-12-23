@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 
 export type OperationType = "adjustment" | "transfer" | "count";
-export type MovementKind = "adjustment" | "count" | "transfer_out" | "transfer_in" | "sale" | "sale_cancel" | "return" | "return_cancel";
+export type MovementKind = "adjustment" | "count" | "transfer_out" | "transfer_in" | "sale" | "sale_cancel" | "return" | "return_cancel"
+  | "receipt" | "receipt_cancel" | "purchase_return" | "purchase_return_cancel";
 
 export const OPERATION_LABELS: Record<OperationType, { one: string; many: string; newLabel: string }> = {
   adjustment: { one: "Ajustement", many: "Ajustements", newLabel: "Nouvel ajustement" },
@@ -21,6 +22,10 @@ export const MOVEMENT_LABELS: Record<MovementKind, string> = {
   sale_cancel: "Annulation vente",
   return: "Retour client",
   return_cancel: "Annulation retour",
+  receipt: "Réception",
+  receipt_cancel: "Annulation réception",
+  purchase_return: "Retour fournisseur",
+  purchase_return_cancel: "Annulation retour fourn.",
 };
 
 export const ADJUSTMENT_REASONS = ["Stock initial", "Casse", "Perte / vol", "Péremption", "Consommation interne", "Erreur de saisie", "Échantillon"];
@@ -40,6 +45,7 @@ export interface Warehouse extends WarehouseOption {
 export interface StockSettings {
   allowNegative: boolean;
   invoiceMovesStock: boolean;
+  supplierInvoiceMovesStock: boolean;
 }
 
 export interface LevelRow {

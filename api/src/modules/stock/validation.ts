@@ -27,6 +27,7 @@ export const warehouseInput = z.object({
 export const settingsInput = z.object({
   allowNegative: z.boolean(),
   invoiceMovesStock: z.boolean(),
+  supplierInvoiceMovesStock: z.boolean().default(true),
 });
 
 export const minQtyInput = z.object({

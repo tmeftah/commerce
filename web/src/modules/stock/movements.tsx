@@ -19,7 +19,7 @@ interface Movement {
   unit: string | null;
   warehouseId: number;
   warehouseName: string;
-  sourceType: "sales" | "operation";
+  sourceType: "sales" | "purchases" | "operation";
   sourceId: number;
   reference: string | null;
   userName: string | null;
@@ -30,12 +30,14 @@ const KIND_FILTERS: { value: string; label: string }[] = [
   { value: "", label: "Tous les types" },
   { value: "sale,sale_cancel", label: "Ventes" },
   { value: "return,return_cancel", label: "Retours clients" },
+  { value: "receipt,receipt_cancel", label: "Réceptions" },
+  { value: "purchase_return,purchase_return_cancel", label: "Retours fournisseurs" },
   { value: "adjustment", label: "Ajustements" },
   { value: "transfer_out,transfer_in", label: "Transferts" },
   { value: "count", label: "Inventaires" },
 ];
 
-const originUrl = (m: Movement) => (m.sourceType === "sales" ? `/sales/${m.sourceId}` : `/stock/operations/${m.sourceId}`);
+const originUrl = (m: Movement) => (m.sourceType === "operation" ? `/stock/operations/${m.sourceId}` : `/${m.sourceType}/${m.sourceId}`);
 
 export function MovementsPage() {
   const navigate = useNavigate();

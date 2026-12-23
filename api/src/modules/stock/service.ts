@@ -4,12 +4,13 @@ import { users } from "../../core/schema";
 import { getSetting, nextSequence } from "../../core/services";
 import { db, type Tx } from "../../db/client";
 import { conflict, notFound, validationError } from "../../lib/errors";
-import { isModuleEnabled, type SalesDocumentEvent } from "../hooks";
+import { isModuleEnabled, type PurchaseDocumentEvent, type SalesDocumentEvent } from "../hooks";
 import { products, units, variants } from "../products/schema";
 import { bestCost } from "../products/service";
 import { salesDocumentLines } from "../sales/schema";
 import type { AuthUser } from "../types";
-import { stockLevels, stockMovements, stockOperationLines, stockOperations, warehouses, type MovementKind } from "./schema";
+import { purchaseDocumentLines } from "../purchases/schema";
+import { stockCosts, stockLevels, stockMovements, stockOperationLines, stockOperations, warehouses, type MovementKind } from "./schema";
 import type { OperationInput } from "./validation";
 
 /* ───────────────────────────── settings ───────────────────────────── */
@@ -19,8 +20,10 @@ export interface StockSettings {
   allowNegative: boolean;
   /** Invoices that do not come from a delivery note take the goods out of stock. */
   invoiceMovesStock: boolean;
+  /** Supplier invoices that do not come from a receipt bring the goods into stock. */
+  supplierInvoiceMovesStock: boolean;
 }
-export const DEFAULT_STOCK_SETTINGS: StockSettings = { allowNegative: true, invoiceMovesStock: true };
+export const DEFAULT_STOCK_SETTINGS: StockSettings = { allowNegative: true, invoiceMovesStock: true, supplierInvoiceMovesStock: true };
 export const stockSettings = (tx: Tx = db) => getSetting<StockSettings>("stock", DEFAULT_STOCK_SETTINGS, tx);
 
 export const OPERATION_LABELS = {
@@ -62,11 +65,33 @@ export interface MovementInput {
   warehouseId: number;
   quantity: number;
   kind: MovementKind;
-  sourceType: "sales" | "operation";
+  sourceType: "sales" | "purchases" | "operation";
   sourceId: number;
   sourceLineId?: number | null;
   reference?: string | null;
   userId?: number | null;
+  /** Actual unit cost (receipts); defaults to the article's current cost. */
+  unitCost?: number | null;
+}
+
+/** Current unit cost of an article: weighted average cost, else the reference supplier cost. */
+export function currentCost(tx: Tx, variantId: number, productId?: number): number | null {
+  const avg = tx.select({ c: stockCosts.avgCost }).from(stockCosts).where(eq(stockCosts.variantId, variantId)).get()?.c;
+  if (avg != null) return avg;
+  const pid = productId ?? tx.select({ p: variants.productId }).from(variants).where(eq(variants.id, variantId)).get()?.p;
+  return pid ? bestCost(variantId, pid, tx) : null;
+}
+
+/** CMP after receiving `qty` at `unitCost`: (stock × CMP + qty × cost) / (stock + qty). */
+function updateAverageCost(tx: Tx, variantId: number, qty: number, unitCost: number) {
+  if (qty <= 0) return;
+  const onHand = Math.max(0, tx.select({ q: sql<number>`coalesce(sum(${stockLevels.quantity}), 0)` }).from(stockLevels).where(eq(stockLevels.variantId, variantId)).get()!.q);
+  const prev = currentCost(tx, variantId) ?? unitCost;
+  const avg = onHand + qty > 0 ? Math.round((onHand * prev + qty * unitCost) / (onHand + qty)) : unitCost;
+  tx.insert(stockCosts)
+    .values({ variantId, avgCost: avg })
+    .onConflictDoUpdate({ target: stockCosts.variantId, set: { avgCost: avg, updatedAt: new Date() } })
+    .run();
 }
 
 export function levelOf(tx: Tx, variantId: number, warehouseId: number): number {
@@ -89,7 +114,7 @@ export function postMovements(tx: Tx, moves: MovementInput[], opts: { checkNegat
     if (!m.quantity) continue;
     const productId = tx.select({ p: variants.productId }).from(variants).where(eq(variants.id, m.variantId)).get()?.p;
     if (!productId) throw notFound("Article introuvable.");
-    tx.insert(stockMovements).values({ ...m, unitCost: bestCost(m.variantId, productId, tx) }).run();
+    tx.insert(stockMovements).values({ ...m, unitCost: m.unitCost ?? currentCost(tx, m.variantId, productId) }).run();
     tx.insert(stockLevels)
       .values({ variantId: m.variantId, warehouseId: m.warehouseId, quantity: m.quantity })
       .onConflictDoUpdate({ target: [stockLevels.variantId, stockLevels.warehouseId], set: { quantity: sql`${stockLevels.quantity} + ${m.quantity}` } })
@@ -206,6 +231,98 @@ export function onSalesDocumentCancelled(tx: Tx, doc: SalesDocumentEvent, user: 
       date: doc.date, variantId: m.variantId, warehouseId: m.warehouseId, quantity: -m.quantity,
       kind: m.kind === "sale" ? ("sale_cancel" as const) : ("return_cancel" as const),
       sourceType: "sales" as const, sourceId: doc.id, sourceLineId: m.sourceLineId, reference: doc.number, userId: user?.id ?? null,
+    })),
+    { checkNegative: true },
+  );
+}
+
+/* ───────────────────────────── purchase documents ───────────────────────────── */
+
+/** Quantity already brought in for a purchase line and everything derived from it. */
+function receivedUnder(tx: Tx, lineId: number): number {
+  const r = tx.get<{ q: number }>(sql`
+    with recursive tree(id) as (
+      select ${lineId}
+      union all
+      select l.id from purchase_document_lines l join tree t on l.source_line_id = t.id
+    )
+    select coalesce(sum(m.quantity), 0) as q from stock_movements m
+    where m.source_type = 'purchases' and m.kind in ('receipt', 'receipt_cancel') and m.source_line_id in (select id from tree)`);
+  return r?.q ?? 0;
+}
+
+function purchaseRoot(tx: Tx, line: { id: number; quantity: number; sourceLineId: number | null }) {
+  let cur = line;
+  for (let guard = 0; cur.sourceLineId && guard < 20; guard++) {
+    const parent = tx
+      .select({ id: purchaseDocumentLines.id, quantity: purchaseDocumentLines.quantity, sourceLineId: purchaseDocumentLines.sourceLineId })
+      .from(purchaseDocumentLines)
+      .where(eq(purchaseDocumentLines.id, cur.sourceLineId))
+      .get();
+    if (!parent) break;
+    cur = parent;
+  }
+  return cur;
+}
+
+/** Whether validating a purchase document of this type moves stock (with the current settings). */
+export function purchaseMovesStock(type: PurchaseDocumentEvent["type"], ext: Record<string, unknown>, tx: Tx = db): boolean {
+  if (type === "receipt") return true;
+  if (type === "invoice") return stockSettings(tx).supplierInvoiceMovesStock;
+  if (type === "credit_note") return (ext?.stock as { restock?: boolean } | undefined)?.restock !== false;
+  return false;
+}
+
+/**
+ * Receipts bring goods in at their actual cost (net HT + FODEC per unit) and update the CMP;
+ * supplier invoices do the same for what no receipt of the chain brought in; supplier credit
+ * notes send goods back (unless "retour de marchandise" was unticked).
+ */
+export function onPurchaseDocumentValidated(tx: Tx, doc: PurchaseDocumentEvent, user: AuthUser | null) {
+  if (!purchaseMovesStock(doc.type, doc.ext, tx)) return;
+  const lines = tx
+    .select({
+      id: purchaseDocumentLines.id, variantId: purchaseDocumentLines.variantId, quantity: purchaseDocumentLines.quantity, sourceLineId: purchaseDocumentLines.sourceLineId,
+      net: purchaseDocumentLines.net, fodecAmount: purchaseDocumentLines.fodecAmount,
+    })
+    .from(purchaseDocumentLines)
+    .innerJoin(variants, eq(variants.id, purchaseDocumentLines.variantId))
+    .innerJoin(products, eq(products.id, variants.productId))
+    .where(and(eq(purchaseDocumentLines.documentId, doc.id), eq(products.type, "stock")))
+    .orderBy(asc(purchaseDocumentLines.position))
+    .all();
+  if (!lines.length) return;
+  const warehouseId = warehouseForDocument(tx, doc.ext);
+  const base = { date: doc.date, warehouseId, sourceType: "purchases" as const, sourceId: doc.id, reference: doc.number, userId: user?.id ?? null };
+
+  if (doc.type === "credit_note") {
+    postMovements(tx, lines.map((l) => ({ ...base, variantId: l.variantId!, quantity: -Math.abs(l.quantity), kind: "purchase_return" as const, sourceLineId: l.id })), { checkNegative: true });
+    return;
+  }
+  for (const l of lines) {
+    const root = purchaseRoot(tx, l);
+    const left = root.id === l.id ? l.quantity : Math.max(0, root.quantity - receivedUnder(tx, root.id));
+    const qty = Math.min(l.quantity, left);
+    if (qty <= 0) continue;
+    const unitCost = l.quantity ? Math.round(((l.net + l.fodecAmount) * 1000) / l.quantity) : 0;
+    updateAverageCost(tx, l.variantId!, qty, unitCost);
+    postMovements(tx, [{ ...base, variantId: l.variantId!, quantity: qty, kind: "receipt", sourceLineId: l.id, unitCost }]);
+  }
+}
+
+/** Cancelling a purchase document reverses its movements (the CMP is not recomputed). */
+export function onPurchaseDocumentCancelled(tx: Tx, doc: PurchaseDocumentEvent, user: AuthUser | null) {
+  const moved = tx
+    .select()
+    .from(stockMovements)
+    .where(and(eq(stockMovements.sourceType, "purchases"), eq(stockMovements.sourceId, doc.id), inArray(stockMovements.kind, ["receipt", "purchase_return"])))
+    .all();
+  postMovements(
+    tx,
+    moved.map((m) => ({
+      date: doc.date, variantId: m.variantId, warehouseId: m.warehouseId, quantity: -m.quantity,
+      kind: m.kind === "receipt" ? ("receipt_cancel" as const) : ("purchase_return_cancel" as const),
+      sourceType: "purchases" as const, sourceId: doc.id, sourceLineId: m.sourceLineId, reference: doc.number, userId: user?.id ?? null, unitCost: m.unitCost,
     })),
     { checkNegative: true },
   );

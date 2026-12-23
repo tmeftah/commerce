@@ -1,7 +1,7 @@
 // Places where a module can render UI inside another module's screens, without either
 // importing the other (e.g. the stock module adds a warehouse picker to sales documents).
 import type { ComponentType } from "react";
-import type { DocumentType } from "@app/shared";
+import type { DocumentType, PurchaseType } from "@app/shared";
 import { useAuth } from "@/lib/auth";
 import { activeModules } from "./registry";
 
@@ -14,6 +14,16 @@ export interface SlotProps {
     onExt: (ext: Record<string, unknown>) => void;
     editable: boolean;
   };
+  /** Inside the "Document" card of a purchase document. */
+  "purchases.document.header": {
+    type: PurchaseType;
+    status: "draft" | "validated" | "cancelled";
+    ext: Record<string, unknown>;
+    onExt: (ext: Record<string, unknown>) => void;
+    editable: boolean;
+  };
+  /** Toolbar of the stock levels page (null = all warehouses). */
+  "stock.levels.actions": { warehouseId: number | null };
   /** Right column of the product page, for an existing product. */
   "products.editor.aside": { productId: number; productType: string };
 }

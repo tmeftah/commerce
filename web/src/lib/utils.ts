@@ -1,3 +1,4 @@
+import { normalizeSearch } from "@app/shared";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 import { useEffect, useState } from "react";
@@ -31,3 +32,18 @@ export const todayISO = () => {
   const d = new Date();
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 };
+
+/**
+ * Server-search pickers keep showing the previous results while the next query is in flight.
+ * Until fresh results arrive, narrow them to what is typed, so Enter never picks a stale
+ * entry that doesn't match (fast typists, scanners).
+ */
+export function narrowStale<T>(items: T[], query: string, stale: boolean, text: (i: T) => string): T[] {
+  if (!stale) return items;
+  const words = normalizeSearch(query).split(" ").filter(Boolean);
+  if (!words.length) return items;
+  return items.filter((i) => {
+    const hay = normalizeSearch(text(i));
+    return words.every((w) => hay.includes(w));
+  });
+}

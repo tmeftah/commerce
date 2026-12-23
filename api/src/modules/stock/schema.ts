@@ -22,6 +22,10 @@ export const MOVEMENT_KINDS = [
   "sale_cancel", // annulation d'une sortie
   "return", // retour client sur avoir
   "return_cancel",
+  "receipt", // entrée sur réception / facture fournisseur
+  "receipt_cancel",
+  "purchase_return", // retour fournisseur sur avoir fournisseur
+  "purchase_return_cancel",
 ] as const;
 export type MovementKind = (typeof MOVEMENT_KINDS)[number];
 
@@ -39,8 +43,8 @@ export const stockMovements = sqliteTable(
     quantity: integer("quantity").notNull(), // thousandths, signed
     unitCost: integer("unit_cost"), // millimes HT at the time (reference cost), for valuation
     kind: text("kind", { enum: MOVEMENT_KINDS }).notNull(),
-    /** What caused it: "sales" (document) or "operation" (stock operation). */
-    sourceType: text("source_type", { enum: ["sales", "operation"] }).notNull(),
+    /** What caused it: a sales or purchase document, or a stock operation. */
+    sourceType: text("source_type", { enum: ["sales", "purchases", "operation"] }).notNull(),
     sourceId: integer("source_id").notNull(),
     sourceLineId: integer("source_line_id"),
     reference: text("reference"), // document number shown in the ledger
@@ -104,3 +108,13 @@ export const stockOperationLines = sqliteTable(
   },
   (t) => [index("stock_operation_lines_op_idx").on(t.operationId)],
 );
+
+/**
+ * Weighted average cost (CMP) per article, all warehouses together. Recomputed on every
+ * receipt: (stock × CMP + received × cost) / (stock + received). Used for valuation.
+ */
+export const stockCosts = sqliteTable("stock_costs", {
+  variantId: integer("variant_id").primaryKey().references(() => variants.id, { onDelete: "cascade" }),
+  avgCost: integer("avg_cost").notNull(), // millimes HT per unit
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+});

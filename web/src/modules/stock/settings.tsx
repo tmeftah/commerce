@@ -65,7 +65,7 @@ export function StockSettingsPage() {
 
 function OptionsForm() {
   const settings = useStockSettings();
-  const form = useForm<StockSettings>({ allowNegative: true, invoiceMovesStock: true });
+  const form = useForm<StockSettings>({ allowNegative: true, invoiceMovesStock: true, supplierInvoiceMovesStock: true });
   useEffect(() => {
     if (settings.data) form.reset(settings.data);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -92,6 +92,12 @@ function OptionsForm() {
             onChange={(b) => form.set("invoiceMovesStock", b)}
             label="Les factures directes sortent le stock"
             hint="Pour les ventes facturées sans bon de livraison (comptoir). Une facture issue d'un BL ne sort jamais le stock une seconde fois."
+          />
+          <Checkbox
+            checked={form.values.supplierInvoiceMovesStock}
+            onChange={(b) => form.set("supplierInvoiceMovesStock", b)}
+            label="Les factures fournisseurs directes entrent le stock"
+            hint="Pour les achats facturés sans bon de réception. Une facture issue d'une réception n'entre jamais le stock une seconde fois."
           />
         </div>
       </Card>

@@ -1,6 +1,6 @@
 // Cross-module extension points. A module emits a hook; any enabled module may handle it,
 // so modules never import each other's internals (e.g. sales doesn't know about stock).
-import type { DocumentType } from "@app/shared";
+import type { DocumentType, PurchaseType } from "@app/shared";
 import type { Tx } from "../db/client";
 import { enabledModules } from "./state";
 import type { AuthUser } from "./types";
@@ -15,11 +15,23 @@ export interface SalesDocumentEvent {
   ext: Record<string, unknown>;
 }
 
+export interface PurchaseDocumentEvent {
+  id: number;
+  type: PurchaseType;
+  number: string | null;
+  date: string;
+  supplierId: number;
+  ext: Record<string, unknown>;
+}
+
 export interface HookMap {
   /** Runs inside the validation transaction, after numbering. Throw to refuse the validation. */
-  "sales.document.validated": (tx: Tx, doc: SalesDocumentEvent, user: AuthUser) => void;
+  "sales.document.validated": (tx: Tx, doc: SalesDocumentEvent, user: AuthUser | null) => void;
   /** Runs inside the cancellation transaction. Throw to refuse the cancellation. */
-  "sales.document.cancelled": (tx: Tx, doc: SalesDocumentEvent, user: AuthUser) => void;
+  "sales.document.cancelled": (tx: Tx, doc: SalesDocumentEvent, user: AuthUser | null) => void;
+  /** Same as the sales hooks, for purchase documents. */
+  "purchases.document.validated": (tx: Tx, doc: PurchaseDocumentEvent, user: AuthUser | null) => void;
+  "purchases.document.cancelled": (tx: Tx, doc: PurchaseDocumentEvent, user: AuthUser | null) => void;
   /**
    * Adds fields to product lookup rows (document line entry). Returns extra fields per variant id.
    * `query` is the lookup's query string, so handlers can read their own parameters (warehouseId…).

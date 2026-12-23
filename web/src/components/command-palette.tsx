@@ -40,7 +40,7 @@ export function CommandPalette() {
   const commands = useMemo(() => {
     const mods = activeModules(me);
     const nav: CommandDef[] = mods.flatMap((m) =>
-      [...m.nav, ...(m.settings ?? [])].map((n) => ({ id: `nav:${n.to}`, label: n.label, group: "Aller à" as const, icon: n.icon, shortcut: n.shortcut, perm: n.perm, to: n.to })),
+      [...m.nav, ...(m.settings ?? [])].map((n) => ({ id: `nav:${n.to}`, label: n.paletteLabel ?? n.label, group: "Aller à" as const, icon: n.icon, shortcut: n.shortcut, perm: n.perm, to: n.to })),
     );
     return [...mods.flatMap((m) => m.commands ?? []), ...nav].filter((c) => !c.perm || can(c.perm));
   }, [me, can]);

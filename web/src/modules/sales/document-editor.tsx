@@ -10,7 +10,7 @@ import { api, type Paged } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useForm, useSave } from "@/lib/form";
 import { useHotkey } from "@/lib/hotkeys";
-import { cn, formatDate, formatDateTime, todayISO, useDebounced } from "@/lib/utils";
+import { cn, formatDate, formatDateTime, narrowStale, todayISO, useDebounced } from "@/lib/utils";
 import { useCatalogOptions } from "@/modules/products/api";
 import { LineSearch, type LookupItem } from "@/modules/products/line-search";
 import { Slot } from "@/modules/slots";
@@ -533,8 +533,9 @@ function CustomerPicker({ value, label, onChange, invalid, autoFocus }: { value:
     queryFn: () => api.get<Paged<CustomerRow>>("/sales/customers", { q: dq, pageSize: 20 }),
     placeholderData: (prev) => prev,
   });
-  // while the debounce is pending, keep showing the previous results
-  const items = (res.data?.items ?? []).map((c) => ({ value: c.id, label: c.name, hint: c.city ?? undefined, keywords: c.code, code: c.code }));
+  // while the debounce is pending, keep showing the previous results (narrowed to what is typed)
+  const stale = dq !== q || res.isPlaceholderData;
+  const items = narrowStale(res.data?.items ?? [], q, stale, (c) => `${c.code} ${c.name} ${c.city ?? ""} ${c.matriculeFiscal ?? ""} ${c.phone ?? ""}`).map((c) => ({ value: c.id, label: c.name, hint: c.city ?? undefined, keywords: c.code, code: c.code }));
   return (
     <Autocomplete
       className="h-9 text-[14px]"

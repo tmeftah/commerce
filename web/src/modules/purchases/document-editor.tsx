@@ -1,0 +1,565 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { DropdownMenu } from "radix-ui";
+import { ArrowLeft, Ban, CheckCircle2, ChevronDown, Copy, GripVertical, Printer, Shuffle, Trash2, X } from "lucide-react";
+import {
+  computeDocument, DEFAULT_FODEC_BP, DEFAULT_STAMP_MILLIMES, formatAmount, formatQty, formatRate, PURCHASE_FLOW, PURCHASE_LABELS, STATUS_LABELS, type PurchaseType,
+} from "@app/shared";
+import { api } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { useForm, useSave } from "@/lib/form";
+import { useHotkey } from "@/lib/hotkeys";
+import { cn, formatDateTime, narrowStale, todayISO, useDebounced } from "@/lib/utils";
+import { useCatalogOptions } from "@/modules/products/api";
+import { LineSearch, type LookupItem } from "@/modules/products/line-search";
+import { Slot } from "@/modules/slots";
+import { Button, Spinner } from "@/components/ui/button";
+import { Autocomplete } from "@/components/ui/combobox";
+import { useConfirm } from "@/components/ui/dialog";
+import { AmountInput, Checkbox, Field, Input, QtyInput, RateInput, Textarea, inputClass } from "@/components/ui/input";
+import { Kbd } from "@/components/ui/kbd";
+import { Card, EmptyState, PageHeader } from "@/components/ui/misc";
+import { StatusBadge } from "@/modules/sales/documents";
+import { PURCHASE_SLUGS, purchasePerm, purchaseTypeFromSlug, type PurchaseDocument, type PurchaseLine, type SupplierOption } from "./api";
+
+type Line = PurchaseLine & { key: string };
+let keySeq = 0;
+const newKey = () => `p${++keySeq}`;
+
+interface Header {
+  supplierId: number | null;
+  date: string;
+  dueDate: string | null;
+  supplierReference: string;
+  notes: string;
+  internalNotes: string;
+  applyStamp: boolean;
+  lines: Line[];
+  ext: Record<string, unknown>;
+}
+
+type ValidateResult = PurchaseDocument & { pricesUpdated?: number };
+
+export function PurchaseEditor() {
+  const { id: idParam, type: typeSlug } = useParams();
+  const id = idParam ? Number(idParam) : null;
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const confirm = useConfirm();
+  const { can } = useAuth();
+  const catalog = useCatalogOptions();
+
+  const doc = useQuery({ queryKey: ["/purchases/documents", id], queryFn: () => api.get<PurchaseDocument>(`/purchases/documents/${id}`), enabled: !!id });
+  const type: PurchaseType | null = id ? doc.data?.type ?? null : purchaseTypeFromSlug(typeSlug);
+  const form = useForm<Header>({ supplierId: null, date: todayISO(), dueDate: null, supplierReference: "", notes: "", internalNotes: "", applyStamp: true, lines: [], ext: {} });
+  const { values: v, set, errors } = form;
+  const loadedFor = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!doc.data) return;
+    const k = `${doc.data.id}:${doc.data.status}:${doc.data.total}:${doc.data.lines.length}`;
+    if (loadedFor.current === k) return;
+    loadedFor.current = k;
+    const d = doc.data;
+    form.reset({
+      supplierId: d.supplierId, date: d.date, dueDate: d.dueDate, supplierReference: d.supplierReference ?? "", notes: d.notes ?? "", internalNotes: d.internalNotes ?? "",
+      applyStamp: d.type !== "invoice" || d.stamp > 0, lines: d.lines.map((l) => ({ ...l, key: newKey() })), ext: d.ext ?? {},
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc.data]);
+
+  const supplier = useQuery({ queryKey: ["/purchases/suppliers", v.supplierId], queryFn: () => api.get<SupplierOption>(`/purchases/suppliers/${v.supplierId}`), enabled: !!v.supplierId });
+
+  const status = id ? doc.data?.status : "draft";
+  const editable = !!type && status === "draft" && can(purchasePerm(type, "edit"));
+  const flow = type ? PURCHASE_FLOW[type] : null;
+
+  const totals = useMemo(
+    () => computeDocument(v.lines, { fodecBp: DEFAULT_FODEC_BP, stamp: id && !editable ? doc.data?.stamp : flow?.stamped && v.applyStamp ? DEFAULT_STAMP_MILLIMES : 0 }),
+    [v.lines, v.applyStamp, flow, id, editable, doc.data?.stamp],
+  );
+
+  /* ─────────── persistence ─────────── */
+
+  const payload = () => ({
+    type, supplierId: v.supplierId, date: v.date, dueDate: v.dueDate, supplierReference: v.supplierReference || null,
+    notes: v.notes || null, internalNotes: v.internalNotes || null, applyStamp: v.applyStamp,
+    lines: v.lines.map(({ key: _k, transformed: _t, id: _id, net: _n, ...l }) => l),
+    ext: v.ext,
+  });
+
+  const save = useSave(
+    async (_: void) => {
+      if (!v.supplierId) {
+        form.setErrors({ supplierId: "Choisissez un fournisseur." });
+        throw new Error("Fournisseur requis");
+      }
+      return id ? api.put<PurchaseDocument>(`/purchases/documents/${id}`, payload()) : api.post<PurchaseDocument>("/purchases/documents", payload());
+    },
+    {
+      setErrors: form.setErrors,
+      invalidate: [["/purchases/documents"]],
+      success: id ? "Document enregistré" : "Brouillon créé",
+      onSuccess: (d) => {
+        qc.setQueryData(["/purchases/documents", d.id], d);
+        loadedFor.current = null;
+        if (!id) navigate(`/purchases/${d.id}`, { replace: true });
+      },
+    },
+  );
+
+  const action = useSave(
+    async ({ kind, body }: { kind: "validate" | "cancel" | "duplicate" | "delete" | "convert"; body?: unknown }) => {
+      if (kind === "delete") return api.del<ValidateResult>(`/purchases/documents/${id}`);
+      if (kind === "convert") return api.post<ValidateResult>("/purchases/documents/convert", body);
+      return api.post<ValidateResult>(`/purchases/documents/${id}/${kind}`, body ?? {});
+    },
+    {
+      // receipts change stock levels, costs and supplier prices shown elsewhere
+      invalidate: [["/purchases/documents"], ["/products/lookup"], ["/stock/levels"]],
+      success: (d) => (d && "pricesUpdated" in d && d.pricesUpdated ? `Validé · ${d.pricesUpdated} prix fournisseur mis à jour` : ""),
+      onSuccess: (d) => {
+        loadedFor.current = null;
+        if (d && "id" in d && d.id !== id) navigate(`/purchases/${d.id}`);
+        else if (d && "id" in d) qc.setQueryData(["/purchases/documents", d.id], d);
+        else navigate(type ? `/purchases/t/${PURCHASE_SLUGS[type]}` : "/");
+      },
+    },
+  );
+
+  const validate = async () => {
+    if (!type || !id) return;
+    if (type === "invoice" && !v.supplierReference.trim()) {
+      form.setErrors({ supplierReference: "Saisissez le numéro de la facture du fournisseur." });
+      document.getElementById("supplier-ref")?.focus();
+      return;
+    }
+    const moves = type === "receipt" || type === "credit_note" || type === "invoice";
+    const ok = await confirm({
+      title: `Valider ${type === "order" || type === "invoice" ? "la" : "le"} ${PURCHASE_LABELS[type].one.toLowerCase()} ?`,
+      message: `Un numéro définitif lui sera attribué et le document ne pourra plus être modifié.${moves ? " Le stock et le coût moyen seront mis à jour." : ""}`,
+      confirmLabel: "Valider",
+    });
+    if (!ok) return;
+    if (form.dirty) await save.mutateAsync();
+    action.mutate({ kind: "validate" });
+  };
+
+  const back = async () => {
+    if (form.dirty && editable && !(await confirm({ title: "Quitter sans enregistrer ?", danger: true, confirmLabel: "Quitter" }))) return;
+    navigate(type ? `/purchases/t/${PURCHASE_SLUGS[type]}` : "/");
+  };
+
+  useHotkey(["mod+s"], () => editable && save.mutate(), { inInputs: true });
+  useHotkey("escape", back);
+  useHotkey("mod+p", () => id && window.open(`/purchases/${id}/print`, "_blank"), { inInputs: true });
+  useHotkey("mod+enter", () => document.getElementById("line-search")?.focus(), { inInputs: true, enabled: editable });
+
+  /* ─────────── lines ─────────── */
+
+  const [focusKey, setFocusKey] = useState<string | null>(null);
+  const addItem = (item: LookupItem, qty = 1000) => {
+    const existing = v.lines.find((l) => l.variantId === item.variantId && !l.sourceLineId);
+    if (existing && qty === 1000 && v.lines[v.lines.length - 1]?.key === existing.key) {
+      form.setValues((f) => ({ ...f, lines: f.lines.map((l) => (l.key === existing.key ? { ...l, quantity: l.quantity + 1000 } : l)) }));
+      return;
+    }
+    const p = item.purchase;
+    const line: Line = {
+      key: newKey(), sourceLineId: null, variantId: item.variantId, sku: item.sku, supplierSku: p?.supplierSku ?? null, description: item.label, unit: item.unit,
+      // the supplier's minimum order quantity, when ordering a single unit by default
+      quantity: type === "order" && qty === 1000 && p?.minQty ? Math.max(qty, p.minQty) : qty,
+      unitPrice: p?.unitPrice ?? 0, discountBp: p?.discountBp ?? 0, taxBp: item.taxBp, fodec: item.fodec,
+    };
+    form.setValues((f) => ({ ...f, lines: [...f.lines, line] }));
+    setFocusKey(line.key);
+  };
+  const addFree = (text: string) => {
+    const line: Line = {
+      key: newKey(), sourceLineId: null, variantId: null, sku: null, supplierSku: null, description: text, unit: null, quantity: 1000, unitPrice: 0, discountBp: 0,
+      taxBp: catalog.data?.taxRates.find((t) => t.isDefault)?.rateBp ?? 1900, fodec: false,
+    };
+    form.setValues((f) => ({ ...f, lines: [...f.lines, line] }));
+    setFocusKey(line.key);
+  };
+  const patchLine = (key: string, p: Partial<Line>) => form.setValues((f) => ({ ...f, lines: f.lines.map((l) => (l.key === key ? { ...l, ...p } : l)) }));
+  const removeLine = (key: string) => {
+    const i = v.lines.findIndex((l) => l.key === key);
+    form.setValues((f) => ({ ...f, lines: f.lines.filter((l) => l.key !== key) }));
+    const prev = v.lines[i - 1] ?? v.lines[i + 1];
+    setTimeout(() => (prev ? document.querySelector<HTMLInputElement>(`[data-line="${prev.key}"] [data-col=qty]`)?.focus() : document.getElementById("line-search")?.focus()), 0);
+  };
+  const moveLine = (key: string, dir: -1 | 1) =>
+    form.setValues((f) => {
+      const i = f.lines.findIndex((l) => l.key === key);
+      const j = i + dir;
+      if (j < 0 || j >= f.lines.length) return f;
+      const lines = [...f.lines];
+      [lines[i], lines[j]] = [lines[j], lines[i]];
+      return { ...f, lines };
+    });
+
+  useEffect(() => {
+    if (!focusKey) return;
+    document.querySelector<HTMLInputElement>(`[data-line="${focusKey}"] [data-col=qty]`)?.focus();
+    setFocusKey(null);
+  }, [focusKey, v.lines]);
+
+  /* ─────────── render ─────────── */
+
+  if ((id && doc.isLoading) || !catalog.data) return <div className="flex h-full items-center justify-center text-fg-subtle"><Spinner /></div>;
+  if (!type || (id && doc.isError)) return <EmptyState title="Document introuvable" />;
+  if (!can(purchasePerm(type, "view"))) return <EmptyState title="Accès refusé" />;
+
+  const d = doc.data;
+  const labels = PURCHASE_LABELS[type];
+  const targets = (d?.targets ?? []).filter((t) => can(purchasePerm(t, "edit")));
+  const transformedInto = (l: Line) => Object.entries(l.transformed ?? {}).filter(([, q]) => q);
+  const sup = d && !editable && d.supplier ? d.supplier : supplier.data;
+  const warehouseId = (v.ext.stock as { warehouseId?: number } | undefined)?.warehouseId;
+
+  return (
+    <div className="flex h-full flex-col">
+      <PageHeader
+        title={
+          <span className="flex items-center gap-2.5">
+            <button onClick={back} className="rounded p-0.5 text-fg-subtle hover:bg-hover hover:text-fg" title="Retour (Esc)"><ArrowLeft size={16} /></button>
+            {labels.one}
+            {d?.number ? <span className="font-mono">{d.number}</span> : <span className="font-normal text-fg-muted">{id ? `brouillon #${id}` : "nouveau"}</span>}
+            {d && <StatusBadge status={d.status} />}
+            {form.dirty && editable && <span className="size-1.5 rounded-full bg-warn" title="Modifications non enregistrées" />}
+          </span>
+        }
+        subtitle={d ? `Créé par ${d.createdByName ?? "—"} le ${formatDateTime(d.createdAt)}${d.validatedAt ? ` · validé par ${d.validatedByName ?? "—"} le ${formatDateTime(d.validatedAt)}` : ""}` : undefined}
+        actions={
+          <>
+            {id && <Button variant="ghost" icon={<Printer size={14} />} onClick={() => window.open(`/purchases/${id}/print`, "_blank")} shortcut="mod+p">Imprimer</Button>}
+            {id && (
+              <DropdownMenu.Root>
+                <DropdownMenu.Trigger asChild><Button variant="ghost" icon={<ChevronDown size={14} />}>Plus</Button></DropdownMenu.Trigger>
+                <DropdownMenu.Portal>
+                  <DropdownMenu.Content align="end" sideOffset={4} className="z-50 w-[230px] rounded-lg border border-border bg-panel p-1 shadow-pop animate-pop">
+                    {can(purchasePerm(type, "edit")) && <MenuItem icon={Copy} onSelect={() => action.mutate({ kind: "duplicate" })}>Dupliquer</MenuItem>}
+                    {d?.status === "validated" && can("purchases.documents.cancel") && (
+                      <MenuItem icon={Ban} danger onSelect={async () => {
+                        const reason = await confirm({
+                          title: "Annuler ce document ?",
+                          message: "Le document reste dans l'historique avec le statut « Annulé ». Les mouvements de stock sont contre-passés.",
+                          prompt: { label: "Motif d'annulation", required: true }, danger: true, confirmLabel: "Annuler le document",
+                        });
+                        if (reason) action.mutate({ kind: "cancel", body: { reason } });
+                      }}>Annuler le document</MenuItem>
+                    )}
+                    {d?.status === "draft" && can(purchasePerm(type, "edit")) && (
+                      <MenuItem icon={Trash2} danger onSelect={async () => (await confirm({ title: "Supprimer ce brouillon ?", danger: true, confirmLabel: "Supprimer" })) && action.mutate({ kind: "delete" })}>Supprimer le brouillon</MenuItem>
+                    )}
+                  </DropdownMenu.Content>
+                </DropdownMenu.Portal>
+              </DropdownMenu.Root>
+            )}
+            {targets.length > 0 && (
+              <DropdownMenu.Root>
+                <DropdownMenu.Trigger asChild><Button icon={<Shuffle size={14} />}>Transformer en…</Button></DropdownMenu.Trigger>
+                <DropdownMenu.Portal>
+                  <DropdownMenu.Content align="end" sideOffset={4} className="z-50 w-[220px] rounded-lg border border-border bg-panel p-1 shadow-pop animate-pop">
+                    {targets.map((t) => (
+                      <MenuItem key={t} icon={Shuffle} onSelect={() => action.mutate({ kind: "convert", body: { type: t, sourceIds: [id], date: todayISO() } })}>
+                        {PURCHASE_LABELS[t].one}
+                      </MenuItem>
+                    ))}
+                  </DropdownMenu.Content>
+                </DropdownMenu.Portal>
+              </DropdownMenu.Root>
+            )}
+            {editable && <Button variant={id ? "secondary" : "primary"} loading={save.isPending} onClick={() => save.mutate()} shortcut="mod+s">Enregistrer</Button>}
+            {editable && id && can(purchasePerm(type, "validate")) && (
+              <Button variant="primary" icon={<CheckCircle2 size={14} />} loading={action.isPending} onClick={validate}>Valider</Button>
+            )}
+          </>
+        }
+      />
+
+      <div className="min-h-0 flex-1 overflow-auto">
+        <div className="mx-auto flex max-w-[1240px] flex-col gap-4 px-6 py-5">
+          {d?.status === "cancelled" && (
+            <div className="rounded-lg border border-border bg-subtle px-4 py-3 text-[12.5px] text-fg-muted">
+              <span className="font-medium text-fg">Document annulé.</span> Motif : {d.cancelReason}
+            </div>
+          )}
+          {(d?.sources.length || d?.derived.length) ? (
+            <div className="flex flex-wrap items-center gap-2 text-[12px] text-fg-muted">
+              {d.sources.length > 0 && <span>Origine :</span>}
+              {d.sources.map((s) => <DocChip key={s.id} doc={s} />)}
+              {d.derived.length > 0 && <span className={d.sources.length ? "ml-3" : ""}>Transformé en :</span>}
+              {d.derived.map((s) => <DocChip key={s.id} doc={s} />)}
+            </div>
+          ) : null}
+
+          {/* ─────────── header ─────────── */}
+          <fieldset disabled={!editable} className="grid grid-cols-[1.4fr_1fr] gap-4">
+            <Card title="Fournisseur">
+              <SupplierPicker
+                value={v.supplierId}
+                label={d?.supplier?.name ?? supplier.data?.name}
+                invalid={!!errors.supplierId}
+                onChange={(sid) => set("supplierId", sid)}
+                autoFocus={!id}
+              />
+              {errors.supplierId && <div className="mt-1 text-[11.5px] text-danger">{errors.supplierId}</div>}
+              {sup && (
+                <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-[12px] text-fg-muted">
+                  <span>Code : <span className="font-mono text-fg">{sup.code}</span></span>
+                  <span>MF : <span className="font-mono text-fg">{sup.matriculeFiscal ?? "—"}</span></span>
+                  <span>{sup.city}</span>
+                  {supplier.data && <span>Paiement : {supplier.data.paymentTermsDays ? `${supplier.data.paymentTermsDays} jours` : "comptant"}</span>}
+                </div>
+              )}
+            </Card>
+            <Card title="Document">
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Date" error={errors.date}>
+                  <input type="date" className={inputClass} value={v.date} onChange={(e) => set("date", e.target.value)} />
+                </Field>
+                {flow?.hasDueDate ? (
+                  <Field label={flow.dueDateLabel} hint={type === "invoice" && !v.dueDate ? "Calculée selon le fournisseur" : undefined}>
+                    <input type="date" className={inputClass} value={v.dueDate ?? ""} onChange={(e) => set("dueDate", e.target.value || null)} />
+                  </Field>
+                ) : <div />}
+                <Field label={flow?.supplierRefLabel ?? "Référence"} error={errors.supplierReference}>
+                  <Input id="supplier-ref" className="font-mono" value={v.supplierReference} onChange={(e) => set("supplierReference", e.target.value)} invalid={!!errors.supplierReference} />
+                </Field>
+                {flow?.stamped ? (
+                  <div className="flex items-end pb-1.5">
+                    <Checkbox checked={v.applyStamp} onChange={(b) => set("applyStamp", b)} disabled={!editable} label={`Timbre fiscal (${formatAmount(DEFAULT_STAMP_MILLIMES)} DT)`} />
+                  </div>
+                ) : <div />}
+                <Slot name="purchases.document.header" type={type} status={status ?? "draft"} ext={v.ext} onExt={(ext) => set("ext", ext)} editable={editable} />
+              </div>
+            </Card>
+          </fieldset>
+
+          {/* ─────────── lines ─────────── */}
+          <section className="rounded-lg border border-border bg-panel shadow-soft">
+            <table className="w-full text-[12.5px]">
+              <thead className="text-[11px] uppercase tracking-[0.04em] text-fg-subtle">
+                <tr className="border-b border-border">
+                  <th className="h-9 w-[34px]" />
+                  <th className="w-[150px] px-2 text-left font-medium">Référence</th>
+                  <th className="px-2 text-left font-medium">Désignation</th>
+                  <th className="w-[110px] px-2 text-right font-medium">Qté</th>
+                  <th className="w-[130px] px-2 text-right font-medium">P.U. HT</th>
+                  <th className="w-[84px] px-2 text-right font-medium">Remise</th>
+                  <th className="w-[76px] px-2 text-right font-medium">TVA</th>
+                  <th className="w-[120px] px-2 text-right font-medium">Total HT</th>
+                  <th className="w-[40px]" />
+                </tr>
+              </thead>
+              <tbody>
+                {v.lines.map((l, i) => {
+                  const t = totals.lines[i];
+                  const ro = !editable;
+                  return (
+                    <tr
+                      key={l.key}
+                      data-line={l.key}
+                      className="group border-b border-border/70 focus-within:bg-subtle/60"
+                      onKeyDown={(e) => {
+                        if (ro) return;
+                        if ((e.metaKey || e.ctrlKey) && e.key === "Backspace") { e.preventDefault(); removeLine(l.key); }
+                        else if (e.altKey && e.key === "ArrowUp") { e.preventDefault(); moveLine(l.key, -1); }
+                        else if (e.altKey && e.key === "ArrowDown") { e.preventDefault(); moveLine(l.key, 1); }
+                      }}
+                    >
+                      <td className="pl-2 text-center text-[11px] text-fg-subtle tnum">
+                        <span className="group-hover:hidden">{i + 1}</span>
+                        <GripVertical size={12} className="mx-auto hidden text-fg-subtle group-hover:block" />
+                      </td>
+                      <td className="px-2 py-1.5 font-mono text-[11.5px] text-fg-muted">
+                        {l.sku ?? <span className="font-sans text-fg-subtle">libre</span>}
+                        {l.supplierSku && <div className="text-[10.5px] text-fg-subtle" title="Référence fournisseur">{l.supplierSku}</div>}
+                      </td>
+                      <td className="px-2 py-1.5">
+                        {ro ? (
+                          <div>
+                            {l.description}
+                            {transformedInto(l).length > 0 && (
+                              <div className="mt-0.5 text-[11px] text-fg-subtle">
+                                {transformedInto(l).map(([tt, q]) => `${formatQty(q)} en ${PURCHASE_LABELS[tt as PurchaseType].short.toLowerCase()}`).join(" · ")}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <input className="h-7 w-full rounded border border-transparent bg-transparent px-1.5 outline-none hover:border-border focus:border-fg/50 focus:bg-panel" value={l.description} onChange={(e) => patchLine(l.key, { description: e.target.value })} />
+                        )}
+                      </td>
+                      <td className="px-1 py-1.5">
+                        {ro ? <div className="text-right tnum">{formatQty(l.quantity)} <span className="text-fg-subtle">{l.unit}</span></div> : (
+                          <QtyInput
+                            data-col="qty"
+                            className="h-7"
+                            invalid={!!errors[`lines.${i}.quantity`]}
+                            title={errors[`lines.${i}.quantity`]}
+                            value={l.quantity}
+                            suffix={l.unit ?? undefined}
+                            onValue={(n) => patchLine(l.key, { quantity: n ?? 0 })}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) { e.preventDefault(); document.getElementById("line-search")?.focus(); }
+                            }}
+                          />
+                        )}
+                      </td>
+                      <td className="px-1 py-1.5">
+                        {ro ? <div className="px-1.5 text-right tnum">{formatAmount(l.unitPrice)}</div> : <AmountInput className="h-7" value={l.unitPrice} onValue={(n) => patchLine(l.key, { unitPrice: n ?? 0 })} />}
+                      </td>
+                      <td className="px-1 py-1.5">
+                        {ro ? <div className="px-1.5 text-right tnum text-fg-muted">{l.discountBp ? formatRate(l.discountBp) : ""}</div> : <RateInput className="h-7" value={l.discountBp} onValue={(n) => patchLine(l.key, { discountBp: n ?? 0 })} suffix="%" />}
+                      </td>
+                      <td className="px-1 py-1.5">
+                        {ro ? <div className="px-1.5 text-right tnum text-fg-muted">{formatRate(l.taxBp)}{l.fodec ? <span className="ml-1 text-[10px] text-fg-subtle">+F</span> : null}</div> : (
+                          <select className={cn(inputClass, "h-7 px-1.5 text-right")} value={l.taxBp} onChange={(e) => patchLine(l.key, { taxBp: Number(e.target.value) })}>
+                            {catalog.data.taxRates.map((tr) => <option key={tr.id} value={tr.rateBp}>{formatRate(tr.rateBp)}</option>)}
+                          </select>
+                        )}
+                      </td>
+                      <td className="px-2 py-1.5 text-right font-medium tnum">{formatAmount(t?.net)}</td>
+                      <td className="pr-2 text-center">
+                        {!ro && (
+                          <button tabIndex={-1} onClick={() => removeLine(l.key)} className="rounded p-1 text-fg-subtle opacity-0 hover:bg-hover hover:text-fg group-hover:opacity-100" title="Supprimer (⌘⌫)">
+                            <X size={13} />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            {editable ? (
+              v.supplierId ? (
+                <LineSearch
+                  params={{ supplierId: v.supplierId, warehouseId }}
+                  priceOf={(i) => i.purchase?.unitPrice ?? null}
+                  hintOf={(i) => i.purchase?.supplierSku}
+                  onPick={addItem}
+                  onFree={addFree}
+                />
+              ) : (
+                <div className="p-4 text-center text-[12.5px] text-fg-subtle">Choisissez d'abord le fournisseur pour saisir les lignes à ses conditions.</div>
+              )
+            ) : !v.lines.length ? (
+              <div className="py-8 text-center text-fg-subtle">Aucune ligne</div>
+            ) : null}
+          </section>
+
+          {/* ─────────── footer: notes + totals ─────────── */}
+          <div className="grid grid-cols-[1fr_340px] gap-4">
+            <fieldset disabled={!editable} className="flex flex-col gap-3">
+              <Field label={type === "order" ? "Notes (imprimées sur la commande)" : "Notes"}>
+                <Textarea rows={3} value={v.notes} onChange={(e) => set("notes", e.target.value)} />
+              </Field>
+              <Field label="Notes internes">
+                <Textarea rows={2} value={v.internalNotes} onChange={(e) => set("internalNotes", e.target.value)} />
+              </Field>
+              {editable && (
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11.5px] text-fg-subtle">
+                  <span className="flex items-center gap-1.5"><Kbd>mod+enter</Kbd> ajouter une ligne</span>
+                  <span className="flex items-center gap-1.5"><Kbd>mod+backspace</Kbd> supprimer la ligne</span>
+                  <span className="flex items-center gap-1.5"><Kbd>alt+arrowup</Kbd><Kbd>alt+arrowdown</Kbd> déplacer</span>
+                  <span className="flex items-center gap-1.5"><Kbd>mod+s</Kbd> enregistrer</span>
+                </div>
+              )}
+            </fieldset>
+            <Card bodyClassName="p-0">
+              <div className="flex flex-col gap-1.5 p-4 text-[12.5px]">
+                <TotalRow label="Total brut HT" value={totals.gross} muted />
+                {totals.discount > 0 && <TotalRow label="Remises" value={-totals.discount} muted />}
+                <TotalRow label="Total HT" value={totals.net} strong />
+                {totals.fodec > 0 && <TotalRow label={`FODEC ${formatRate(DEFAULT_FODEC_BP)}`} value={totals.fodec} muted />}
+                {totals.taxGroups.map((g) => (
+                  <TotalRow key={g.rateBp} label={<>TVA {formatRate(g.rateBp)} <span className="text-fg-subtle">sur {formatAmount(g.base)}</span></>} value={g.amount} muted />
+                ))}
+                {totals.stamp > 0 && <TotalRow label="Timbre fiscal" value={totals.stamp} muted />}
+              </div>
+              <div className="flex items-baseline justify-between rounded-b-lg border-t border-border bg-subtle/50 px-4 py-3">
+                <span className="text-[12.5px] font-medium">Total TTC</span>
+                <span className="text-[19px] font-semibold tracking-[-0.02em] tnum">{formatAmount(totals.total)} <span className="text-[12px] font-normal text-fg-muted">DT</span></span>
+              </div>
+            </Card>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function TotalRow({ label, value, muted, strong }: { label: React.ReactNode; value: number; muted?: boolean; strong?: boolean }) {
+  return (
+    <div className={cn("flex items-center justify-between", muted && "text-fg-muted", strong && "font-medium text-fg")}>
+      <span>{label}</span>
+      <span className="tnum">{formatAmount(value)}</span>
+    </div>
+  );
+}
+
+function DocChip({ doc }: { doc: { id: number; type: PurchaseType; number: string | null; status: string } }) {
+  return (
+    <Link to={`/purchases/${doc.id}`} className="inline-flex h-6 items-center gap-1.5 rounded-md border border-border bg-panel px-2 text-[12px] text-fg hover:border-border-strong">
+      {PURCHASE_LABELS[doc.type].short}
+      <span className="font-mono">{doc.number ?? `#${doc.id}`}</span>
+      {doc.status !== "validated" && <span className="text-fg-subtle">· {STATUS_LABELS[doc.status as "draft"]}</span>}
+    </Link>
+  );
+}
+
+function MenuItem({ icon: Icon, children, onSelect, danger }: { icon: typeof Copy; children: React.ReactNode; onSelect: () => void; danger?: boolean }) {
+  return (
+    <DropdownMenu.Item onSelect={onSelect} className={cn("flex h-8 cursor-default items-center gap-2.5 rounded-md px-2 text-[13px] outline-none data-[highlighted]:bg-hover", danger && "text-danger")}>
+      <Icon size={14} className={danger ? "" : "text-fg-subtle"} />
+      {children}
+    </DropdownMenu.Item>
+  );
+}
+
+/* ───────────────────────────── supplier picker ───────────────────────────── */
+
+function SupplierPicker({ value, label, onChange, invalid, autoFocus }: { value: number | null; label?: string; onChange: (id: number) => void; invalid?: boolean; autoFocus?: boolean }) {
+  const [q, setQ] = useState("");
+  const dq = useDebounced(q, 120);
+  const res = useQuery({
+    queryKey: ["/purchases/suppliers", "pick", dq],
+    queryFn: () => api.get<{ items: SupplierOption[] }>("/purchases/suppliers", { q: dq, pageSize: 20 }),
+    placeholderData: (prev) => prev,
+  });
+  const stale = dq !== q || res.isPlaceholderData;
+  const items = narrowStale(res.data?.items ?? [], q, stale, (s) => `${s.code} ${s.name} ${s.city ?? ""} ${s.matriculeFiscal ?? ""}`)
+    .map((s) => ({ value: s.id, label: s.name, hint: s.city ?? undefined, keywords: s.code }));
+  return (
+    <Autocomplete
+      className="h-9 text-[14px]"
+      autoFocus={autoFocus}
+      selectedLabel={value ? label ?? "…" : undefined}
+      selectedValue={value}
+      items={items}
+      query={q}
+      onQuery={setQ}
+      loading={res.isFetching}
+      invalid={invalid}
+      allowClear={false}
+      placeholder="Rechercher un fournisseur (nom, code, ville, matricule…)"
+      emptyLabel="Aucun fournisseur"
+      onSelect={(o) => {
+        if (!o) return;
+        onChange(Number(o.value));
+        setTimeout(() => document.getElementById("line-search")?.focus(), 30);
+      }}
+      renderItem={(o) => (
+        <>
+          <span className="w-[64px] shrink-0 font-mono text-[11.5px] text-fg-subtle">{o.keywords}</span>
+          <span className="truncate">{o.label}</span>
+          <span className="ml-auto truncate pl-3 text-[11.5px] text-fg-subtle">{o.hint}</span>
+        </>
+      )}
+    />
+  );
+}

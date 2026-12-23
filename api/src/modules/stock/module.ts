@@ -13,7 +13,7 @@ import type { ApiModule, AppEnv, AuthUser } from "../types";
 import { stockLevels, stockMovements, stockOperations, warehouses, MOVEMENT_KINDS, type MovementKind } from "./schema";
 import { seedStock, seedStockDemo } from "./seed";
 import {
-  DEFAULT_STOCK_SETTINGS, defaultWarehouseId, loadOperation, OPERATION_LABELS, onSalesDocumentCancelled, onSalesDocumentValidated,
+  DEFAULT_STOCK_SETTINGS, defaultWarehouseId, loadOperation, OPERATION_LABELS, onPurchaseDocumentCancelled, onPurchaseDocumentValidated, onSalesDocumentCancelled, onSalesDocumentValidated,
   reservedFor, reservedQuantities, stockSettings, validateOperation, writeOperation, type OperationType,
 } from "./service";
 import { minQtyInput, operationInput, settingsInput, warehouseInput } from "./validation";
@@ -35,11 +35,13 @@ const canViewOps = (u: AuthUser) => [SK.movements, SK.adjust, SK.counts, SK.vali
 
 /* ───────────────────────────── levels ───────────────────────────── */
 
-const unitCostSql = sql`(
-  select cast(round(ps.purchase_price * (10000 - ps.discount_bp) / 10000.0) as integer)
-  from product_suppliers ps
-  where ps.product_id = v.product_id and (ps.variant_id = v.id or ps.variant_id is null)
-  order by ps.variant_id is null, ps.is_preferred desc, ps.purchase_price asc limit 1)`;
+/** Weighted average cost when known (after a receipt), else the reference supplier cost. */
+const unitCostSql = sql`coalesce(
+  (select sc.avg_cost from stock_costs sc where sc.variant_id = v.id),
+  (select cast(round(ps.purchase_price * (10000 - ps.discount_bp) / 10000.0) as integer)
+   from product_suppliers ps
+   where ps.product_id = v.product_id and (ps.variant_id = v.id or ps.variant_id is null)
+   order by ps.variant_id is null, ps.is_preferred desc, ps.purchase_price asc limit 1))`;
 
 interface LevelRow {
   variantId: number;
@@ -365,6 +367,8 @@ export const stockModule: ApiModule = {
   hooks: {
     "sales.document.validated": (tx, doc, user) => onSalesDocumentValidated(tx, doc, user),
     "sales.document.cancelled": (tx, doc, user) => onSalesDocumentCancelled(tx, doc, user),
+    "purchases.document.validated": (tx, doc, user) => onPurchaseDocumentValidated(tx, doc, user),
+    "purchases.document.cancelled": (tx, doc, user) => onPurchaseDocumentCancelled(tx, doc, user),
     "products.lookup": (variantIds, { query, user }) => {
       const out = new Map<number, Record<string, unknown>>();
       if (!can(user, SK.levels) || !variantIds.length) return out;

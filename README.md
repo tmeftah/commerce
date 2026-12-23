@@ -2,7 +2,8 @@
 
 Modular commercial management app for a Tunisian business: product catalogue (suppliers,
 price lists, variants), sales documents (devis → bon de commande → bon de livraison →
-facture → avoir) and stock (warehouses, movements, transfers, inventories). French UI,
+facture → avoir), stock (warehouses, movements, transfers, inventories) and purchases
+(commande fournisseur → réception → facture fournisseur → avoir, replenishment). French UI,
 keyboard-first, REST API, SQLite, Docker.
 
 ## Quick start
@@ -133,9 +134,44 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
 - Negative stock is allowed by default. When it is disabled, validations that would go below
   zero are refused.
 - Reorder thresholds per article and warehouse, with a "Sous le seuil" view.
-- Valuation uses the current reference purchase cost and needs `products.costs.view`.
-  A weighted average cost (CMP) will come with the Purchases module.
+- **Purchase documents move stock when validated** (with the Purchases module):
+  - a receipt (bon de réception) brings the goods in
+  - a supplier invoice brings in only what no receipt of its chain brought in, if
+    *Paramètres → Stock* allows it
+  - a supplier credit note sends goods back, unless "Retour de marchandise" is unticked
+- **Valuation** uses the weighted average cost (CMP, `stock_costs`), and needs `products.costs.view`.
+  - The CMP is company-wide (all warehouses).
+  - Each receipt updates it at the line's actual cost: net HT after discount, plus FODEC, per unit.
+  - Articles never received fall back to the reference purchase cost.
+  - Cancelling a receipt reverses the quantities but does not recompute the CMP.
 - Only products of type "Article stocké" are tracked; services and consumables are not.
+
+### Purchases
+
+- Same document engine as sales, with the supplier on the other side:
+  - commande fournisseur (`CF`) → bon de réception (`BR`) and/or facture fournisseur (`FF`) → avoir (`AF`)
+  - partial receipts, remaining quantities, merging several orders of one supplier
+  - drafts, validation, cancellation, and the same `ext` JSON for other modules' data
+- **Supplier terms in line entry.** Once the supplier is chosen, line search shows:
+  - that supplier's price, discount and reference for each article (product-wide record, or
+    the variant's own)
+  - an order defaults to the supplier's minimum quantity
+- **Supplier prices.** A validated receipt or invoice writes its price and discount back to the
+  article's supplier record, and adds the supplier to the article if it wasn't one yet.
+  *Paramètres → Achats* can turn this off.
+- **Supplier invoices:**
+  - need the supplier's invoice number before validation
+  - carry the timbre fiscal by default (can be unticked per invoice)
+  - get a due date from the supplier's payment terms
+- **Replenishment.** *État du stock → Réapprovisionner* creates one draft order per supplier.
+  - It covers articles whose projected quantity (on hand − reserved + already on order) is below
+    their threshold in the warehouse.
+  - Each article goes to its preferred supplier, or else the cheapest.
+  - The quantity is the shortfall, raised to the supplier's minimum.
+- **Permissions:**
+  - per type: `purchases.<type>.view|edit|validate`
+  - plus `purchases.documents.cancel` and `purchases.settings.manage`
+  - The *Magasinier* role can view orders and handle receipts.
 
 ## Adding a module
 
@@ -154,15 +190,16 @@ Modules never import each other's internals. They meet through two extension poi
 
 - **API hooks** (`api/src/modules/hooks.ts`). A module emits a hook with `runHook(name, …)`, and
   any enabled module handles it through `ApiModule.hooks`. Current hooks:
-  - `sales.document.validated` and `sales.document.cancelled`: run inside the transaction, so
-    throwing refuses the action
+  - `sales.document.validated|cancelled` and `purchases.document.validated|cancelled`: run
+    inside the transaction, so throwing refuses the action
   - `products.lookup`: adds fields to line-entry search results
-  Stock uses all three.
+  Stock handles the document hooks and adds stock to lookups; purchases adds supplier terms to lookups.
 - **Web slots** (`web/src/modules/slots.tsx`). A screen renders `<Slot name="…" />`, and modules
   contribute components through `WebModule.slots`. Current slots:
-  - `sales.document.header`: stock adds the warehouse picker
+  - `sales.document.header` and `purchases.document.header`: stock adds the warehouse picker
   - `products.editor.aside`: stock adds the stock card
-- Per-module data on a sales document goes in its `ext` JSON, keyed by module id.
+  - `stock.levels.actions`: purchases adds "Réapprovisionner"
+- Per-module data on a sales or purchase document goes in its `ext` JSON, keyed by module id.
 
 A module whose id is not listed in `MODULES` is not mounted, and its nav, routes, permissions,
 hooks and slots disappear. Its tables remain in the database.
@@ -176,6 +213,7 @@ Press `?` in the app for the full list.
 | `Ctrl/⌘ K` | Command palette and global search |
 | `g` then `h p o d l f c u` | Go to dashboard, products, suppliers, devis, livraisons, factures, clients, users |
 | `g` then `s m i` | Go to stock, movements, stock operations |
+| `g` then `a r` | Go to purchase orders, receipts |
 | `/` | Search the current list |
 | `n` | New item |
 | `↑ ↓` or `j k`, `Enter` | Move in lists, open |
@@ -185,7 +223,7 @@ Press `?` in the app for the full list.
 | `Esc` | Close / leave |
 | `Alt 1…5` | Jump to a section of the product form |
 
-In document lines (sales documents and stock operations):
+In document lines (sales and purchase documents, stock operations):
 - Type a reference, a name or scan a barcode, then `Enter`. The results show the available
   stock of the document's warehouse. Scanning the same item again increments its quantity, which
   makes inventory counts a matter of scanning shelf by shelf.
@@ -208,3 +246,6 @@ The API tests (`api/src/api.test.ts`) exercise the real app:
 - cost hiding, server-side price resolution and per-type permissions
 - stock: delivery/invoice/order interplay, reservations, cancellation, credit notes, warehouse
   choice, transfers, full inventory counts, refusing negative stock, ledger consistency
+- purchases: the supplier picker, supplier terms in lookups, order → partial receipt → invoice
+  (each unit received once), CMP and supplier-price updates, the mandatory supplier invoice
+  number, receipt cancellation, credit notes, replenishment and access by role

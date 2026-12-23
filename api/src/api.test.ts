@@ -351,3 +351,132 @@ describe("stock", () => {
     expect(sum).toBe(latest.balance);
   });
 });
+
+describe("purchases", () => {
+  let f1: number;
+  let main: number;
+  let hammer: number;
+
+  const level = async (sku: string) => {
+    const r = await admin.get(`/stock/levels?q=${sku}&warehouseId=${main}`);
+    return r.data.items.find((i: any) => i.sku === sku) as { onHand: number; unitCost: number };
+  };
+  /** The CMP is company-wide: it weighs the quantity held in every warehouse. */
+  const totalOnHand = async (sku: string) => {
+    const whs = (await admin.get("/stock/warehouses")).data.items as { id: number }[];
+    let sum = 0;
+    for (const w of whs) sum += (await admin.get(`/stock/levels?q=${sku}&warehouseId=${w.id}`)).data.items.find((i: any) => i.sku === sku)?.onHand ?? 0;
+    return sum;
+  };
+  const supplierId = async (code: string) => (await admin.get(`/products/suppliers?q=${code}`)).data.items.find((s: any) => s.code === code).id;
+  const validate = async (id: number) => {
+    const r = await admin.post(`/purchases/documents/${id}/validate`);
+    expect(r.status, JSON.stringify(r.data)).toBe(200);
+    return r.data;
+  };
+  const convert = async (id: number, type: string) => {
+    const r = await admin.post("/purchases/documents/convert", { type, sourceIds: [id] });
+    expect(r.status, JSON.stringify(r.data)).toBe(201);
+    return r.data;
+  };
+
+  beforeAll(async () => {
+    f1 = await supplierId("F001");
+    main = (await admin.get("/stock/warehouses/options")).data.find((w: any) => w.isDefault).id;
+    hammer = (await variantId("MART-500")).variantId;
+  });
+
+  it("lists suppliers for the purchase document picker (accent-insensitive)", async () => {
+    const r = await admin.get("/purchases/suppliers?q=medit");
+    expect(r.status).toBe(200);
+    expect(r.data.items.map((s: any) => s.code)).toEqual(["F001"]);
+    expect((await admin.get(`/purchases/suppliers/${f1}`)).data).toMatchObject({ code: "F001", paymentTermsDays: expect.any(Number) });
+  });
+
+  it("offers the supplier's price and reference during line entry", async () => {
+    const r = await admin.get(`/products/lookup?q=MART-500&supplierId=${f1}`);
+    expect(r.data.items[0].purchase).toMatchObject({ unitPrice: 18_500, supplierSku: "STN-51-052" });
+  });
+
+  it("orders, receives partially at a new price, and updates CMP and supplier price", async () => {
+    const before = await level("MART-500");
+    const totalBefore = await totalOnHand("MART-500");
+    const order = await admin.post("/purchases/documents", {
+      type: "order", supplierId: f1, date: "2026-05-02",
+      lines: [{ variantId: hammer, quantity: 10_000, unitPrice: 20_000, discountBp: 0, taxBp: 1900, fodec: false }],
+    });
+    expect(order.status).toBe(201);
+    expect(order.data.lines[0].supplierSku).toBe("STN-51-052");
+    const v = await validate(order.data.id);
+    expect(v.number).toMatch(/^CF26-\d{5}$/);
+    expect((await level("MART-500")).onHand).toBe(before.onHand); // an order moves nothing
+
+    const draft = await convert(order.data.id, "receipt");
+    await admin.put(`/purchases/documents/${draft.id}`, { ...draft, lines: draft.lines.map((l: any) => ({ ...l, quantity: 4_000 })) });
+    const rec = await validate(draft.id);
+    expect(rec.number).toMatch(/^BR26-/);
+    expect(rec.pricesUpdated).toBe(1);
+    const after = await level("MART-500");
+    expect(after.onHand).toBe(before.onHand + 4_000);
+    const onHand = Math.max(0, totalBefore);
+    expect(after.unitCost).toBe(Math.round((onHand * before.unitCost + 4_000 * 20_000) / (onHand + 4_000)));
+    expect((await admin.get(`/products/lookup?q=MART-500&supplierId=${f1}`)).data.items[0].purchase.unitPrice).toBe(20_000);
+
+    // invoiced straight from the order: only the 6 not yet received come in
+    const inv = await convert(order.data.id, "invoice");
+    expect(inv.lines[0].quantity).toBe(10_000);
+    expect((await admin.post(`/purchases/documents/${inv.id}/validate`)).status).toBe(422); // supplier's invoice number required
+    await admin.put(`/purchases/documents/${inv.id}`, { ...inv, supplierReference: "FAC-9981" });
+    const invoice = await validate(inv.id);
+    expect(invoice.stamp).toBe(1_000);
+    expect((await level("MART-500")).onHand).toBe(before.onHand + 10_000);
+
+    // the second delivery of the same order brings nothing more into stock
+    await validate((await convert(order.data.id, "receipt")).id);
+    expect((await level("MART-500")).onHand).toBe(before.onHand + 10_000);
+
+    // a receipt with no document derived from it can be cancelled: its 4 units go back out
+    const cancel = await admin.post(`/purchases/documents/${draft.id}/cancel`, { reason: "erreur" });
+    expect(cancel.status).toBe(200);
+    expect((await level("MART-500")).onHand).toBe(before.onHand + 6_000);
+  });
+
+  it("sends goods back on a supplier credit note", async () => {
+    const before = (await level("MART-500")).onHand;
+    const cn = await admin.post("/purchases/documents", {
+      type: "credit_note", supplierId: f1, date: "2026-05-03",
+      lines: [{ variantId: hammer, quantity: 2_000, unitPrice: 20_000, discountBp: 0, taxBp: 1900, fodec: false }],
+    });
+    await validate(cn.data.id);
+    expect((await level("MART-500")).onHand).toBe(before - 2_000);
+    const r = await admin.get(`/stock/movements?variantId=${hammer}&kind=purchase_return`);
+    expect(r.data.items[0].reference).toMatch(/^AF26-/);
+  });
+
+  it("drafts purchase orders for articles below their threshold", async () => {
+    const paint = (await variantId("PEINT-ACR-BLA")).variantId;
+    const cur = (await level("PEINT-ACR-BLA")).onHand;
+    await admin.put("/stock/levels/min", { variantId: paint, warehouseId: main, minQty: cur + 30_000 });
+    const r = await admin.post("/purchases/replenish", { warehouseId: main, variantIds: [paint] });
+    expect(r.status).toBe(200);
+    expect(r.data.created).toHaveLength(1);
+    const order = (await admin.get(`/purchases/documents/${r.data.created[0].id}`)).data;
+    expect(order.status).toBe("draft");
+    expect(order.supplier.code).toBe("F003");
+    expect(order.lines[0]).toMatchObject({ variantId: paint, quantity: 30_000, supplierSku: "AST-MAT10" });
+
+    // once that order is validated the article is no longer short
+    await validate(order.id);
+    const again = await admin.post("/purchases/replenish", { warehouseId: main, variantIds: [paint] });
+    expect(again.data.created).toHaveLength(0);
+  });
+
+  it("is closed to roles without purchase rights", async () => {
+    const roles = (await admin.get("/core/roles")).data;
+    const role = (roles.items ?? roles).find((r: any) => r.name === "Commercial");
+    await admin.post("/core/users", { username: "nadia", name: "Nadia", roleIds: [role.id], password: "nadia-pass-123" });
+    const nadia = await session("nadia", "nadia-pass-123");
+    expect((await nadia.get("/purchases/documents")).status).toBe(403);
+    expect((await nadia.get(`/products/lookup?q=MART-500&supplierId=${f1}`)).data.items[0].purchase).toBeUndefined();
+  });
+});

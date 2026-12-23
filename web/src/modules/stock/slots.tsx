@@ -45,6 +45,37 @@ export function SalesDocumentStock({ type, ext, onExt, editable }: SlotProps["sa
   );
 }
 
+/** Receiving warehouse of a purchase document (and "sortie du stock" on supplier credit notes). */
+export function PurchaseDocumentStock({ type, ext, onExt, editable }: SlotProps["purchases.document.header"]) {
+  const warehouses = useWarehouses();
+  const settings = useStockSettings();
+  const stock = (ext.stock ?? {}) as StockExt;
+  const relevant = type === "order" || type === "receipt" || type === "credit_note" || (type === "invoice" && settings.data?.supplierInvoiceMovesStock);
+  if (!relevant || !warehouses.data) return null;
+  const single = warehouses.data.length <= 1;
+  const def = warehouses.data.find((w) => w.isDefault);
+  const setStock = (p: StockExt) => onExt({ ...ext, stock: { ...stock, ...p } });
+  const restock = stock.restock !== false;
+
+  return (
+    <>
+      {!single && (
+        <Field label={type === "credit_note" ? "Dépôt de sortie" : "Dépôt de réception"} hint={type === "order" ? "Repris sur la réception" : undefined}>
+          <Select value={stock.warehouseId ?? ""} onChange={(e) => setStock({ warehouseId: Number(e.target.value) || null })} disabled={!editable || (type === "credit_note" && !restock)}>
+            <option value="">{def ? `${def.name} (par défaut)` : "Dépôt par défaut"}</option>
+            {warehouses.data.filter((w) => !w.isDefault).map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+          </Select>
+        </Field>
+      )}
+      {type === "credit_note" && (
+        <div className={cn("flex items-end pb-1.5", single && "col-span-2")}>
+          <Checkbox checked={restock} onChange={(b) => setStock({ restock: b })} disabled={!editable} label="Retour de marchandise" hint="Décochez pour un avoir sans retour physique (remise, erreur de prix)." />
+        </div>
+      )}
+    </>
+  );
+}
+
 interface ProductStock {
   warehouses: { id: number; code: string; name: string }[];
   variants: { variantId: number; sku: string; name: string | null; onHand: number; reserved: number; available: number; byWarehouse: Record<string, { quantity: number; minQty: number | null }> }[];

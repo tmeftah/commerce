@@ -5,6 +5,8 @@ import type { SlotComponents } from "./slots";
 export interface NavItem {
   to: string;
   label: string;
+  /** Name in the command palette when the sidebar label relies on its section (e.g. "Factures" under "Achats"). */
+  paletteLabel?: string;
   icon: LucideIcon;
   /** Sequence shortcut like "g p". */
   shortcut?: string;

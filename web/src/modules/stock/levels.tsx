@@ -11,6 +11,7 @@ import { ListPage, useServerList } from "@/components/list-page";
 import { Button } from "@/components/ui/button";
 import { QtyInput, Select } from "@/components/ui/input";
 import { Badge, Tabs } from "@/components/ui/misc";
+import { Slot } from "@/modules/slots";
 import { useWarehouses, type LevelRow } from "./api";
 
 type Filter = "" | "instock" | "low" | "empty" | "negative";
@@ -46,6 +47,7 @@ export function StockPage() {
       emptyText="Aucun article"
       actions={
         <div className="flex items-center gap-2">
+          <Slot name="stock.levels.actions" warehouseId={warehouseId} />
           {can("stock.adjustments.manage") && <Button icon={<SlidersHorizontal size={13} />} onClick={() => navigate("/stock/operations/new/adjustment")}>Ajustement</Button>}
           {can("stock.counts.manage") && <Button icon={<ClipboardCheck size={13} />} onClick={() => navigate("/stock/operations/new/count")}>Inventaire</Button>}
         </div>

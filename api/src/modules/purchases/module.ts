@@ -1,0 +1,283 @@
+import { and, count, desc, eq, gte, inArray, like, lte, or, sql } from "drizzle-orm";
+import { Hono } from "hono";
+import { z } from "zod";
+import { normalizeSearch, PURCHASE_LABELS, PURCHASE_TYPES, type PurchaseType } from "@app/shared";
+import { can, requirePerm } from "../../core/auth";
+import { audit, setSetting } from "../../core/services";
+import { db, type Tx } from "../../db/client";
+import { conflict, forbidden, notFound } from "../../lib/errors";
+import { body, idParam, localToday, pageQuery, paged, zStr } from "../../lib/http";
+import { runHook, type PurchaseDocumentEvent } from "../hooks";
+import { suppliers } from "../products/schema";
+import type { ApiModule, AppEnv, AuthUser, PermissionDef } from "../types";
+import { replenish } from "./replenish";
+import { purchaseDocuments } from "./schema";
+import { seedPurchasesDemo } from "./seed";
+import { convertPurchases, DEFAULT_PURCHASE_SETTINGS, loadPurchase, purchaseSettings, supplierTerms, validatePurchase, writePurchase } from "./service";
+import { purchaseConvertInput, purchaseInput, purchaseSettingsInput, replenishInput } from "./validation";
+
+type DocAction = "view" | "edit" | "validate";
+export const purchasePerm = (type: PurchaseType, action: DocAction) => `purchases.${type}.${action}`;
+export const PUP = { cancel: "purchases.documents.cancel", settings: "purchases.settings.manage" };
+
+const canDoc = (u: AuthUser, t: PurchaseType, a: DocAction) => can(u, purchasePerm(t, a));
+const assertDoc = (u: AuthUser, t: PurchaseType, a: DocAction) => {
+  if (!canDoc(u, t, a)) throw forbidden(`Permission requise : ${PURCHASE_LABELS[t].many} (${a}).`);
+};
+const viewableTypes = (u: AuthUser) => PURCHASE_TYPES.filter((t) => canDoc(u, t, "view"));
+const docLabel = (t: PurchaseType, number: string | null, id: number) => `${PURCHASE_LABELS[t].one} ${number ?? "brouillon #" + id}`;
+
+function getDoc(id: number) {
+  const d = db.select({ id: purchaseDocuments.id, type: purchaseDocuments.type, status: purchaseDocuments.status, number: purchaseDocuments.number }).from(purchaseDocuments).where(eq(purchaseDocuments.id, id)).get();
+  if (!d) throw notFound("Document introuvable.");
+  return d;
+}
+
+function documentEvent(tx: Tx, id: number): PurchaseDocumentEvent {
+  return tx
+    .select({ id: purchaseDocuments.id, type: purchaseDocuments.type, number: purchaseDocuments.number, date: purchaseDocuments.date, supplierId: purchaseDocuments.supplierId, ext: purchaseDocuments.ext })
+    .from(purchaseDocuments)
+    .where(eq(purchaseDocuments.id, id))
+    .get()!;
+}
+
+/* ───────────────────────────── documents ───────────────────────────── */
+
+const documentsRoutes = new Hono<AppEnv>()
+  .get("/", (c) => {
+    const user = c.get("user");
+    const p = pageQuery(c);
+    const qs = c.req.query();
+    const types = (qs.type ? (qs.type.split(",") as PurchaseType[]) : viewableTypes(user)).filter((t) => canDoc(user, t, "view"));
+    if (!types.length) throw forbidden();
+    const words = normalizeSearch(p.q).split(" ").filter(Boolean);
+    const where = and(
+      inArray(purchaseDocuments.type, types),
+      qs.status ? inArray(purchaseDocuments.status, qs.status.split(",") as ("draft" | "validated" | "cancelled")[]) : undefined,
+      Number(qs.supplierId) ? eq(purchaseDocuments.supplierId, Number(qs.supplierId)) : undefined,
+      qs.from ? gte(purchaseDocuments.date, qs.from) : undefined,
+      qs.to ? lte(purchaseDocuments.date, qs.to) : undefined,
+      ...words.map((w) => or(like(purchaseDocuments.number, `%${w}%`), like(suppliers.search, `%${w}%`), like(purchaseDocuments.supplierReference, `%${w}%`))),
+    );
+    const items = db
+      .select({
+        id: purchaseDocuments.id, type: purchaseDocuments.type, status: purchaseDocuments.status, number: purchaseDocuments.number, date: purchaseDocuments.date,
+        dueDate: purchaseDocuments.dueDate, supplierReference: purchaseDocuments.supplierReference,
+        supplierId: purchaseDocuments.supplierId, supplierName: suppliers.name, supplierCode: suppliers.code,
+        net: purchaseDocuments.net, tax: purchaseDocuments.tax, total: purchaseDocuments.total,
+        derivedCount: sql<number>`(select count(*) from purchase_document_links k join purchase_documents t on t.id = k.target_id where k.source_id = ${purchaseDocuments.id} and t.status <> 'cancelled')`,
+        pendingLines: sql<number>`(select count(*) from purchase_document_lines l where l.document_id = ${purchaseDocuments.id} and not exists (select 1 from purchase_document_lines c join purchase_documents cd on cd.id = c.document_id where c.source_line_id = l.id and cd.status <> 'cancelled' group by cd.type having sum(c.quantity) >= l.quantity))`,
+      })
+      .from(purchaseDocuments)
+      .innerJoin(suppliers, eq(suppliers.id, purchaseDocuments.supplierId))
+      .where(where)
+      .orderBy(desc(purchaseDocuments.date), desc(purchaseDocuments.id))
+      .limit(p.pageSize)
+      .offset(p.offset)
+      .all();
+    const agg = db
+      .select({ n: count(), sum: sql<number>`coalesce(sum(case when ${purchaseDocuments.status} <> 'cancelled' then ${purchaseDocuments.total} else 0 end), 0)` })
+      .from(purchaseDocuments)
+      .innerJoin(suppliers, eq(suppliers.id, purchaseDocuments.supplierId))
+      .where(where)
+      .get()!;
+    return c.json({ ...paged(items, agg.n, p), sum: agg.sum });
+  })
+  .get("/:id", (c) => {
+    const doc = loadPurchase(idParam(c));
+    if (!doc) throw notFound("Document introuvable.");
+    assertDoc(c.get("user"), doc.type, "view");
+    return c.json(doc);
+  })
+  .post("/", async (c) => {
+    const user = c.get("user");
+    const input = await body(c, purchaseInput);
+    assertDoc(user, input.type, "edit");
+    const id = db.transaction((tx) => {
+      const id = writePurchase(tx, input, user.id);
+      audit(user, "create", "purchases.document", id, docLabel(input.type, null, id), undefined, tx);
+      return id;
+    });
+    return c.json(loadPurchase(id), 201);
+  })
+  .put("/:id", async (c) => {
+    const user = c.get("user");
+    const d = getDoc(idParam(c));
+    assertDoc(user, d.type, "edit");
+    const input = await body(c, purchaseInput);
+    db.transaction((tx) => {
+      writePurchase(tx, input, user.id, d.id);
+      audit(user, "update", "purchases.document", d.id, docLabel(d.type, null, d.id), undefined, tx);
+    });
+    return c.json(loadPurchase(d.id));
+  })
+  .delete("/:id", (c) => {
+    const user = c.get("user");
+    const d = getDoc(idParam(c));
+    assertDoc(user, d.type, "edit");
+    if (d.status !== "draft") throw conflict("Seuls les brouillons peuvent être supprimés (annulez un document validé).");
+    db.delete(purchaseDocuments).where(eq(purchaseDocuments.id, d.id)).run();
+    audit(user, "delete", "purchases.document", d.id, docLabel(d.type, null, d.id));
+    return c.json({ ok: true });
+  })
+  .post("/:id/validate", (c) => {
+    const user = c.get("user");
+    const d = getDoc(idParam(c));
+    assertDoc(user, d.type, "validate");
+    const res = db.transaction((tx) => {
+      const r = validatePurchase(tx, d.id, user.id);
+      runHook("purchases.document.validated", tx, documentEvent(tx, d.id), user);
+      audit(user, "validate", "purchases.document", d.id, docLabel(d.type, r.number, d.id), r.pricesUpdated ? { pricesUpdated: r.pricesUpdated } : undefined, tx);
+      return r;
+    });
+    return c.json({ ...loadPurchase(d.id), number: res.number, pricesUpdated: res.pricesUpdated });
+  })
+  .post("/:id/cancel", requirePerm(PUP.cancel), async (c) => {
+    const user = c.get("user");
+    const d = getDoc(idParam(c));
+    assertDoc(user, d.type, "view");
+    const { reason } = await body(c, z.object({ reason: zStr(500) }));
+    if (d.status !== "validated") throw conflict("Seul un document validé peut être annulé (supprimez un brouillon).");
+    const active = db
+      .select({ n: count() })
+      .from(purchaseDocuments)
+      .where(and(sql`${purchaseDocuments.id} in (select target_id from purchase_document_links where source_id = ${d.id})`, sql`${purchaseDocuments.status} <> 'cancelled'`))
+      .get()!.n;
+    if (active) throw conflict("Des documents ont été générés à partir de celui-ci : annulez-les d'abord.");
+    db.transaction((tx) => {
+      tx.update(purchaseDocuments).set({ status: "cancelled", cancelledAt: new Date(), cancelReason: reason }).where(eq(purchaseDocuments.id, d.id)).run();
+      runHook("purchases.document.cancelled", tx, documentEvent(tx, d.id), user);
+      audit(user, "cancel", "purchases.document", d.id, docLabel(d.type, d.number, d.id), { reason }, tx);
+    });
+    return c.json(loadPurchase(d.id));
+  })
+  .post("/convert", async (c) => {
+    const user = c.get("user");
+    const input = await body(c, purchaseConvertInput);
+    assertDoc(user, input.type, "edit");
+    const id = db.transaction((tx) => {
+      const id = convertPurchases(tx, input.sourceIds, input.type, input.date ?? localToday(), user.id);
+      audit(user, "convert", "purchases.document", id, `${PURCHASE_LABELS[input.type].one} depuis ${input.sourceIds.length} document(s)`, { sourceIds: input.sourceIds }, tx);
+      return id;
+    });
+    return c.json(loadPurchase(id), 201);
+  })
+  .post("/:id/duplicate", (c) => {
+    const user = c.get("user");
+    const src = loadPurchase(idParam(c));
+    if (!src) throw notFound();
+    assertDoc(user, src.type, "edit");
+    const id = db.transaction((tx) => {
+      const id = writePurchase(
+        tx,
+        {
+          type: src.type, supplierId: src.supplierId, date: localToday(), dueDate: null, supplierReference: null, notes: src.notes, internalNotes: null,
+          applyStamp: src.type !== "invoice" || src.stamp > 0, ext: src.ext,
+          lines: src.lines.map((l) => ({ sourceLineId: null, variantId: l.variantId, sku: l.sku, supplierSku: l.supplierSku, description: l.description, unit: l.unit, quantity: l.quantity, unitPrice: l.unitPrice, discountBp: l.discountBp, taxBp: l.taxBp, fodec: l.fodec })),
+        },
+        user.id,
+      );
+      audit(user, "duplicate", "purchases.document", id, `depuis ${docLabel(src.type, src.number, src.id)}`, undefined, tx);
+      return id;
+    });
+    return c.json(loadPurchase(id), 201);
+  });
+
+/* ───────────────────────────── module ───────────────────────────── */
+
+const docPermissions: PermissionDef[] = PURCHASE_TYPES.flatMap((t) => {
+  const g = PURCHASE_LABELS[t].many;
+  return [
+    { key: purchasePerm(t, "view"), label: "Consulter", group: g },
+    { key: purchasePerm(t, "edit"), label: "Créer et modifier les brouillons", group: g },
+    { key: purchasePerm(t, "validate"), label: "Valider (numérotation définitive)", group: g },
+  ];
+});
+
+export const purchasesModule: ApiModule = {
+  id: "purchases",
+  name: "Achats",
+  description: "Commandes fournisseurs, réceptions, factures et avoirs fournisseurs, réapprovisionnement.",
+  dependsOn: ["products"],
+  permissions: [
+    ...docPermissions,
+    { key: PUP.cancel, label: "Annuler un document d'achat validé", group: "Contrôle" },
+    { key: PUP.settings, label: "Paramètres des achats (numérotation, mise à jour des prix)", group: "Contrôle" },
+  ],
+  routes: () =>
+    new Hono<AppEnv>()
+      .route("/documents", documentsRoutes)
+      /** Supplier picker for purchase documents (doesn't require the catalogue's supplier permissions). */
+      .get("/suppliers", (c) => {
+        const user = c.get("user");
+        if (!viewableTypes(user).length) throw forbidden();
+        const p = pageQuery(c);
+        const words = normalizeSearch(p.q).split(" ").filter(Boolean);
+        const items = db
+          .select({ id: suppliers.id, code: suppliers.code, name: suppliers.name, city: suppliers.city, matriculeFiscal: suppliers.matriculeFiscal, paymentTermsDays: suppliers.paymentTermsDays })
+          .from(suppliers)
+          .where(and(eq(suppliers.isActive, true), ...words.map((w) => like(suppliers.search, `%${w}%`))))
+          .orderBy(suppliers.name)
+          .limit(p.pageSize)
+          .all();
+        return c.json({ items });
+      })
+      .get("/suppliers/:id", (c) => {
+        if (!viewableTypes(c.get("user")).length) throw forbidden();
+        const s = db
+          .select({ id: suppliers.id, code: suppliers.code, name: suppliers.name, city: suppliers.city, matriculeFiscal: suppliers.matriculeFiscal, paymentTermsDays: suppliers.paymentTermsDays })
+          .from(suppliers)
+          .where(eq(suppliers.id, idParam(c)))
+          .get();
+        if (!s) throw notFound("Fournisseur introuvable.");
+        return c.json(s);
+      })
+      .get("/settings", (c) => c.json(purchaseSettings()))
+      .put("/settings", requirePerm(PUP.settings), async (c) => {
+        const input = await body(c, purchaseSettingsInput);
+        setSetting("purchases", { ...DEFAULT_PURCHASE_SETTINGS, ...input });
+        audit(c.get("user"), "update", "purchases.settings", null);
+        return c.json(purchaseSettings());
+      })
+      /** Draft purchase orders for articles below their reorder threshold. */
+      .post("/replenish", requirePerm(purchasePerm("order", "edit")), async (c) => {
+        const user = c.get("user");
+        const input = await body(c, replenishInput);
+        const res = db.transaction((tx) => {
+          const r = replenish(tx, { warehouseId: input.warehouseId, variantIds: input.variantIds }, user.id);
+          if (r.created.length) audit(user, "replenish", "purchases.document", null, `${r.created.length} commande(s) fournisseur`, r, tx);
+          return r;
+        });
+        return c.json(res);
+      }),
+  search: (database, q, user) => {
+    const types = viewableTypes(user);
+    if (!types.length) return [];
+    const w = `%${q.trim()}%`;
+    const rows = database
+      .select({ id: purchaseDocuments.id, type: purchaseDocuments.type, number: purchaseDocuments.number, ref: purchaseDocuments.supplierReference, supplier: suppliers.name })
+      .from(purchaseDocuments)
+      .innerJoin(suppliers, eq(suppliers.id, purchaseDocuments.supplierId))
+      .where(and(inArray(purchaseDocuments.type, types), or(like(purchaseDocuments.number, w.toUpperCase()), like(purchaseDocuments.supplierReference, w))))
+      .orderBy(desc(purchaseDocuments.id))
+      .limit(5)
+      .all();
+    return rows.map((r) => ({
+      type: "purchase", id: r.id, title: `${PURCHASE_LABELS[r.type].one} ${r.number ?? "brouillon"}`, subtitle: [r.supplier, r.ref].filter(Boolean).join(" · "), url: `/purchases/${r.id}`,
+    }));
+  },
+  seedDemo: seedPurchasesDemo,
+  hooks: {
+    /** Line entry on purchase documents: the chosen supplier's price and reference for each article. */
+    "products.lookup": (variantIds, { query, user }) => {
+      const out = new Map<number, Record<string, unknown>>();
+      const supplierId = Number(query.supplierId);
+      if (!supplierId || !PURCHASE_TYPES.some((t) => canDoc(user, t, "edit"))) return out;
+      for (const v of variantIds) {
+        const t = supplierTerms(db, supplierId, v);
+        out.set(v, { purchase: t ? { unitPrice: t.unitPrice, discountBp: t.discountBp, supplierSku: t.supplierSku, minQty: t.minQty, leadTimeDays: t.leadTimeDays } : null });
+      }
+      return out;
+    },
+  },
+};

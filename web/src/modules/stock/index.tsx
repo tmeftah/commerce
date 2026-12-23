@@ -4,7 +4,7 @@ import { MovementsPage } from "./movements";
 import { OperationEditor } from "./operation-editor";
 import { OperationsPage } from "./operations";
 import { StockSettingsPage } from "./settings";
-import { ProductStockCard, SalesDocumentStock } from "./slots";
+import { ProductStockCard, PurchaseDocumentStock, SalesDocumentStock } from "./slots";
 import { StockPage } from "./levels";
 
 const viewOps = ["stock.movements.view", "stock.adjustments.manage", "stock.counts.manage", "stock.operations.validate"];
@@ -36,6 +36,7 @@ export const stockModule: WebModule = {
   ],
   slots: {
     "sales.document.header": SalesDocumentStock,
+    "purchases.document.header": PurchaseDocumentStock,
     "products.editor.aside": ProductStockCard,
   },
 };
