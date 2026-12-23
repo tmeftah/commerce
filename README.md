@@ -95,6 +95,17 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
   the best supplier cost +%. `resolvePrice` in `api/src/modules/products/service.ts`
   implements this.
 - Purchase costs and suppliers are only returned to users with `products.costs.view`.
+- **Cost price (coût de revient)** is the CMP when the stock module knows it, else the preferred
+  supplier's net price (`unitCosts`, `POST /api/products/costs`). Selling prices are compared
+  with it **HT against HT** (a TTC price is converted with TVA and FODEC):
+  - on the product sheet, each price below cost shows a warning, and so does the block when the
+    price its list computes falls below cost. Until the product is saved, the supplier price is
+    the one typed in the form.
+  - on sales documents, a line whose net HT (after discount) is below quantity × cost is flagged,
+    and the totals show how many lines are below cost and the estimated loss. Credit notes are
+    not checked.
+  These are warnings only: nothing is blocked. Users without `products.costs.view` see none of
+  them.
 
 #### Importing products (CSV or Excel)
 
@@ -156,8 +167,11 @@ Rules:
   the catalogue and the customer's terms, ignoring whatever the client sent.
 - **Changing the price list re-prices the lines.** This happens when the « Liste de prix » field
   changes, or when a new customer brings another list. Each catalogue line gets its price in the new
-  list at its own quantity; free-text lines keep theirs. A toast says how many lines changed and how
-  many articles have no price in that list, and offers « Rétablir les anciens prix ». The editor
+  list at its own quantity; free-text lines keep theirs.
+- **Changing the customer applies their terms** to the catalogue lines already entered: their price
+  list (when it differs) and their discount.
+- In both cases a toast says what changed (prices, discounts, articles without a price in the list)
+  and offers « Rétablir » to put the previous prices and discounts back. The editor
   resolves all lines in one call: `POST /api/products/prices/resolve` with `{priceListId, date,
   items:[{variantId, qty}]}`.
 - Permissions are per type: `sales.<type>.view|edit|validate`.
@@ -279,8 +293,9 @@ Modules never import each other's internals. They meet through two extension poi
   - `sales.document.validated|cancelled` and `purchases.document.validated|cancelled`: run
     inside the transaction, so throwing refuses the action
   - `products.lookup`: adds fields to line-entry search results
+  - `products.costs`: gives the actual unit cost (CMP) of articles
   - `sales.documents.list` and `purchases.documents.list`: add fields to document list rows
-  Stock handles the document hooks and adds stock to lookups; purchases adds supplier terms to lookups;
+  Stock handles the document hooks, adds stock to lookups and gives the CMP; purchases adds supplier terms to lookups;
   payments imputes credit notes, guards cancellations, checks credit limits and adds payment state to lists.
 - **Web slots** (`web/src/modules/slots.tsx`). A screen renders `<Slot name="…" />`, and modules
   contribute components through `WebModule.slots`. Current slots:

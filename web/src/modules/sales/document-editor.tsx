@@ -3,9 +3,10 @@ import { Link, useNavigate, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { DropdownMenu } from "radix-ui";
-import { ArrowLeft, Ban, CheckCircle2, ChevronDown, Copy, GripVertical, Printer, Shuffle, Trash2, X } from "lucide-react";
+import { ArrowLeft, Ban, CheckCircle2, ChevronDown, Copy, GripVertical, Printer, Shuffle, Trash2, TriangleAlert, X } from "lucide-react";
 import {
-  computeDocument, DOCUMENT_FLOW, DOCUMENT_LABELS, formatAmount, formatQty, formatRate, STATUS_LABELS, type DocumentType,
+  computeDocument, describeCost, DOCUMENT_FLOW, DOCUMENT_LABELS, formatAmount, formatQty, formatRate, lossBelowCost, STATUS_LABELS,
+  type DocumentType, type UnitCost,
 } from "@app/shared";
 import { api, type Paged } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -93,37 +94,55 @@ export function DocumentEditor() {
   const defaultPriceList = catalog.data?.priceLists.find((p) => p.isDefault)?.id ?? catalog.data?.priceLists[0]?.id ?? null;
   const effectivePriceList = v.priceListId ?? cust?.priceListId ?? defaultPriceList;
 
-  /* ─────────── re-pricing when the price list changes ─────────── */
+  /* ─────────── price list and customer terms on existing lines ─────────── */
 
   const repriceSeq = useRef(0);
-  /** Gives every catalogue line its price in `listId` (at its own quantity); free lines keep theirs. */
-  const reprice = async (listId: number | null, lines: Line[], date: string) => {
-    const items = lines.filter((l) => l.variantId);
-    if (!listId || !items.length) return;
+  /**
+   * Applies new terms to the catalogue lines already entered (free lines keep theirs):
+   * - `listId`: each line gets its price in that list, at its own quantity;
+   * - `discountBp`: each line gets that discount (the customer's).
+   * A toast tells what changed and can put the previous prices and discounts back.
+   */
+  const applyTerms = async (o: { lines: Line[]; date: string; listId?: number | null; discountBp?: number; customerName?: string }) => {
+    const items = o.lines.filter((l) => l.variantId);
+    if (!items.length || (!o.listId && o.discountBp === undefined)) return;
     const seq = ++repriceSeq.current;
-    let prices: { ht: number | null }[];
-    try {
-      prices = await api.post<{ ht: number | null }[]>("/products/prices/resolve", {
-        priceListId: listId, date, items: items.map((l) => ({ variantId: l.variantId, qty: l.quantity })),
-      });
-    } catch {
-      toast.error("Impossible de recalculer les prix de la nouvelle liste.");
-      return;
+    let prices: { ht: number | null }[] | null = null;
+    if (o.listId) {
+      try {
+        prices = await api.post<{ ht: number | null }[]>("/products/prices/resolve", {
+          priceListId: o.listId, date: o.date, items: items.map((l) => ({ variantId: l.variantId, qty: l.quantity })),
+        });
+      } catch {
+        toast.error("Impossible de recalculer les prix de la nouvelle liste.");
+        if (o.discountBp === undefined) return;
+      }
     }
     if (seq !== repriceSeq.current) return; // a later change won
-    const next = new Map(items.map((l, i) => [l.key, prices[i]?.ht ?? 0]));
-    const before = new Map(items.map((l) => [l.key, l.unitPrice]));
-    const changed = items.filter((l) => next.get(l.key) !== l.unitPrice).length;
-    const missing = prices.filter((p) => p.ht == null).length;
-    form.setValues((f) => ({ ...f, lines: f.lines.map((l) => (next.has(l.key) ? { ...l, unitPrice: next.get(l.key)! } : l)) }));
-    const name = catalog.data?.priceLists.find((p) => p.id === listId)?.name ?? "";
-    toast(changed ? `Prix recalculés : liste « ${name} »` : `Liste « ${name} » : prix inchangés`, {
-      description: [changed && `${changed} ligne(s) modifiée(s)`, missing && `${missing} article(s) sans prix dans cette liste`].filter(Boolean).join(" · ") || undefined,
-      action: changed
-        ? {
-            label: "Rétablir les anciens prix",
-            onClick: () => form.setValues((f) => ({ ...f, lines: f.lines.map((l) => (before.has(l.key) ? { ...l, unitPrice: before.get(l.key)! } : l)) })),
-          }
+    type Terms = { unitPrice: number; discountBp: number };
+    const before = new Map<string, Terms>(items.map((l) => [l.key, { unitPrice: l.unitPrice, discountBp: l.discountBp }]));
+    const after = new Map<string, Terms>(items.map((l, i) => [l.key, { unitPrice: prices ? prices[i]?.ht ?? 0 : l.unitPrice, discountBp: o.discountBp ?? l.discountBp }]));
+    const priceChanged = items.filter((l) => after.get(l.key)!.unitPrice !== l.unitPrice).length;
+    const discountChanged = items.filter((l) => after.get(l.key)!.discountBp !== l.discountBp).length;
+    const missing = prices?.filter((p) => p.ht == null).length ?? 0;
+    const put = (m: Map<string, Terms>) => form.setValues((f) => ({ ...f, lines: f.lines.map((l) => (m.has(l.key) ? { ...l, ...m.get(l.key)! } : l)) }));
+    put(after);
+
+    const listName = catalog.data?.priceLists.find((p) => p.id === o.listId)?.name ?? "";
+    const forCustomer = o.customerName != null;
+    if (forCustomer && !priceChanged && !discountChanged && !missing) return; // nothing to tell
+    const title = forCustomer
+      ? `Conditions client appliquées : ${o.customerName}`
+      : priceChanged ? `Prix recalculés : liste « ${listName} »` : `Liste « ${listName} » : prix inchangés`;
+    const description = [
+      priceChanged && (forCustomer ? `liste « ${listName} » : ${priceChanged} prix modifié(s)` : `${priceChanged} ligne(s) modifiée(s)`),
+      discountChanged && `remise ${formatRate(o.discountBp!)} sur ${discountChanged} ligne(s)`,
+      missing && `${missing} article(s) sans prix dans cette liste`,
+    ].filter(Boolean).join(" · ");
+    toast(title, {
+      description: description ? description.charAt(0).toUpperCase() + description.slice(1) : undefined,
+      action: priceChanged || discountChanged
+        ? { label: "Rétablir", onClick: () => put(before) }
         : undefined,
     });
   };
@@ -131,10 +150,10 @@ export function DocumentEditor() {
   const changePriceList = (listId: number | null) => {
     set("priceListId", listId);
     const next = listId ?? cust?.priceListId ?? defaultPriceList;
-    if (next !== effectivePriceList) void reprice(next, v.lines, v.date);
+    if (next !== effectivePriceList) void applyTerms({ lines: v.lines, date: v.date, listId: next });
   };
 
-  /** A new customer may come with another price list: re-price the lines already there. */
+  /** A new customer brings their terms: their price list (when it differs) and their discount. */
   const changeCustomer = async (cid: number | null) => {
     const prevList = effectivePriceList;
     const lines = v.lines;
@@ -143,7 +162,7 @@ export function DocumentEditor() {
     if (!cid || !lines.some((l) => l.variantId)) return;
     const c = await qc.fetchQuery({ queryKey: ["/sales/customers", cid], queryFn: () => api.get<CustomerDetail>(`/sales/customers/${cid}`) });
     const next = c.priceListId ?? defaultPriceList;
-    if (next !== prevList) void reprice(next, lines, v.date);
+    void applyTerms({ lines, date: v.date, listId: next !== prevList ? next : null, discountBp: c.discountBp, customerName: c.name });
   };
 
   const totals = useMemo(() => {
@@ -153,6 +172,31 @@ export function DocumentEditor() {
       { fodecBp: settings.data?.fodecBp, stamp: id && !editable ? doc.data?.stamp : stamp },
     );
   }, [v.lines, cust, flow, settings.data, id, editable, doc.data?.stamp]);
+
+  /* ─────────── lines sold below cost price ─────────── */
+
+  // Only for users who may see costs; a credit note gives money back, so a loss means nothing there.
+  const checkCosts = can("products.costs.view") && type !== "credit_note";
+  const costIds = useMemo(() => [...new Set(v.lines.map((l) => l.variantId).filter((x): x is number => !!x))].sort((a, b) => a - b), [v.lines]);
+  const costs = useQuery({
+    queryKey: ["/products/costs", costIds.join(",")],
+    queryFn: async () => new Map((await api.post<({ variantId: number } & UnitCost)[]>("/products/costs", { variantIds: costIds })).map((c) => [c.variantId, c])),
+    enabled: checkCosts && costIds.length > 0,
+    placeholderData: (prev) => prev,
+    staleTime: 60_000,
+  });
+  /** Per line: the cost price it falls below and the loss, or null. */
+  const belowCost = useMemo(
+    () =>
+      v.lines.map((l, i) => {
+        const c = checkCosts && l.variantId ? costs.data?.get(l.variantId) : undefined;
+        const loss = c && totals.lines[i] ? lossBelowCost({ quantity: l.quantity, net: totals.lines[i].net }, c.cost) : 0;
+        return c && loss > 0 ? { ...c, loss } : null;
+      }),
+    [v.lines, totals, costs.data, checkCosts],
+  );
+  const lossCount = belowCost.filter(Boolean).length;
+  const lossTotal = belowCost.reduce((s, b) => s + (b?.loss ?? 0), 0);
 
   /* ─────────── persistence ─────────── */
 
@@ -430,6 +474,16 @@ export function DocumentEditor() {
                   const t = totals.lines[i];
                   const ro = !editable;
                   const priceRo = ro || (!canOverride && !!l.variantId);
+                  const bc = belowCost[i];
+                  const warn = bc && (
+                    <span
+                      className="shrink-0 text-warn"
+                      title={`Vendu sous le coût de revient (${describeCost(bc, formatAmount)}) · perte ${formatAmount(bc.loss)} HT`}
+                      aria-label="Vendu sous le coût de revient"
+                    >
+                      <TriangleAlert size={13} />
+                    </span>
+                  );
                   return (
                     <tr
                       key={l.key}
@@ -478,7 +532,11 @@ export function DocumentEditor() {
                         )}
                       </td>
                       <td className="px-1 py-1.5">
-                        {priceRo ? <div className="px-1.5 text-right tnum">{formatAmount(l.unitPrice)}</div> : <AmountInput className="h-7" value={l.unitPrice} onValue={(n) => patchLine(l.key, { unitPrice: n ?? 0 })} />}
+                        {priceRo ? (
+                          <div className="flex items-center justify-end gap-1 px-1.5 tnum">{warn}{formatAmount(l.unitPrice)}</div>
+                        ) : (
+                          <div className="flex items-center gap-1">{warn}<AmountInput className="h-7 min-w-0 flex-1" value={l.unitPrice} onValue={(n) => patchLine(l.key, { unitPrice: n ?? 0 })} /></div>
+                        )}
                       </td>
                       <td className="px-1 py-1.5">
                         {priceRo ? <div className="px-1.5 text-right tnum text-fg-muted">{l.discountBp ? formatRate(l.discountBp) : ""}</div> : <RateInput className="h-7" value={l.discountBp} onValue={(n) => patchLine(l.key, { discountBp: n ?? 0 })} suffix="%" />}
@@ -490,7 +548,7 @@ export function DocumentEditor() {
                           </select>
                         )}
                       </td>
-                      <td className="px-2 py-1.5 text-right font-medium tnum">{formatAmount(t?.net)}</td>
+                      <td className={cn("px-2 py-1.5 text-right font-medium tnum", bc && "text-warn")}>{formatAmount(t?.net)}</td>
                       <td className="pr-2 text-center">
                         {!ro && (
                           <button tabIndex={-1} onClick={() => removeLine(l.key)} className="rounded p-1 text-fg-subtle opacity-0 hover:bg-hover hover:text-fg group-hover:opacity-100" title="Supprimer (⌘⌫)">
@@ -532,6 +590,15 @@ export function DocumentEditor() {
               {id && d && <Slot name="documents.editor.footer" module="sales" documentId={id} type={type} status={d.status} />}
             </div>
             <Card bodyClassName="p-0">
+              {lossCount > 0 && (
+                <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-2.5 text-[12px] text-warn" role="status">
+                  <span className="flex items-center gap-1.5">
+                    <TriangleAlert size={13} />
+                    {lossCount > 1 ? `${lossCount} lignes vendues` : "1 ligne vendue"} sous le coût de revient
+                  </span>
+                  <span className="tnum" title="Perte estimée HT">−{formatAmount(lossTotal)}</span>
+                </div>
+              )}
               <div className="flex flex-col gap-1.5 p-4 text-[12.5px]">
                 <TotalRow label="Total brut HT" value={totals.gross} muted />
                 {totals.discount > 0 && <TotalRow label="Remises" value={-totals.discount} muted />}
