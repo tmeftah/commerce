@@ -154,6 +154,12 @@ Rules:
   derived from it.
 - Without `sales.prices.override`, the server recomputes price, tax and discount from
   the catalogue and the customer's terms, ignoring whatever the client sent.
+- **Changing the price list re-prices the lines.** This happens when the « Liste de prix » field
+  changes, or when a new customer brings another list. Each catalogue line gets its price in the new
+  list at its own quantity; free-text lines keep theirs. A toast says how many lines changed and how
+  many articles have no price in that list, and offers « Rétablir les anciens prix ». The editor
+  resolves all lines in one call: `POST /api/products/prices/resolve` with `{priceListId, date,
+  items:[{variantId, qty}]}`.
 - Permissions are per type: `sales.<type>.view|edit|validate`.
 
 ### Stock
@@ -330,7 +336,8 @@ The API tests (`api/src/api.test.ts`) exercise the real app:
 - variant search
 - the quote → partial delivery → invoice flow with remaining quantities
 - the fiscal stamp
-- cost hiding, server-side price resolution and per-type permissions
+- cost hiding, server-side price resolution (one line, or several in another price list) and
+  per-type permissions
 - product import: dry run with nothing written, line errors (unknown unit, invalid price,
   duplicate reference, missing name), supplier and price import, partial updates, modes,
   variants grouped by model reference, a large file run as a background job readable only by

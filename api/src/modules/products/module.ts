@@ -13,7 +13,7 @@ import {
   attributeValues, attributes, barcodes, brands, categories, priceLists, products, suppliers, taxRates, units, variants,
 } from "./schema";
 import { bestCost, defaultPriceListId, loadProduct, resolvePrice, saveProduct, searchWords } from "./service";
-import { importInput, productInput } from "./validation";
+import { importInput, productInput, resolvePricesInput } from "./validation";
 import { getImportJob, jobView, startImportJob } from "./import";
 import { seedProducts, seedProductsDemo } from "./seed";
 import { runHook } from "../hooks";
@@ -413,6 +413,11 @@ export const productsModule: ApiModule = {
       .route("/lookup", lookupRoutes)
       .route("/suppliers", suppliersRoutes)
       .route("/", catalogRoutes)
+      /** Prices of several lines at once, e.g. to re-price a document when its price list changes. */
+      .post("/prices/resolve", requirePerm(PP.view, "sales.documents.create"), async (c) => {
+        const input = await body(c, resolvePricesInput);
+        return c.json(input.items.map((it) => ({ ...it, ht: resolvePrice(it.variantId, input.priceListId, it.qty, input.date ?? undefined)?.ht ?? null })));
+      })
       .get("/variants/:id/price", requirePerm(PP.view, "sales.documents.create"), (c) => {
         const id = idParam(c);
         const listId = Number(c.req.query("priceListId")) || defaultPriceListId();

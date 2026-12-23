@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { DropdownMenu } from "radix-ui";
 import { ArrowLeft, Ban, CheckCircle2, ChevronDown, Copy, GripVertical, Printer, Shuffle, Trash2, X } from "lucide-react";
 import {
@@ -89,7 +90,61 @@ export function DocumentEditor() {
   const canOverride = can("sales.prices.override");
   const flow = type ? DOCUMENT_FLOW[type] : null;
   const cust = customer.data;
-  const effectivePriceList = v.priceListId ?? cust?.priceListId ?? catalog.data?.priceLists.find((p) => p.isDefault)?.id ?? catalog.data?.priceLists[0]?.id ?? null;
+  const defaultPriceList = catalog.data?.priceLists.find((p) => p.isDefault)?.id ?? catalog.data?.priceLists[0]?.id ?? null;
+  const effectivePriceList = v.priceListId ?? cust?.priceListId ?? defaultPriceList;
+
+  /* ─────────── re-pricing when the price list changes ─────────── */
+
+  const repriceSeq = useRef(0);
+  /** Gives every catalogue line its price in `listId` (at its own quantity); free lines keep theirs. */
+  const reprice = async (listId: number | null, lines: Line[], date: string) => {
+    const items = lines.filter((l) => l.variantId);
+    if (!listId || !items.length) return;
+    const seq = ++repriceSeq.current;
+    let prices: { ht: number | null }[];
+    try {
+      prices = await api.post<{ ht: number | null }[]>("/products/prices/resolve", {
+        priceListId: listId, date, items: items.map((l) => ({ variantId: l.variantId, qty: l.quantity })),
+      });
+    } catch {
+      toast.error("Impossible de recalculer les prix de la nouvelle liste.");
+      return;
+    }
+    if (seq !== repriceSeq.current) return; // a later change won
+    const next = new Map(items.map((l, i) => [l.key, prices[i]?.ht ?? 0]));
+    const before = new Map(items.map((l) => [l.key, l.unitPrice]));
+    const changed = items.filter((l) => next.get(l.key) !== l.unitPrice).length;
+    const missing = prices.filter((p) => p.ht == null).length;
+    form.setValues((f) => ({ ...f, lines: f.lines.map((l) => (next.has(l.key) ? { ...l, unitPrice: next.get(l.key)! } : l)) }));
+    const name = catalog.data?.priceLists.find((p) => p.id === listId)?.name ?? "";
+    toast(changed ? `Prix recalculés : liste « ${name} »` : `Liste « ${name} » : prix inchangés`, {
+      description: [changed && `${changed} ligne(s) modifiée(s)`, missing && `${missing} article(s) sans prix dans cette liste`].filter(Boolean).join(" · ") || undefined,
+      action: changed
+        ? {
+            label: "Rétablir les anciens prix",
+            onClick: () => form.setValues((f) => ({ ...f, lines: f.lines.map((l) => (before.has(l.key) ? { ...l, unitPrice: before.get(l.key)! } : l)) })),
+          }
+        : undefined,
+    });
+  };
+
+  const changePriceList = (listId: number | null) => {
+    set("priceListId", listId);
+    const next = listId ?? cust?.priceListId ?? defaultPriceList;
+    if (next !== effectivePriceList) void reprice(next, v.lines, v.date);
+  };
+
+  /** A new customer may come with another price list: re-price the lines already there. */
+  const changeCustomer = async (cid: number | null) => {
+    const prevList = effectivePriceList;
+    const lines = v.lines;
+    set("customerId", cid);
+    form.setValues((f) => ({ ...f, priceListId: null }));
+    if (!cid || !lines.some((l) => l.variantId)) return;
+    const c = await qc.fetchQuery({ queryKey: ["/sales/customers", cid], queryFn: () => api.get<CustomerDetail>(`/sales/customers/${cid}`) });
+    const next = c.priceListId ?? defaultPriceList;
+    if (next !== prevList) void reprice(next, lines, v.date);
+  };
 
   const totals = useMemo(() => {
     const stamp = flow?.stamped && !cust?.stampExempt ? settings.data?.stampMillimes ?? 1000 : 0;
@@ -305,7 +360,7 @@ export function DocumentEditor() {
                 value={v.customerId}
                 label={d?.customer ? `${d.customer.name}` : cust?.name}
                 invalid={!!errors.customerId}
-                onChange={(cid) => { set("customerId", cid); form.setValues((f) => ({ ...f, priceListId: null })); }}
+                onChange={(cid) => void changeCustomer(cid)}
                 autoFocus={!id}
               />
               {errors.customerId && <div className="mt-1 text-[11.5px] text-danger">{errors.customerId}</div>}
@@ -344,7 +399,7 @@ export function DocumentEditor() {
                   <Input value={v.reference} onChange={(e) => set("reference", e.target.value)} placeholder="N° bon de commande…" />
                 </Field>
                 <Field label="Liste de prix">
-                  <Select value={v.priceListId ?? ""} onChange={(e) => set("priceListId", Number(e.target.value) || null)}>
+                  <Select value={v.priceListId ?? ""} onChange={(e) => changePriceList(Number(e.target.value) || null)}>
                     <option value="">Celle du client</option>
                     {catalog.data.priceLists.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                   </Select>

@@ -203,6 +203,23 @@ describe("permissions", () => {
     expect(res.data.lines[0].taxBp).toBe(1900);
   });
 
+  it("resolves the prices of several lines in another price list at once", async () => {
+    const drill = await variantId("PERC-GSB13");
+    const hammer = await variantId("MART-500");
+    const lists = (await admin.get("/products/options")).data.priceLists as { id: number; code: string }[];
+    const gros = lists.find((l) => l.code === "GRO")!.id;
+    const items = [{ variantId: drill.variantId, qty: 1_000 }, { variantId: hammer.variantId, qty: 5_000 }];
+    const res = await commercial.post("/products/prices/resolve", { priceListId: gros, items });
+    expect(res.status).toBe(200);
+    const one = async (v: number, q: number) => (await admin.get(`/products/variants/${v}/price?priceListId=${gros}&qty=${q}`)).data.ht;
+    expect(res.data).toEqual([
+      { variantId: drill.variantId, qty: 1_000, ht: await one(drill.variantId, 1_000) },
+      { variantId: hammer.variantId, qty: 5_000, ht: await one(hammer.variantId, 5_000) },
+    ]);
+    // the wholesale list (cost + 25 %) differs from the retail one
+    expect(res.data[0].ht).not.toBe((await admin.get(`/products/variants/${drill.variantId}/price?qty=1000`)).data.ht);
+  });
+
   it("forbids document types outside the role", async () => {
     const res = await commercial.post("/sales/documents", { type: "invoice", customerId: await customerId("C0003"), date: "2026-03-11", lines: [] });
     expect(res.status).toBe(403);
