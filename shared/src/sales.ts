@@ -128,3 +128,48 @@ export function computeDocument(lines: LineInput[], opts: ComputeOptions = {}): 
   const stamp = opts.stamp ?? 0;
   return { lines: computed, gross, discount, net, fodec, taxGroups, tax, stamp, total: net + fodec + tax + stamp };
 }
+
+/**
+ * Effective multiplier between HT and TTC, in bp: TVA applies on (HT + FODEC), so a product
+ * subject to FODEC at 1 % and TVA 19 % has TTC = HT × 1.01 × 1.19.
+ */
+export function effectiveTaxBp(taxBp: number, fodec: boolean, fodecBp = DEFAULT_FODEC_BP): number {
+  return fodec ? Math.round(((BP + fodecBp) * (BP + taxBp)) / BP) - BP : taxBp;
+}
+
+/* ───────────────────────────── cost price ───────────────────────────── */
+
+/** Cost price (coût de revient) of an article: weighted average cost, else preferred supplier price. */
+export interface UnitCost {
+  cost: number; // millimes HT per unit
+  source: "cmp" | "supplier";
+}
+
+export const COST_SOURCE_LABELS: Record<UnitCost["source"], string> = { cmp: "CMP", supplier: "prix fournisseur" };
+
+/** "CMP 100,000 HT" */
+export const describeCost = (c: UnitCost, format: (m: number) => string) => `${COST_SOURCE_LABELS[c.source]} ${format(c.cost)} HT`;
+
+/**
+ * Net purchase price from supplier lines, as the server picks it: lines for this variant first,
+ * then the preferred one, then the cheapest; supplier discount deducted.
+ */
+export function supplierNetCost(
+  rows: { supplierId: number | null; variantSku: string | null; purchasePrice: number | null; discountBp: number | null; isPreferred: boolean }[],
+  variantSku: string | null,
+): number | null {
+  const best = rows
+    .filter((r) => r.supplierId && r.purchasePrice != null && (r.variantSku == null || r.variantSku === variantSku))
+    .sort((a, b) => Number(a.variantSku == null) - Number(b.variantSku == null) || Number(b.isPreferred) - Number(a.isPreferred) || a.purchasePrice! - b.purchasePrice!)[0];
+  return best ? roundHalfUp((best.purchasePrice! * (BP - (best.discountBp ?? 0))) / BP) : null;
+}
+
+/**
+ * Loss on a line sold below its cost price: net HT (after discount) compared with quantity × cost.
+ * Returns the loss in millimes, or 0 when the line covers its cost (or the cost is unknown).
+ */
+export function lossBelowCost(line: { quantity: number; net: number }, cost: number | null | undefined): number {
+  if (!cost || cost <= 0 || line.quantity <= 0) return 0;
+  const atCost = roundHalfUp((line.quantity * cost) / QTY_SCALE);
+  return Math.max(0, atCost - line.net);
+}

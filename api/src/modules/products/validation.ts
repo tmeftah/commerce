@@ -75,6 +75,10 @@ export const importInput = z.object({
     .min(1, "Le fichier ne contient aucune ligne."),
 });
 
+export const unitCostsInput = z.object({
+  variantIds: z.array(zInt(1)).max(2000),
+});
+
 export const resolvePricesInput = z.object({
   priceListId: zInt(1),
   date: zOptDate,

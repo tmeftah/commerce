@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, ArchiveRestore, ArrowLeft, Copy, Plus, Sparkles, Star, Trash2, X } from "lucide-react";
-import { formatAmount, formatRate, htFromTtc } from "@app/shared";
+import { Archive, ArchiveRestore, ArrowLeft, Copy, Plus, Sparkles, Star, Trash2, TriangleAlert, X } from "lucide-react";
+import { describeCost, effectiveTaxBp, formatAmount, formatRate, htFromTtc, supplierNetCost, ttcFromHt, type UnitCost } from "@app/shared";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useForm, useSave } from "@/lib/form";
@@ -171,6 +171,27 @@ export function ProductEditor() {
   const unit = o.units.find((u) => u.id === v.unitId);
   const resolved = detail.data && id ? detail.data.resolvedPrices : [];
   const defaultVariantId = detail.data?.variants[0]?.id;
+  const effBp = effectiveTaxBp(tax?.rateBp ?? 0, v.fodec);
+
+  /*
+   * Cost price of each variant, to flag selling prices below it: the CMP when the stock knows it,
+   * else the supplier price as currently typed in the form (so the warnings follow the edits).
+   */
+  const savedVariants = detail.data && id ? detail.data.variants : [];
+  const variantCosts: { id?: number; sku: string; cost: UnitCost | null }[] = !canCosts ? [] : (variantMode
+    ? v.variants.map((x) => ({ id: x.id, sku: x.sku }))
+    : [{ id: id ? defaultVariantId : undefined, sku: v.sku }]
+  ).map((x) => {
+    const cmp = x.id != null ? savedVariants.find((s) => s.id === x.id)?.avgCost : null;
+    const supplier = supplierNetCost(v.suppliers ?? [], variantMode ? x.sku : null);
+    return { ...x, cost: cmp != null ? { cost: cmp, source: "cmp" as const } : supplier != null ? { cost: supplier, source: "supplier" as const } : null };
+  });
+  /** Highest cost among the variants a price applies to (all of them when no variant is chosen). */
+  const costFor = (variantSku: string | null): UnitCost | null =>
+    variantCosts
+      .filter((x) => !variantSku || x.sku === variantSku)
+      .reduce<UnitCost | null>((worst, x) => (x.cost && (!worst || x.cost.cost > worst.cost) ? x.cost : worst), null);
+  const toHt = (price: number, includesTax: boolean) => (includesTax ? htFromTtc(price, effBp) : price);
 
   return (
     <div className="flex h-full flex-col">
@@ -297,7 +318,20 @@ export function ProductEditor() {
                     variants={variantMode ? v.variants : []}
                     unit={unit?.symbol}
                     resolved={resolved.find((r) => r.priceListId === pl.id && r.variantId === defaultVariantId)}
-                    taxBp={tax?.rateBp ?? 0}
+                    effectiveBp={effBp}
+                    belowCost={(p) => {
+                      const c = p.price != null ? costFor(p.variantSku) : null;
+                      return c && toHt(p.price!, pl.pricesIncludeTax) < c.cost ? c : null;
+                    }}
+                    calculatedBelowCost={(() => {
+                      // prices the list computes (no price typed): compared per variant
+                      const r = resolved.find((x) => {
+                        if (x.priceListId !== pl.id || x.source === "explicit") return false;
+                        const c = variantCosts.find((vc) => vc.id === x.variantId)?.cost;
+                        return c && x.ht < c.cost;
+                      });
+                      return r ? variantCosts.find((vc) => vc.id === r.variantId)!.cost : null;
+                    })()}
                     onChange={(i, patch) => form.setValues((f) => ({ ...f, prices: f.prices.map((p, k) => (k === i ? { ...p, ...patch } : p)) }))}
                     onRemove={(i) => form.setValues((f) => ({ ...f, prices: f.prices.filter((_, k) => k !== i) }))}
                     onAdd={() => form.setValues((f) => ({ ...f, prices: [...f.prices, { priceListId: pl.id, variantSku: null, price: null, minQty: 0, validFrom: null, validTo: null }] }))}
@@ -337,7 +371,11 @@ export function ProductEditor() {
                       const r = resolved.find((x) => x.priceListId === pl.id && x.variantId === defaultVariantId);
                       return { label: pl.name, value: r ? <span className="tnum font-medium">{formatAmount(pl.pricesIncludeTax ? r.ttc : r.ht)} <span className="text-[11px] font-normal text-fg-subtle">{pl.pricesIncludeTax ? "TTC" : "HT"}</span></span> : null };
                     }),
-                    { label: "Coût HT", hidden: !canCosts, value: detail.data?.variants[0]?.cost != null ? <span className="tnum">{formatAmount(detail.data.variants[0].cost)}</span> : null },
+                    {
+                      label: "Coût de revient HT",
+                      hidden: !canCosts,
+                      value: variantCosts[0]?.cost ? <span className="tnum">{formatAmount(variantCosts[0].cost.cost)} <span className="text-[11px] text-fg-subtle">{variantCosts[0].cost.source === "cmp" ? "CMP" : "fournisseur"}</span></span> : null,
+                    },
                     { label: "Variantes", value: variantMode ? v.variants.length : "—" },
                     { label: "Fournisseurs", hidden: !canCosts, value: new Set((v.suppliers ?? []).map((s) => s.supplierId)).size || null },
                     { label: "Modifié", hidden: !id, value: <span className="text-fg-muted">{formatDateTime(detail.data?.updatedAt)}</span> },
@@ -523,23 +561,32 @@ function VariantsEditor({ form, options, setForm, errors }: { form: ProductForm;
 /* ───────────────────────────── prices ───────────────────────────── */
 
 function PriceListBlock({
-  pl, options, rows, variants, unit, resolved, taxBp, onChange, onRemove, onAdd,
+  pl, options, rows, variants, unit, resolved, effectiveBp, belowCost, calculatedBelowCost, onChange, onRemove, onAdd,
 }: {
   pl: CatalogOptions["priceLists"][number];
   options: CatalogOptions;
   rows: { p: PriceForm; i: number }[];
   variants: VariantForm[];
   unit?: string;
-  resolved?: { ht: number; ttc: number; source: string };
-  taxBp: number;
+  resolved?: { ht: number; ttc: number; source: string; floored?: boolean };
+  /** HT → TTC multiplier (TVA, with FODEC when the product is subject to it). */
+  effectiveBp: number;
+  /** Cost price a typed price falls below, if it does (null when the cost is unknown or not visible). */
+  belowCost: (p: PriceForm) => UnitCost | null;
+  /** Cost price a price computed by the list's rule falls below, if any. */
+  calculatedBelowCost: UnitCost | null;
   onChange: (i: number, patch: Partial<PriceForm>) => void;
   onRemove: (i: number) => void;
   onAdd: () => void;
 }) {
   const base = pl.baseListId ? options.priceLists.find((x) => x.id === pl.baseListId) : null;
+  const below = rows.map(({ p }) => belowCost(p));
+  const belowCount = below.filter(Boolean).length;
+  const worst = below.reduce<UnitCost | null>((w, c) => (c && (!w || c.cost > w.cost) ? c : w), null);
+  const floor = pl.basis !== "manual" && pl.floorAtCost ? `, jamais sous le coût${pl.floorMarginBp ? ` + ${formatRate(pl.floorMarginBp)}` : ""}` : "";
   const rule =
-    pl.basis === "list" && base ? `Sinon : ${base.name} ${pl.adjustmentBp >= 0 ? "+" : "−"}${formatRate(Math.abs(pl.adjustmentBp))}`
-    : pl.basis === "cost" ? `Sinon : coût d'achat ${pl.adjustmentBp >= 0 ? "+" : "−"}${formatRate(Math.abs(pl.adjustmentBp))}`
+    pl.basis === "list" && base ? `Sinon : ${base.name} ${pl.adjustmentBp >= 0 ? "+" : "−"}${formatRate(Math.abs(pl.adjustmentBp))}${floor}`
+    : pl.basis === "cost" ? `Sinon : coût d'achat ${pl.adjustmentBp >= 0 ? "+" : "−"}${formatRate(Math.abs(pl.adjustmentBp))}${floor}`
     : "Prix manuel uniquement";
   return (
     <div className="rounded-lg border border-border">
@@ -549,7 +596,7 @@ function PriceListBlock({
         <span className="text-[11.5px] text-fg-subtle">{rule}</span>
         <span className="ml-auto text-[12px] text-fg-muted">
           {resolved ? (
-            <>Prix appliqué : <span className="tnum font-medium text-fg">{formatAmount(pl.pricesIncludeTax ? resolved.ttc : resolved.ht)}</span>{resolved.source !== "explicit" && <span className="text-fg-subtle"> (calculé)</span>}</>
+            <>Prix appliqué : <span className="tnum font-medium text-fg">{formatAmount(pl.pricesIncludeTax ? resolved.ttc : resolved.ht)}</span>{resolved.source !== "explicit" && <span className="text-fg-subtle"> ({resolved.floored ? "relevé au prix plancher" : "calculé"})</span>}</>
           ) : null}
         </span>
       </div>
@@ -567,7 +614,7 @@ function PriceListBlock({
             </tr>
           </thead>
           <tbody>
-            {rows.map(({ p, i }) => (
+            {rows.map(({ p, i }, k) => (
               <tr key={i} className="border-t border-border/70">
                 {variants.length > 0 && (
                   <td className="p-1.5 pl-2">
@@ -580,7 +627,15 @@ function PriceListBlock({
                 <td className="p-1.5"><QtyInput className="h-7" value={p.minQty} onValue={(n) => onChange(i, { minQty: n })} suffix={unit} /></td>
                 <td className="p-1.5"><AmountInput autoFocus={p.price == null} className="h-7 font-medium" value={p.price} onValue={(n) => onChange(i, { price: n })} /></td>
                 <td className="p-1.5 text-right tnum text-fg-muted">
-                  {p.price != null ? formatAmount(pl.pricesIncludeTax ? htFromTtc(p.price, taxBp) : Math.round(p.price * (1 + taxBp / 10000))) : ""}
+                  {p.price != null && (
+                    <span
+                      className={cn("inline-flex items-center gap-1", below[k] && "text-warn")}
+                      title={below[k] ? `Prix HT sous le coût de revient (${describeCost(below[k], formatAmount)})` : undefined}
+                    >
+                      {below[k] && <TriangleAlert size={12} aria-label="Sous le coût de revient" />}
+                      {formatAmount(pl.pricesIncludeTax ? htFromTtc(p.price, effectiveBp) : ttcFromHt(p.price, effectiveBp))}
+                    </span>
+                  )}
                 </td>
                 <td className="p-1.5"><input type="date" className={cn(inputClass, "h-7")} value={p.validFrom ?? ""} onChange={(e) => onChange(i, { validFrom: e.target.value || null })} /></td>
                 <td className="p-1.5"><input type="date" className={cn(inputClass, "h-7")} value={p.validTo ?? ""} onChange={(e) => onChange(i, { validTo: e.target.value || null })} /></td>
@@ -590,10 +645,18 @@ function PriceListBlock({
           </tbody>
         </table>
       )}
-      <div className="px-2 py-1.5">
+      <div className="flex items-center gap-3 px-2 py-1.5">
         <Button size="sm" variant="ghost" icon={<Plus size={13} />} onClick={onAdd}>
           {rows.length ? "Ajouter un palier / prix" : "Définir un prix"}
         </Button>
+        {(worst || calculatedBelowCost) && (
+          <span className="ml-auto flex items-center gap-1.5 pr-1 text-[12px] text-warn">
+            <TriangleAlert size={13} />
+            {worst
+              ? `${belowCount > 1 ? `${belowCount} prix` : "Prix"} sous le coût de revient : ${describeCost(worst, formatAmount)}`
+              : `Prix calculé sous le coût de revient : ${describeCost(calculatedBelowCost!, formatAmount)}`}
+          </span>
+        )}
       </div>
     </div>
   );

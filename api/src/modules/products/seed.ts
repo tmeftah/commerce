@@ -35,8 +35,8 @@ export function seedProducts(db: DB) {
   if (isEmpty(db, priceLists)) {
     const detail = db.insert(priceLists).values({ name: "Détail", code: "DET", pricesIncludeTax: true, isDefault: true, position: 0 }).returning().get();
     db.insert(priceLists).values([
-      { name: "Gros", code: "GRO", basis: "cost", adjustmentBp: 2500, position: 1 },
-      { name: "Revendeur", code: "REV", pricesIncludeTax: true, basis: "list", baseListId: detail.id, adjustmentBp: -1000, position: 2 },
+      { name: "Gros", code: "GRO", basis: "cost", adjustmentBp: 2500, floorAtCost: true, position: 1 },
+      { name: "Revendeur", code: "REV", pricesIncludeTax: true, basis: "list", baseListId: detail.id, adjustmentBp: -1000, floorAtCost: true, position: 2 },
     ]).run();
   }
   if (isEmpty(db, attributes)) {

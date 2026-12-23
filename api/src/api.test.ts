@@ -101,6 +101,47 @@ describe("products", () => {
   });
 });
 
+describe("price lists", () => {
+  const detail = async () => ((await admin.get("/products/options")).data.priceLists as { id: number; code: string }[]).find((l) => l.code === "DET")!.id;
+  const price = async (variant: number, list: number) => (await admin.get(`/products/variants/${variant}/price?priceListId=${list}&qty=1000`)).data;
+
+  it("refuses a list on the purchase cost with a negative adjustment", async () => {
+    const res = await admin.post("/products/price-lists", { name: "Liquidation", code: "LIQ", basis: "cost", adjustmentBp: -1_000 });
+    expect(res.status).toBe(422);
+    expect(res.data.error.fields.adjustmentBp).toMatch(/perte/);
+    expect((await admin.post("/products/price-lists", { name: "Au coût", code: "COUT", basis: "cost", adjustmentBp: 0 })).status).toBe(201);
+  });
+
+  it("raises calculated prices to the floor (cost price + minimum margin) unless the floor is off", async () => {
+    const drill = (await variantId("PERC-GSB13")).variantId;
+    const cost = (await admin.post("/products/costs", { variantIds: [drill] })).data[0].cost as number;
+    const base = await detail();
+
+    const floored = await admin.post("/products/price-lists", { name: "Promo plancher", code: "PROMO1", basis: "list", baseListId: base, adjustmentBp: -9_000, floorMarginBp: 500 });
+    expect(floored.status).toBe(201);
+    expect(floored.data.floorAtCost).toBe(true); // on by default for new lists
+    const p = await price(drill, floored.data.id);
+    expect(p).toMatchObject({ source: "list", floored: true, ht: Math.round(cost * 1.05) });
+
+    const open = await admin.post("/products/price-lists", { name: "Promo libre", code: "PROMO2", basis: "list", baseListId: base, adjustmentBp: -9_000, floorAtCost: false });
+    const q = await price(drill, open.data.id);
+    expect(q.floored).toBeUndefined();
+    expect(q.ht).toBeLessThan(cost);
+  });
+
+  it("leaves prices typed by hand alone, even below the floor", async () => {
+    const list = await admin.post("/products/price-lists", { name: "Négocié", code: "NEGO", basis: "list", baseListId: await detail(), adjustmentBp: 0 });
+    const hammer = await variantId("MART-500");
+    const product = (await admin.get(`/products/items/${hammer.productId}`)).data;
+    const res = await admin.put(`/products/items/${hammer.productId}`, {
+      ...product,
+      prices: [...product.prices, { priceListId: list.data.id, variantSku: null, price: 1_000, minQty: 0, validFrom: null, validTo: null }],
+    });
+    expect(res.status, JSON.stringify(res.data)).toBe(200);
+    expect(await price(hammer.variantId, list.data.id)).toMatchObject({ source: "explicit", ht: 1_000 }); // an HT list;
+  });
+});
+
 describe("sales document flow", () => {
   let quote: any;
 
@@ -218,6 +259,11 @@ describe("permissions", () => {
     ]);
     // the wholesale list (cost + 25 %) differs from the retail one
     expect(res.data[0].ht).not.toBe((await admin.get(`/products/variants/${drill.variantId}/price?qty=1000`)).data.ht);
+  });
+
+  it("refuses cost prices without products.costs.view", async () => {
+    const drill = await variantId("PERC-GSB13");
+    expect((await commercial.post("/products/costs", { variantIds: [drill.variantId] })).status).toBe(403);
   });
 
   it("forbids document types outside the role", async () => {
@@ -456,6 +502,29 @@ describe("purchases", () => {
     const cancel = await admin.post(`/purchases/documents/${draft.id}/cancel`, { reason: "erreur" });
     expect(cancel.status).toBe(200);
     expect((await level("MART-500")).onHand).toBe(before.onHand + 6_000);
+  });
+
+  it("gives cost prices: the CMP when stock knows it, else the supplier's net price", async () => {
+    const created = await admin.post("/products/items", {
+      sku: "TEST-COST", name: "Article de test coût", type: "stock",
+      variants: [{ sku: "TEST-COST" }],
+      suppliers: [{ supplierId: f1, purchasePrice: 50_000, discountBp: 1_000, isPreferred: true }],
+    });
+    expect(created.status, JSON.stringify(created.data)).toBe(201);
+    const fresh = created.data.variants[0].id;
+    const service = (await variantId("SRV-POSE")).variantId;
+
+    const r = await admin.post("/products/costs", { variantIds: [hammer, fresh, service] });
+    expect(r.status).toBe(200);
+    const byId = new Map(r.data.map((c: any) => [c.variantId, c]));
+    expect(byId.get(hammer)).toEqual({ variantId: hammer, cost: (await level("MART-500")).unitCost, source: "cmp" });
+    expect(byId.get(fresh)).toEqual({ variantId: fresh, cost: 45_000, source: "supplier" }); // 50,000 − 10 %
+    expect(byId.has(service)).toBe(false); // no supplier, no stock: unknown
+
+    // the product sheet carries the CMP next to the supplier cost
+    const sheet = (await admin.get(`/products/items/${(await variantId("MART-500")).productId}`)).data;
+    expect(sheet.variants[0].avgCost).toBe((await level("MART-500")).unitCost);
+    expect(created.data.variants[0].avgCost).toBeNull();
   });
 
   it("sends goods back on a supplier credit note", async () => {

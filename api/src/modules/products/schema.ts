@@ -87,7 +87,9 @@ export const suppliers = sqliteTable("suppliers", {
  * Price lists: "Détail", "Gros", "Revendeur"...
  *  basis = manual → only explicit prices
  *  basis = list   → fallback: price of base list × (1 + adjustment)
- *  basis = cost   → fallback: preferred supplier cost × (1 + adjustment)
+ *  basis = cost   → fallback: preferred supplier cost × (1 + adjustment), adjustment ≥ 0
+ * With floorAtCost, a calculated price never goes below the cost price (CMP, else supplier
+ * cost) × (1 + floorMarginBp). Prices typed by hand are never changed.
  */
 export const priceLists = sqliteTable("price_lists", {
   id: id(),
@@ -97,6 +99,9 @@ export const priceLists = sqliteTable("price_lists", {
   basis: text("basis", { enum: ["manual", "list", "cost"] }).notNull().default("manual"),
   baseListId: integer("base_list_id").references((): any => priceLists.id, { onDelete: "set null" }),
   adjustmentBp: integer("adjustment_bp").notNull().default(0), // -1000 = -10 %, 3000 = +30 %
+  /** Existing lists keep 0 (prices unchanged); new lists get it from the form, on by default. */
+  floorAtCost: bool("floor_at_cost").notNull().default(false),
+  floorMarginBp: integer("floor_margin_bp").notNull().default(0),
   isDefault: bool("is_default").notNull().default(false),
   isActive: bool("is_active").notNull().default(true),
   position: integer("position").notNull().default(0),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeDocument, computeLine } from "./sales";
+import { computeDocument, computeLine, effectiveTaxBp, lossBelowCost, supplierNetCost } from "./sales";
 import { formatAmount, htFromTtc, parseAmount, parseQty, parseRate } from "./money";
 
 describe("money", () => {
@@ -56,5 +56,32 @@ describe("words", () => {
   it("spells amounts", () => {
     expect(amountToWords(1534779)).toBe("mille cinq cent trente-quatre dinars et sept cent soixante-dix-neuf millimes");
     expect(amountToWords(1000)).toBe("un dinar");
+  });
+});
+
+describe("cost price", () => {
+  const row = (p: Partial<Parameters<typeof supplierNetCost>[0][number]>) => ({ supplierId: 1, variantSku: null, purchasePrice: 10_000, discountBp: 0, isPreferred: false, ...p });
+
+  it("picks the supplier line like the server: variant first, preferred, then cheapest", () => {
+    expect(supplierNetCost([], null)).toBeNull();
+    expect(supplierNetCost([row({ purchasePrice: 12_000 }), row({ purchasePrice: 9_000 })], null)).toBe(9_000);
+    expect(supplierNetCost([row({ purchasePrice: 9_000 }), row({ purchasePrice: 12_000, isPreferred: true })], null)).toBe(12_000);
+    expect(supplierNetCost([row({ isPreferred: true }), row({ variantSku: "A", purchasePrice: 15_000 })], "A")).toBe(15_000);
+    expect(supplierNetCost([row({ variantSku: "B", purchasePrice: 1 })], "A")).toBeNull();
+    expect(supplierNetCost([row({ purchasePrice: 50_000, discountBp: 1_000 })], null)).toBe(45_000);
+    expect(supplierNetCost([row({ supplierId: null })], null)).toBeNull(); // a row still being typed
+  });
+
+  it("measures the loss of a line sold below cost, after discount", () => {
+    // 3 units at 110,000 − 20 % = 264,000 HT against 3 × 100,000
+    const net = computeLine({ quantity: 3_000, unitPrice: 110_000, discountBp: 2_000, taxBp: 1900, fodec: false }).net;
+    expect(lossBelowCost({ quantity: 3_000, net }, 100_000)).toBe(36_000);
+    expect(lossBelowCost({ quantity: 3_000, net }, 80_000)).toBe(0);
+    expect(lossBelowCost({ quantity: 3_000, net }, null)).toBe(0);
+  });
+
+  it("includes FODEC in the HT → TTC multiplier", () => {
+    expect(effectiveTaxBp(1900, false)).toBe(1900);
+    expect(effectiveTaxBp(1900, true)).toBe(2019); // 1.01 × 1.19 = 1.2019
   });
 });

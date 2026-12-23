@@ -146,7 +146,7 @@ export function CatalogSettingsPage() {
             key="price-lists"
             path="/products/price-lists"
             title="Liste de prix"
-            empty={{ name: "", code: "", pricesIncludeTax: false, basis: "manual", baseListId: null, adjustmentBp: 0, isDefault: false, isActive: true, position: 0 }}
+            empty={{ name: "", code: "", pricesIncludeTax: false, basis: "manual", baseListId: null, adjustmentBp: 0, floorAtCost: true, floorMarginBp: 0, isDefault: false, isActive: true, position: 0 }}
             columns={[
               { key: "name", header: "Liste", cell: (r) => <span className="flex items-center gap-2 font-medium">{r.name}{r.isDefault && <Badge>Par défaut</Badge>}</span> },
               { key: "code", header: "Code", width: "100px", cell: (r) => <span className="font-mono text-fg-muted">{r.code}</span> },
@@ -157,7 +157,8 @@ export function CatalogSettingsPage() {
                 cell: (r) => {
                   const base = lists.data?.items.find((l) => l.id === r.baseListId);
                   const adj = `${r.adjustmentBp >= 0 ? "+" : "−"} ${formatRate(Math.abs(r.adjustmentBp))}`;
-                  return <span className="text-fg-muted">{r.basis === "manual" ? "Aucun prix" : r.basis === "cost" ? `Coût d'achat ${adj}` : `${base?.name ?? "?"} ${adj}`}</span>;
+                  const floor = r.basis !== "manual" && r.floorAtCost ? ` · plancher : coût${r.floorMarginBp ? ` + ${formatRate(r.floorMarginBp)}` : ""}` : "";
+                  return <span className="text-fg-muted">{r.basis === "manual" ? "Aucun prix" : r.basis === "cost" ? `Coût d'achat ${adj}` : `${base?.name ?? "?"} ${adj}`}{floor}</span>;
                 },
               },
             ]}
@@ -166,7 +167,9 @@ export function CatalogSettingsPage() {
               { key: "code", label: "Code", type: "text", required: true, upper: true },
               { key: "basis", label: "À défaut de prix saisi", type: "select", span: 2, options: [{ value: "manual", label: "Pas de prix (saisie manuelle uniquement)" }, { value: "list", label: "Calculer depuis une autre liste" }, { value: "cost", label: "Calculer depuis le coût d'achat (fournisseur préféré)" }] },
               { key: "baseListId", label: "Liste de base", type: "select", nullable: true, numeric: true, options: (lists.data?.items ?? []).map((l) => ({ value: l.id, label: l.name })) },
-              { key: "adjustmentBp", label: "Ajustement", type: "rate", hint: "ex. -10 pour une remise, 30 pour une marge de 30 %" },
+              { key: "adjustmentBp", label: "Ajustement", type: "rate", hint: "Sur le coût d'achat : la marge (ex. 30), jamais négative. Sur une autre liste : ex. -10 pour une remise." },
+              { key: "floorAtCost", label: "Ne jamais descendre sous le coût de revient", type: "checkbox", hint: "Un prix calculé plus bas est relevé au coût de revient (CMP, sinon prix fournisseur) + la marge minimum. Les prix saisis à la main ne sont pas modifiés." },
+              { key: "floorMarginBp", label: "Marge minimum", type: "rate", hint: "Ajoutée au coût de revient pour le prix plancher (0 = vendre au coût)" },
               { key: "pricesIncludeTax", label: "Les prix de cette liste sont TTC", type: "checkbox", hint: "Typique pour la vente au détail" },
               { key: "isDefault", label: "Liste par défaut", type: "checkbox", hint: "Utilisée quand le client n'a pas de liste attribuée" },
               { key: "isActive", label: "Active", type: "checkbox" },

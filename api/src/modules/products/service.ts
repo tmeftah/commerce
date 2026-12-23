@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
-import { BP, DEFAULT_FODEC_BP, normalizeSearch, roundHalfUp, htFromTtc, ttcFromHt } from "@app/shared";
+import { BP, effectiveTaxBp, normalizeSearch, roundHalfUp, htFromTtc, ttcFromHt, type UnitCost } from "@app/shared";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import type Database from "better-sqlite3";
 import { db, sqlite, type Tx } from "../../db/client";
@@ -10,6 +10,7 @@ import {
   productSuppliers, products, suppliers, taxRates, variantAttributeValues, variants,
 } from "./schema";
 import type { ProductInput } from "./validation";
+import { runHook } from "../hooks";
 
 export { localToday as today } from "../../lib/http";
 import { localToday as today } from "../../lib/http";
@@ -22,12 +23,11 @@ export interface ResolvedPrice {
   ttc: number;
   taxBp: number;
   source: "explicit" | "list" | "cost";
+  /** The calculated price was raised to the list's floor (cost price + minimum margin). */
+  floored?: boolean;
 }
 
-/**
- * Effective multiplier between HT and TTC, in bp: TVA applies on (HT + FODEC), so a product
- * subject to FODEC at 1 % and TVA 19 % has TTC = HT × 1.01 × 1.19.
- */
+/** TVA rate of a product and its effective HT → TTC multiplier (see effectiveTaxBp). */
 function productTax(tx: Tx, productId: number): { taxBp: number; effectiveBp: number } {
   const r = tx
     .select({ bp: taxRates.rateBp, fodec: products.fodec })
@@ -36,8 +36,7 @@ function productTax(tx: Tx, productId: number): { taxBp: number; effectiveBp: nu
     .where(eq(products.id, productId))
     .get();
   const taxBp = r?.bp ?? 0;
-  const effectiveBp = r?.fodec ? Math.round(((BP + DEFAULT_FODEC_BP) * (BP + taxBp)) / BP) - BP : taxBp;
-  return { taxBp, effectiveBp };
+  return { taxBp, effectiveBp: effectiveTaxBp(taxBp, !!r?.fodec) };
 }
 
 /** Net purchase cost from the best supplier line (variant-specific first, preferred first, then cheapest). */
@@ -50,6 +49,28 @@ export function bestCost(variantId: number, productId: number, tx: Tx = db): num
     .limit(1)
     .get();
   return r ? roundHalfUp((r.price * (BP - r.disc)) / BP) : null;
+}
+
+/**
+ * Cost price (coût de revient) of each variant: the weighted average cost when another module
+ * knows it (stock), else the best supplier line. Variants with neither are left out.
+ */
+export function unitCosts(variantIds: number[], tx: Tx = db): Map<number, UnitCost> {
+  const out = new Map<number, UnitCost>();
+  const ids = [...new Set(variantIds)];
+  if (!ids.length) return out;
+  for (const m of runHook("products.costs", tx, ids)) {
+    for (const [id, cost] of m) if (!out.has(id)) out.set(id, { cost, source: "cmp" });
+  }
+  const rest = ids.filter((id) => !out.has(id));
+  if (rest.length) {
+    const owners = tx.select({ id: variants.id, productId: variants.productId }).from(variants).where(inArray(variants.id, rest)).all();
+    for (const v of owners) {
+      const cost = bestCost(v.id, v.productId, tx);
+      if (cost != null) out.set(v.id, { cost, source: "supplier" });
+    }
+  }
+  return out;
 }
 
 /**
@@ -94,18 +115,23 @@ export function resolvePrice(
   if (explicit) return make(explicit.price, list.pricesIncludeTax, "explicit");
 
   const factor = (n: number) => roundHalfUp((n * (BP + list.adjustmentBp)) / BP);
+  let calculated: ResolvedPrice | null = null;
   if (list.basis === "list" && list.baseListId) {
     const base = resolvePrice(variantId, list.baseListId, qty, date, tx, depth + 1);
     if (!base) return null;
-    return make(factor(list.pricesIncludeTax ? base.ttc : base.ht), list.pricesIncludeTax, "list");
-  }
-  if (list.basis === "cost") {
+    calculated = make(factor(list.pricesIncludeTax ? base.ttc : base.ht), list.pricesIncludeTax, "list");
+  } else if (list.basis === "cost") {
     const cost = bestCost(variantId, v.productId, tx);
     if (cost == null) return null;
     const ht = factor(cost);
-    return make(list.pricesIncludeTax ? ttcFromHt(ht, effectiveBp) : ht, list.pricesIncludeTax, "cost");
+    calculated = make(list.pricesIncludeTax ? ttcFromHt(ht, effectiveBp) : ht, list.pricesIncludeTax, "cost");
   }
-  return null;
+  if (!calculated || !list.floorAtCost) return calculated;
+  // never below the cost price (+ minimum margin): compared HT, as the cost is HT
+  const cost = unitCosts([variantId], tx).get(variantId)?.cost;
+  const floor = cost != null ? roundHalfUp((cost * (BP + list.floorMarginBp)) / BP) : null;
+  if (floor == null || calculated.ht >= floor) return calculated;
+  return { ...calculated, ht: floor, ttc: ttcFromHt(floor, effectiveBp), floored: true };
 }
 
 export function defaultPriceListId(tx: Tx = db): number | null {
@@ -223,6 +249,7 @@ export function loadProduct(id: number, opts: { costs: boolean }) {
   // resolved prices of every variant in every active list, for the overview
   const lists = db.select({ id: priceLists.id }).from(priceLists).where(eq(priceLists.isActive, true)).all();
   const resolved = vs.flatMap((v) => lists.map((l) => ({ variantId: v.id, ...resolvePrice(v.id, l.id) })).filter((r) => r.ht != null));
+  const actual = opts.costs ? unitCosts(vs.map((v) => v.id)) : null;
 
   return {
     ...p,
@@ -233,6 +260,8 @@ export function loadProduct(id: number, opts: { costs: boolean }) {
       values: vals.filter((x) => x.variantId === v.id).map((x) => ({ attributeId: x.attributeId, valueId: x.valueId, value: x.value })),
       barcodes: codes.filter((b) => b.variantId === v.id).map((b) => ({ code: b.code, kind: b.kind })),
       cost: opts.costs ? bestCost(v.id, id) : undefined,
+      /** Weighted average cost (CMP) when the stock module knows it. */
+      avgCost: actual ? (actual.get(v.id)?.source === "cmp" ? actual.get(v.id)!.cost : null) : undefined,
     })),
     prices,
     suppliers: sups,

@@ -10,6 +10,8 @@ export interface Attribute { id: number; name: string; position: number; values:
 export interface PriceList {
   id: number; name: string; code: string; pricesIncludeTax: boolean; basis: "manual" | "list" | "cost";
   baseListId: number | null; adjustmentBp: number; isDefault: boolean; isActive: boolean; position: number;
+  /** Calculated prices never go below cost price × (1 + floorMarginBp). */
+  floorAtCost: boolean; floorMarginBp: number;
 }
 export interface SupplierLite { id: number; code: string; name: string }
 
@@ -47,6 +49,8 @@ export interface VariantForm {
   valueIds: number[];
   barcodes: { code: string; kind: string }[];
   cost?: number | null;
+  /** Weighted average cost (CMP), read only. */
+  avgCost?: number | null;
 }
 export interface PriceForm {
   priceListId: number;
@@ -95,5 +99,5 @@ export interface ProductDetail extends ProductForm {
   hasVariants: boolean;
   updatedAt: string;
   createdAt: string;
-  resolvedPrices: { variantId: number; priceListId: number; ht: number; ttc: number; taxBp: number; source: string }[];
+  resolvedPrices: { variantId: number; priceListId: number; ht: number; ttc: number; taxBp: number; source: string; floored?: boolean }[];
 }

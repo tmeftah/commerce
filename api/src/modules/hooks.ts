@@ -54,6 +54,11 @@ export interface HookMap {
    * `query` is the lookup's query string, so handlers can read their own parameters (warehouseId…).
    */
   "products.lookup": (variantIds: number[], ctx: { query: Record<string, string | undefined>; user: AuthUser }) => Map<number, Record<string, unknown>>;
+  /**
+   * Actual unit cost HT (millimes) per variant id, e.g. the stock module's weighted average cost (CMP).
+   * Variants left out fall back to the preferred supplier's net price.
+   */
+  "products.costs": (tx: Tx, variantIds: number[]) => Map<number, number>;
 }
 
 export type HookHandlers = { [K in keyof HookMap]?: HookMap[K] };

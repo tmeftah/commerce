@@ -12,8 +12,8 @@ import type { ApiModule, AppEnv } from "../types";
 import {
   attributeValues, attributes, barcodes, brands, categories, priceLists, products, suppliers, taxRates, units, variants,
 } from "./schema";
-import { bestCost, defaultPriceListId, loadProduct, resolvePrice, saveProduct, searchWords } from "./service";
-import { importInput, productInput, resolvePricesInput } from "./validation";
+import { bestCost, defaultPriceListId, loadProduct, resolvePrice, saveProduct, searchWords, unitCosts } from "./service";
+import { importInput, productInput, resolvePricesInput, unitCostsInput } from "./validation";
 import { getImportJob, jobView, startImportJob } from "./import";
 import { seedProducts, seedProductsDemo } from "./seed";
 import { runHook } from "../hooks";
@@ -273,11 +273,17 @@ const priceListInput = z
     basis: z.enum(["manual", "list", "cost"]).default("manual"),
     baseListId: zOptId,
     adjustmentBp: z.number().int().min(-10000).max(100000).default(0),
+    floorAtCost: z.boolean().default(true),
+    floorMarginBp: z.number().int().min(0).max(100000).default(0),
     isDefault: z.boolean().default(false),
     isActive: z.boolean().default(true),
     position: zInt().default(0),
   })
-  .refine((v) => v.basis !== "list" || v.baseListId, { message: "Choisissez la liste de base.", path: ["baseListId"] });
+  .refine((v) => v.basis !== "list" || v.baseListId, { message: "Choisissez la liste de base.", path: ["baseListId"] })
+  .refine((v) => v.basis !== "cost" || v.adjustmentBp >= 0, {
+    message: "Sur le coût d'achat, l'ajustement ne peut pas être négatif : tous les articles seraient vendus à perte.",
+    path: ["adjustmentBp"],
+  });
 
 /** Ensures only one row carries isDefault. */
 const singleDefault = (table: typeof taxRates | typeof priceLists) => (tx: any, id: number, input: { isDefault: boolean }) => {
@@ -417,6 +423,12 @@ export const productsModule: ApiModule = {
       .post("/prices/resolve", requirePerm(PP.view, "sales.documents.create"), async (c) => {
         const input = await body(c, resolvePricesInput);
         return c.json(input.items.map((it) => ({ ...it, ht: resolvePrice(it.variantId, input.priceListId, it.qty, input.date ?? undefined)?.ht ?? null })));
+      })
+      /** Cost price of several articles (CMP, else supplier price), e.g. to flag sales lines sold below cost. */
+      .post("/costs", requirePerm(PP.costs), async (c) => {
+        const input = await body(c, unitCostsInput);
+        const costs = unitCosts(input.variantIds);
+        return c.json([...costs].map(([variantId, x]) => ({ variantId, ...x })));
       })
       .get("/variants/:id/price", requirePerm(PP.view, "sales.documents.create"), (c) => {
         const id = idParam(c);

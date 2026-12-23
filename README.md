@@ -94,6 +94,12 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
 - When a list has no explicit price, it derives one, either from another list ±% or from
   the best supplier cost +%. `resolvePrice` in `api/src/modules/products/service.ts`
   implements this.
+  - A list based on the purchase cost cannot have a negative adjustment: it would sell
+    everything at a loss.
+  - **Floor price.** With « Ne jamais descendre sous le coût de revient », a calculated price
+    below cost price × (1 + minimum margin) is raised to that floor (`floored: true` in the
+    resolved price). Prices typed by hand are never changed. New lists have the floor on; lists
+    that existed before migration `0005` keep it off, so their prices did not change.
 - Purchase costs and suppliers are only returned to users with `products.costs.view`.
 - **Cost price (coût de revient)** is the CMP when the stock module knows it, else the preferred
   supplier's net price (`unitCosts`, `POST /api/products/costs`). Selling prices are compared

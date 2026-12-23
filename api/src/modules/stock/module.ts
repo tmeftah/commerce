@@ -10,7 +10,7 @@ import { conflict, forbidden, notFound, validationError } from "../../lib/errors
 import { body, idParam, pageQuery, paged } from "../../lib/http";
 import { products, units, variants } from "../products/schema";
 import type { ApiModule, AppEnv, AuthUser } from "../types";
-import { stockLevels, stockMovements, stockOperations, warehouses, MOVEMENT_KINDS, type MovementKind } from "./schema";
+import { stockCosts, stockLevels, stockMovements, stockOperations, warehouses, MOVEMENT_KINDS, type MovementKind } from "./schema";
 import { seedStock, seedStockDemo } from "./seed";
 import {
   DEFAULT_STOCK_SETTINGS, defaultWarehouseId, loadOperation, OPERATION_LABELS, onPurchaseDocumentCancelled, onPurchaseDocumentValidated, onSalesDocumentCancelled, onSalesDocumentValidated,
@@ -369,6 +369,11 @@ export const stockModule: ApiModule = {
     "sales.document.cancelled": (tx, doc, user) => onSalesDocumentCancelled(tx, doc, user),
     "purchases.document.validated": (tx, doc, user) => onPurchaseDocumentValidated(tx, doc, user),
     "purchases.document.cancelled": (tx, doc, user) => onPurchaseDocumentCancelled(tx, doc, user),
+    "products.costs": (tx, variantIds) => {
+      if (!variantIds.length) return new Map();
+      const rows = tx.select({ id: stockCosts.variantId, cost: stockCosts.avgCost }).from(stockCosts).where(inArray(stockCosts.variantId, variantIds)).all();
+      return new Map(rows.map((r) => [r.id, r.cost]));
+    },
     "products.lookup": (variantIds, { query, user }) => {
       const out = new Map<number, Record<string, unknown>>();
       if (!can(user, SK.levels) || !variantIds.length) return out;
