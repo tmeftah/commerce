@@ -75,7 +75,7 @@ export function Tabs<T extends string>({ value, onChange, tabs, className }: { v
             )}
           >
             {t.label}
-            {t.count != null && <span className="tnum rounded bg-subtle px-1 text-[10.5px] text-fg-subtle">{t.count}</span>}
+            {t.count != null && <span className="tnum rounded bg-subtle px-1 text-[10.5px] text-fg-subtle">{t.count.toLocaleString("fr-FR")}</span>}
           </button>
         ))}
     </div>

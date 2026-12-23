@@ -13,7 +13,8 @@ import {
   attributeValues, attributes, barcodes, brands, categories, priceLists, products, suppliers, taxRates, units, variants,
 } from "./schema";
 import { bestCost, defaultPriceListId, loadProduct, resolvePrice, saveProduct, searchWords } from "./service";
-import { productInput } from "./validation";
+import { importInput, productInput } from "./validation";
+import { getImportJob, jobView, startImportJob } from "./import";
 import { seedProducts, seedProductsDemo } from "./seed";
 import { runHook } from "../hooks";
 
@@ -384,6 +385,31 @@ export const productsModule: ApiModule = {
   routes: () =>
     new Hono<AppEnv>()
       .route("/items", itemsRoutes)
+      /**
+       * CSV / Excel import, run in the background a slice at a time. Answers with the job once it
+       * is done, or after a short wait with its progress: then poll GET /import/:id.
+       * `dryRun` performs the import on a throwaway copy of the database (exact preview).
+       */
+      .post("/import", requirePerm(PP.create, PP.edit), async (c) => {
+        const user = c.get("user");
+        const input = await body(c, importInput);
+        const rights = {
+          create: can(user, PP.create), edit: can(user, PP.edit), prices: can(user, PP.prices), costs: can(user, PP.costs),
+          catalog: can(user, PP.catalog), suppliers: can(user, PP.suppliersManage),
+        };
+        const job = startImportJob(user.id, input.rows, input.options, rights, (result) => {
+          if (!input.options.dryRun && (result.summary.create || result.summary.update)) {
+            audit(user, "import", "products.item", null, `Import : ${result.summary.create} créé(s), ${result.summary.update} mis à jour`, { file: input.fileName, summary: result.summary, created: result.created });
+          }
+        });
+        await Promise.race([job.finished, new Promise((r) => setTimeout(r, 1500))]);
+        return c.json(jobView(job));
+      })
+      .get("/import/:job", requirePerm(PP.create, PP.edit), (c) => {
+        const job = getImportJob(c.req.param("job"), c.get("user").id);
+        if (!job) throw notFound("Import introuvable ou expiré.");
+        return c.json(jobView(job));
+      })
       .route("/lookup", lookupRoutes)
       .route("/suppliers", suppliersRoutes)
       .route("/", catalogRoutes)

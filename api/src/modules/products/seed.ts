@@ -10,7 +10,7 @@ const isEmpty = (db: DB, table: any) => db.select({ n: count() }).from(table).ge
 export function seedProducts(db: DB) {
   // backfill search text for rows created before a search column existed (idempotent)
   const stale = db.selectDistinct({ id: variants.productId }).from(variants).where(eq(variants.search, "")).all();
-  if (stale.length) db.transaction((tx) => stale.forEach((r) => rebuildProductSearch(r.id, tx)));
+  if (stale.length) db.transaction(() => stale.forEach((r) => rebuildProductSearch(r.id)));
 
   if (isEmpty(db, taxRates)) {
     db.insert(taxRates).values([

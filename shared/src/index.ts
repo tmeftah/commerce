@@ -4,3 +4,4 @@ export * from "./text";
 export * from "./words";
 export * from "./purchases";
 export * from "./payments";
+export * from "./product-import";

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { IMPORT_MODES } from "@app/shared";
 import { zId, zInt, zOptDate, zOptId, zOptStr, zStr } from "../../lib/http";
 
 const sku = zStr(64).transform((s) => s.toUpperCase().replace(/\s+/g, "-"));
@@ -64,3 +65,12 @@ export const productInput = z.object({
 });
 
 export type ProductInput = z.infer<typeof productInput>;
+
+const cell = z.union([z.string().max(5000), z.number(), z.boolean(), z.null()]);
+export const importInput = z.object({
+  fileName: z.string().max(255).nullish(),
+  options: z.object({ mode: z.enum(IMPORT_MODES), createMissing: z.boolean(), dryRun: z.boolean() }),
+  rows: z
+    .array(z.object({ line: z.number().int().min(1), values: z.record(z.string().max(120), cell) }))
+    .min(1, "Le fichier ne contient aucune ligne."),
+});

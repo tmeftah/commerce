@@ -1,7 +1,9 @@
 import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { BP, DEFAULT_FODEC_BP, normalizeSearch, roundHalfUp, htFromTtc, ttcFromHt } from "@app/shared";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
-import { db, type Tx } from "../../db/client";
+import type Database from "better-sqlite3";
+import { db, sqlite, type Tx } from "../../db/client";
+import { raw } from "../../db/raw";
 import { conflict, validationError } from "../../lib/errors";
 import {
   attributeValues, attributes, barcodes, brands, categories, priceLists, productAttributes, productPrices,
@@ -119,48 +121,43 @@ export function defaultPriceListId(tx: Tx = db): number | null {
 
 /* ───────────────────────────── search text ───────────────────────────── */
 
-export function rebuildProductSearch(productId: number, tx: Tx = db) {
-  const p = tx
-    .select({ sku: products.sku, name: products.name, tags: products.tags, brand: brands.name, category: categories.name })
-    .from(products)
-    .leftJoin(brands, eq(brands.id, products.brandId))
-    .leftJoin(categories, eq(categories.id, products.categoryId))
-    .where(eq(products.id, productId))
-    .get();
+/**
+ * Rewrites the normalized search text of a product and of each of its variants. Plain SQL on the
+ * connection (inside whatever transaction is open on it): imports call this for every product.
+ */
+export function rebuildProductSearch(productId: number, conn: Database.Database = sqlite) {
+  const q = raw(conn);
+  const p = q.get<{ sku: string; name: string; tags: string | null; brand: string | null; category: string | null }>(
+    `select p.sku, p.name, p.tags, b.name as brand, c.name as category from products p
+     left join brands b on b.id = p.brand_id left join categories c on c.id = p.category_id where p.id = ?`,
+    productId,
+  );
   if (!p) return;
-  const vs = tx.select({ id: variants.id, sku: variants.sku, name: variants.name }).from(variants).where(eq(variants.productId, productId)).all();
-  const ids = vs.map((v) => v.id);
-  const codes = ids.length ? tx.select({ code: barcodes.code }).from(barcodes).where(inArray(barcodes.variantId, ids)).all() : [];
-  const sups = tx
-    .select({ sku: productSuppliers.supplierSku, name: productSuppliers.supplierName })
-    .from(productSuppliers)
-    .where(eq(productSuppliers.productId, productId))
-    .all();
-  const text = [
-    p.sku, p.name, p.brand, p.category, ...(p.tags ?? []),
-    ...vs.flatMap((v) => [v.sku, v.name]),
-    ...codes.map((c) => c.code),
-    ...sups.flatMap((s) => [s.sku, s.name]),
-  ]
+  const tags: string[] = p.tags ? JSON.parse(p.tags) : [];
+  const vs = q.all<{ id: number; sku: string; name: string | null }>("select id, sku, name from product_variants where product_id = ?", productId);
+  const codes = q.all<{ variantId: number; code: string }>(
+    "select variant_id as variantId, code from product_barcodes where variant_id in (select id from product_variants where product_id = ?)",
+    productId,
+  );
+  const sups = q.all<{ variantId: number | null; sku: string | null; name: string | null }>(
+    "select variant_id as variantId, supplier_sku as sku, supplier_name as name from product_suppliers where product_id = ?",
+    productId,
+  );
+  const now = Date.now();
+  const base = [p.sku, p.name, p.brand, p.category, ...tags].filter(Boolean).join(" ");
+  const text = [base, ...vs.flatMap((v) => [v.sku, v.name]), ...codes.map((c) => c.code), ...sups.flatMap((s) => [s.sku, s.name])]
     .filter(Boolean)
     .join(" ");
-  tx.update(products).set({ search: normalizeSearch(text) }).where(eq(products.id, productId)).run();
+  q.run("update products set search = ?, updated_at = ? where id = ?", normalizeSearch(text), now, productId);
 
   // per-variant text: shared product words + only this variant's own refs
-  const base = [p.sku, p.name, p.brand, p.category, ...(p.tags ?? [])].filter(Boolean).join(" ");
-  const supsAll = tx
-    .select({ variantId: productSuppliers.variantId, sku: productSuppliers.supplierSku })
-    .from(productSuppliers)
-    .where(eq(productSuppliers.productId, productId))
-    .all();
-  const codesByVariant = ids.length ? tx.select({ variantId: barcodes.variantId, code: barcodes.code }).from(barcodes).where(inArray(barcodes.variantId, ids)).all() : [];
   for (const v of vs) {
     const own = [
       v.sku, v.name,
-      ...codesByVariant.filter((c) => c.variantId === v.id).map((c) => c.code),
-      ...supsAll.filter((x) => x.variantId === v.id || x.variantId == null).map((x) => x.sku),
+      ...codes.filter((c) => c.variantId === v.id).map((c) => c.code),
+      ...sups.filter((x) => x.variantId === v.id || x.variantId == null).map((x) => x.sku),
     ].filter(Boolean).join(" ");
-    tx.update(variants).set({ search: normalizeSearch(`${base} ${own}`) }).where(eq(variants.id, v.id)).run();
+    q.run("update product_variants set search = ?, updated_at = ? where id = ?", normalizeSearch(`${base} ${own}`), now, v.id);
   }
 }
 
@@ -355,7 +352,7 @@ export function saveProduct(tx: Tx, input: ProductInput, existingId?: number): n
     }
   }
 
-  rebuildProductSearch(productId, tx);
+  rebuildProductSearch(productId);
   return productId;
 }
 

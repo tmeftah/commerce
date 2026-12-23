@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { useNavigate } from "react-router";
-import { Box } from "lucide-react";
+import { Box, FileUp } from "lucide-react";
 import { formatAmount, formatRate } from "@app/shared";
 import { useAuth } from "@/lib/auth";
 import { ListPage, useServerList } from "@/components/list-page";
+import { Button } from "@/components/ui/button";
 import { Combobox } from "@/components/ui/combobox";
 import { Select } from "@/components/ui/input";
 import { Badge } from "@/components/ui/misc";
@@ -47,6 +48,7 @@ export function ProductsPage() {
       onOpen={(r) => navigate(`/products/${r.id}`)}
       onCreate={can("products.items.create") ? () => navigate("/products/new") : undefined}
       createLabel="Nouveau produit"
+      actions={(can("products.items.create") || can("products.items.edit")) && <Button variant="ghost" icon={<FileUp size={14} />} onClick={() => navigate("/products/import")}>Importer</Button>}
       searchPlaceholder="Nom, référence, code-barres, réf. fournisseur…"
       emptyIcon={<Box size={18} />}
       emptyText="Aucun produit"

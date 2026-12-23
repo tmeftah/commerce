@@ -631,3 +631,103 @@ describe("payments", () => {
     await admin.put("/payments/settings", { ...s, creditLimitMode: "warn" });
   });
 });
+
+describe("product import", () => {
+  let detail: number;
+  /** Posts an import and follows the background job until it is done: resolves with its result. */
+  const run = async (rows: { line: number; values: Record<string, unknown> }[], options: Record<string, unknown> = {}) => {
+    let res = await admin.post("/products/import", { fileName: "test.csv", rows, options: { mode: "upsert", createMissing: true, dryRun: false, ...options } });
+    while (res.status === 200 && res.data.status === "running") {
+      await new Promise((r) => setTimeout(r, 50));
+      res = await admin.get(`/products/import/${res.data.id}`);
+    }
+    expect(res.data.status).toBe("done");
+    return { status: res.status, data: res.data.result, job: res.data };
+  };
+
+  beforeAll(async () => {
+    const opts = (await admin.get("/products/options")).data;
+    detail = opts.priceLists.find((p: any) => p.isDefault)?.id ?? opts.priceLists[0].id;
+  });
+
+  const rows = () => [
+    { line: 2, values: { sku: "imp-001", name: "Tournevis plat 5 mm", category: "Outillage > Tournevis", brand: "Facom", unit: "pc", tax: "19", supplier: "F001", supplierSku: "STN-TV5", purchasePrice: "3,250", [`price:${detail}`]: "5,900", barcode: "6191234567001" } },
+    { line: 3, values: { sku: "IMP-002", name: "Tournevis cruciforme PH2", category: "Outillage > Tournevis", unit: "pc", tax: 0.19, [`price:${detail}`]: 6.5 } },
+    { line: 4, values: { sku: "IMP-003", name: "Article sans unité connue", unit: "boîte de 12" } },
+    { line: 5, values: { sku: "IMP-004", name: "Prix invalide", [`price:${detail}`]: "douze" } },
+    { line: 6, values: { sku: "IMP-001", name: "Doublon" } },
+    { line: 7, values: { sku: "IMP-005" } },
+  ];
+
+  it("previews without writing anything, row by row", async () => {
+    const r = await run(rows(), { dryRun: true });
+    expect(r.status, JSON.stringify(r.data)).toBe(200);
+    expect(r.data.summary).toEqual({ create: 2, update: 0, skip: 0, error: 4 });
+    const msg = (line: number) => r.data.rows.find((x: any) => x.line === line).messages[0];
+    expect(msg(4)).toMatch(/Unité inconnue/);
+    expect(msg(5)).toMatch(/Prix de vente invalide/);
+    expect(msg(6)).toMatch(/double/);
+    expect(msg(7)).toMatch(/Désignation manquante/);
+    expect(r.data.created.categories).toContain("Outillage › Tournevis");
+    expect(r.data.created.brands).toEqual(["Facom"]);
+    expect((await admin.get("/products/lookup?q=IMP-001")).data.items).toHaveLength(0);
+  });
+
+  it("imports the valid rows with category, supplier price, selling price and barcode", async () => {
+    const r = await run(rows());
+    expect(r.data.summary.create).toBe(2);
+    const hit = (await admin.get("/products/lookup?q=6191234567001")).data.items[0];
+    expect(hit).toMatchObject({ sku: "IMP-001" });
+    const p = (await admin.get(`/products/items/${hit.productId}`)).data;
+    expect(p.name).toBe("Tournevis plat 5 mm");
+    expect(p.suppliers[0]).toMatchObject({ supplierSku: "STN-TV5", purchasePrice: 3250, isPreferred: true });
+    expect(p.prices.find((x: any) => x.priceListId === detail).price).toBe(5900);
+    const p2 = (await admin.get("/products/lookup?q=IMP-002")).data.items[0];
+    expect(p2.taxBp).toBe(1900);
+  });
+
+  it("updates only the columns given, and skips existing references in create mode", async () => {
+    const r = await run([{ line: 2, values: { sku: "IMP-001", purchasePrice: "3,400", supplier: "F001" } }]);
+    expect(r.data.summary.update).toBe(1);
+    const hit = (await admin.get("/products/lookup?q=IMP-001")).data.items[0];
+    const p = (await admin.get(`/products/items/${hit.productId}`)).data;
+    expect(p.name).toBe("Tournevis plat 5 mm");
+    expect(p.suppliers).toHaveLength(1);
+    expect(p.suppliers[0].purchasePrice).toBe(3400);
+    const skip = await run([{ line: 2, values: { sku: "IMP-001", name: "Autre nom" } }], { mode: "create" });
+    expect(skip.data.summary.skip).toBe(1);
+  });
+
+  it("groups rows of one model into a product with variants", async () => {
+    const r = await run([
+      { line: 2, values: { parentSku: "IMP-GANT", sku: "IMP-GANT-9", name: "Gants de manutention", unit: "pc", "attr:Taille": "9" } },
+      { line: 3, values: { parentSku: "IMP-GANT", sku: "IMP-GANT-10", "attr:Taille": "10" } },
+    ]);
+    expect(r.status, JSON.stringify(r.data)).toBe(200);
+    expect(r.data.summary.create).toBe(2);
+    const items = (await admin.get("/products/lookup?q=IMP-GANT")).data.items;
+    expect(items.map((i: any) => i.sku).sort()).toEqual(["IMP-GANT-10", "IMP-GANT-9"]);
+    expect(new Set(items.map((i: any) => i.productId)).size).toBe(1);
+  });
+
+  it("runs large files in slices, as a job only its owner can follow", async () => {
+    const rows = Array.from({ length: 1500 }, (_, i) => ({ line: i + 2, values: { sku: `LOT-${i}`, name: `Article en lot ${i}`, unit: "pc", barcode: `990${String(i).padStart(10, "0")}` } }));
+    const dry = await run(rows, { dryRun: true });
+    expect(dry.data.summary).toEqual({ create: 1500, update: 0, skip: 0, error: 0 });
+    expect((await admin.get("/products/lookup?q=LOT-1499")).data.items).toHaveLength(0);
+    const real = await run(rows);
+    expect(real.data.summary.create).toBe(1500);
+    expect(real.job.done).toBe(1500);
+    const found = (await admin.get("/products/lookup?q=9900000001499")).data.items;
+    expect(found[0]?.sku).toBe("LOT-1499");
+    // the job stays readable by its owner only
+    expect((await admin.get(`/products/import/${real.job.id}`)).data.result.summary.create).toBe(1500);
+    const sami = await session("sami", "sami-pass-123");
+    expect((await sami.get(`/products/import/${real.job.id}`)).status).not.toBe(200);
+  });
+
+  it("is refused to roles that can't create or edit products", async () => {
+    const nadia = await session("nadia", "nadia-pass-123");
+    expect((await nadia.post("/products/import", { rows: [{ line: 2, values: { sku: "X" } }], options: { mode: "upsert", createMissing: false, dryRun: true } })).status).toBe(403);
+  });
+});

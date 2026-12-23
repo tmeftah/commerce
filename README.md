@@ -96,6 +96,51 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
   implements this.
 - Purchase costs and suppliers are only returned to users with `products.costs.view`.
 
+#### Importing products (CSV or Excel)
+
+`Produits → Importer` (or `Ctrl K` → « Importer des produits ») opens a four-step wizard:
+
+1. **Fichier**: drop a `.csv` file (separator `;` `,` tab or `|`, UTF-8 or Windows-1252) or an
+   `.xlsx` file, and choose the sheet and header row. Old `.xls` files are refused: save them as
+   `.xlsx` first. A CSV template can be downloaded.
+2. **Correspondance**: map each column to a field. Columns are matched from their French header
+   names (Référence, Désignation, Prix d'achat HT, TVA…) and price-list names. The mapping is
+   remembered for files with the same headers. An unknown column can become a new attribute.
+3. **Vérification**: the server runs the whole import on a throwaway snapshot copy of the
+   database. The preview therefore shows exactly what will happen, line by line: create, update,
+   skip or error with the reason. It also lists the categories, brands, suppliers and attributes that will be
+   created. The error lines can be downloaded as a CSV report.
+4. **Import**: the same run, on the real database. Lines in error are left out, and the others are
+   imported.
+
+There is no row limit. The server runs an import as a background job, in slices of about 40 ms. Each
+slice is a transaction, and other requests are served between slices, so the app stays responsive
+during a large import. The wizard shows a progress bar. Each product is written in its own savepoint,
+so a failing product never leaves half of itself behind. The per-product work uses prepared SQL
+statements, at about 0.5 ms per row: 20 000 rows take about 25 s per pass. Real imports run one at a
+time.
+
+Rules:
+- Products are matched by reference (SKU), either the product's or one of its variants'.
+- The mode is one of three: *créer et mettre à jour*, *créer seulement* or *mettre à jour seulement*.
+- An empty cell never erases a value. Updates only change the columns that are mapped and filled.
+- Variants: rows that share a **Référence du modèle** (`parentSku`) become variants of one product.
+  Their attribute columns (Taille, Couleur…) give the variant values.
+- Categories accept paths (`Outillage > Clés`). Missing categories, brands, suppliers and
+  attribute values are created only when « Créer les éléments manquants » is ticked and the user
+  has the matching rights.
+- Units and VAT rates must already exist. They are matched by name or symbol, and by rate
+  (`19`, `19 %` or `0,19`).
+- Prices are imported as the base price of each list: no quantity breaks and no validity dates.
+- Rights: you need `products.create` or `products.edit`. Supplier and cost columns also need the
+  cost right, and price columns the price right.
+- Endpoints:
+  - `POST /api/products/import` takes `{fileName, options:{mode, createMissing, dryRun}, rows:[{line, values}]}`
+    and returns the job (`ImportJob`). A small file is usually done before this call returns.
+  - `GET /api/products/import/:id` returns the job's progress (`phase`, `done`, `total`), then its
+    `result`. Only the user who started it can read it, and it is kept for 15 minutes.
+  - Real imports are recorded in the audit log.
+
 ### Sales documents
 
 - All five types share one `sales_documents` table. `DOCUMENT_FLOW` in
@@ -263,6 +308,7 @@ Press `?` in the app for the full list.
 | `Ctrl S` / `Ctrl Enter` | Save |
 | `Esc` | Close / leave |
 | `Alt 1…5` | Jump to a section of the product form |
+| `Ctrl Enter` / `Esc` | Product import: next step / previous step |
 
 In document lines (sales and purchase documents, stock operations):
 - Type a reference, a name or scan a barcode, then `Enter`. The results show the available
@@ -285,6 +331,10 @@ The API tests (`api/src/api.test.ts`) exercise the real app:
 - the quote → partial delivery → invoice flow with remaining quantities
 - the fiscal stamp
 - cost hiding, server-side price resolution and per-type permissions
+- product import: dry run with nothing written, line errors (unknown unit, invalid price,
+  duplicate reference, missing name), supplier and price import, partial updates, modes,
+  variants grouped by model reference, a large file run as a background job readable only by
+  its owner, and access by role
 - stock: delivery/invoice/order interplay, reservations, cancellation, credit notes, warehouse
   choice, transfers, full inventory counts, refusing negative stock, ledger consistency
 - purchases: the supplier picker, supplier terms in lookups, order → partial receipt → invoice
