@@ -10,10 +10,12 @@ import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useValidationConfirm } from "@/lib/document-check";
 import { useForm, useSave } from "@/lib/form";
+import { useBack, useFreshKey } from "@/lib/history";
 import { useHotkey } from "@/lib/hotkeys";
 import { cn, formatDateTime, narrowStale, todayISO, useDebounced } from "@/lib/utils";
 import { useCatalogOptions } from "@/modules/products/api";
 import { LineSearch, type LookupItem } from "@/modules/products/line-search";
+import { SupplierDialog } from "@/modules/products/suppliers";
 import { Slot } from "@/modules/slots";
 import { Button, Spinner } from "@/components/ui/button";
 import { Autocomplete } from "@/components/ui/combobox";
@@ -45,6 +47,11 @@ type ValidateResult = PurchaseDocument & { pricesUpdated?: number };
 const loadKey = (d: PurchaseDocument) => `${d.id}:${d.status}:${d.updatedAt}`;
 
 export function PurchaseEditor() {
+  const { id, type } = useParams();
+  return <Editor key={useFreshKey(id, type)} />;
+}
+
+function Editor() {
   const { id: idParam, type: typeSlug } = useParams();
   const id = idParam ? Number(idParam) : null;
   const navigate = useNavigate();
@@ -104,6 +111,8 @@ export function PurchaseEditor() {
     ext: v.ext, updatedAt: id ? version.current : undefined,
   });
 
+  const back = useBack(type ? `/purchases/t/${PURCHASE_SLUGS[type]}` : "/");
+
   const save = useSave(
     async (_: void) => {
       if (!v.supplierId) {
@@ -144,14 +153,23 @@ export function PurchaseEditor() {
         else if (d && "id" in d) qc.setQueryData(["/purchases/documents", d.id], d);
         else {
           form.release(); // draft deleted
-          navigate(type ? `/purchases/t/${PURCHASE_SLUGS[type]}` : "/");
+          back();
         }
       },
     },
   );
 
+  const checking = useRef(false);
   const validate = async () => {
-    if (!type || !id) return;
+    if (!type || !id || checking.current || action.isPending) return;
+    checking.current = true;
+    try {
+      await askAndValidate(type);
+    } finally {
+      checking.current = false;
+    }
+  };
+  const askAndValidate = async (type: PurchaseType) => {
     if (type === "invoice" && !v.supplierReference.trim()) {
       form.setErrors({ supplierReference: "Saisissez le numéro de la facture du fournisseur." });
       document.getElementById("supplier-ref")?.focus();
@@ -160,17 +178,21 @@ export function PurchaseEditor() {
     const moves = type === "receipt" || type === "credit_note" || type === "invoice";
     if (form.dirty && !(await save.mutateAsync().catch(() => null))) return;
     const ok = await confirmValidation(`/purchases/documents/${id}`, {
-      title: `Valider ${type === "order" || type === "invoice" ? "la" : "le"} ${PURCHASE_LABELS[type].one.toLowerCase()} ?`,
+      title: `Valider ${PURCHASE_LABELS[type].the} ?`,
       message: `Un numéro définitif lui sera attribué et le document ne pourra plus être modifié.${moves ? " Le stock et le coût moyen seront mis à jour." : ""}`,
     });
     if (ok) action.mutate({ kind: "validate", body: { updatedAt: version.current } });
   };
 
-  const back = () => navigate(type ? `/purchases/t/${PURCHASE_SLUGS[type]}` : "/");
-
   useHotkey(["mod+s"], () => editable && save.mutate(), { inInputs: true });
   useHotkey("escape", back);
   useHotkey("mod+p", () => id && window.open(`/purchases/${id}/print`, "_blank"), { inInputs: true });
+  const canValidate = editable && !!type && can(purchasePerm(type, "validate"));
+  // on a new document, the first press saves the draft
+  useHotkey("mod+shift+enter", () => (id ? void validate() : !save.isPending && save.mutate()), { inInputs: true, enabled: canValidate });
+  const [transformOpen, setTransformOpen] = useState(false);
+  const targets = (doc.data?.targets ?? []).filter((t) => can(purchasePerm(t, "edit")));
+  useHotkey("t", () => setTransformOpen(true), { enabled: targets.length > 0 });
   useHotkey("mod+enter", () => document.getElementById("line-search")?.focus(), { inInputs: true, enabled: editable });
 
   /* ─────────── lines ─────────── */
@@ -231,7 +253,6 @@ export function PurchaseEditor() {
 
   const d = doc.data;
   const labels = PURCHASE_LABELS[type];
-  const targets = (d?.targets ?? []).filter((t) => can(purchasePerm(t, "edit")));
   const transformedInto = (l: Line) => Object.entries(l.transformed ?? {}).filter(([, q]) => q);
   const sup = d && !editable && d.supplier ? d.supplier : supplier.data;
   const warehouseId = (v.ext.stock as { warehouseId?: number } | undefined)?.warehouseId;
@@ -276,8 +297,8 @@ export function PurchaseEditor() {
               </DropdownMenu.Root>
             )}
             {targets.length > 0 && (
-              <DropdownMenu.Root>
-                <DropdownMenu.Trigger asChild><Button icon={<Shuffle size={14} />}>Transformer en…</Button></DropdownMenu.Trigger>
+              <DropdownMenu.Root open={transformOpen} onOpenChange={setTransformOpen}>
+                <DropdownMenu.Trigger asChild><Button icon={<Shuffle size={14} />} shortcut="t">Transformer en…</Button></DropdownMenu.Trigger>
                 <DropdownMenu.Portal>
                   <DropdownMenu.Content align="end" sideOffset={4} className="z-50 w-[220px] rounded-lg border border-border bg-panel p-1 shadow-pop animate-pop">
                     {targets.map((t) => (
@@ -290,8 +311,8 @@ export function PurchaseEditor() {
               </DropdownMenu.Root>
             )}
             {editable && <Button variant={id ? "secondary" : "primary"} loading={save.isPending} onClick={() => save.mutate()} shortcut="mod+s">Enregistrer</Button>}
-            {editable && id && can(purchasePerm(type, "validate")) && (
-              <Button variant="primary" icon={<CheckCircle2 size={14} />} loading={action.isPending} onClick={validate}>Valider</Button>
+            {canValidate && id && (
+              <Button variant="primary" icon={<CheckCircle2 size={14} />} loading={action.isPending} onClick={validate} shortcut="mod+shift+enter">Valider</Button>
             )}
           </>
         }
@@ -315,10 +336,10 @@ export function PurchaseEditor() {
 
           {/* ─────────── header ─────────── */}
           <fieldset disabled={!editable} className="grid grid-cols-[1.4fr_1fr] gap-4">
-            <Card title="Fournisseur">
+            <Card title="Fournisseur" actions={v.supplierId && <div className="flex items-center gap-4"><Slot name="party.links" kind="supplier" id={v.supplierId} from="document" hotkeys /></div>}>
               <SupplierPicker
                 value={v.supplierId}
-                label={d?.supplier?.name ?? supplier.data?.name}
+                label={d?.supplier && d.supplierId === v.supplierId ? d.supplier.name : supplier.data?.name}
                 invalid={!!errors.supplierId}
                 onChange={(sid) => set("supplierId", sid)}
                 autoFocus={!id}
@@ -544,6 +565,8 @@ function MenuItem({ icon: Icon, children, onSelect, danger }: { icon: typeof Cop
 /* ───────────────────────────── supplier picker ───────────────────────────── */
 
 function SupplierPicker({ value, label, onChange, invalid, autoFocus }: { value: number | null; label?: string; onChange: (id: number) => void; invalid?: boolean; autoFocus?: boolean }) {
+  const { can } = useAuth();
+  const [creating, setCreating] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const dq = useDebounced(q, 120);
   const res = useQuery({
@@ -554,7 +577,12 @@ function SupplierPicker({ value, label, onChange, invalid, autoFocus }: { value:
   const stale = dq !== q || res.isPlaceholderData;
   const items = narrowStale(res.data?.items ?? [], q, stale, (s) => `${s.code} ${s.name} ${s.city ?? ""} ${s.matriculeFiscal ?? ""}`)
     .map((s) => ({ value: s.id, label: s.name, hint: s.city ?? undefined, keywords: s.code }));
+  const pick = (id: number) => {
+    onChange(id);
+    setTimeout(() => document.getElementById("line-search")?.focus(), 30);
+  };
   return (
+    <>
     <Autocomplete
       className="h-9 text-[14px]"
       autoFocus={autoFocus}
@@ -569,10 +597,11 @@ function SupplierPicker({ value, label, onChange, invalid, autoFocus }: { value:
       placeholder="Rechercher un fournisseur (nom, code, ville, matricule…)"
       emptyLabel="Aucun fournisseur"
       onSelect={(o) => {
-        if (!o) return;
-        onChange(Number(o.value));
-        setTimeout(() => document.getElementById("line-search")?.focus(), 30);
+        if (o) pick(Number(o.value));
       }}
+      // only once the search has answered, so that a fast Enter can't create an existing supplier
+      onCreate={can("products.suppliers.manage") && !stale && !res.isFetching ? setCreating : undefined}
+      createLabel="Créer le fournisseur"
       renderItem={(o) => (
         <>
           <span className="w-[64px] shrink-0 font-mono text-[11.5px] text-fg-subtle">{o.keywords}</span>
@@ -581,5 +610,9 @@ function SupplierPicker({ value, label, onChange, invalid, autoFocus }: { value:
         </>
       )}
     />
+    {creating !== null && (
+      <SupplierDialog id={null} initialName={creating} readOnly={false} onClose={() => setCreating(null)} onSaved={(s) => { setCreating(null); pick(s.id); }} />
+    )}
+    </>
   );
 }

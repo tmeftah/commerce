@@ -9,7 +9,9 @@ import {
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useForm, useSave } from "@/lib/form";
+import { useBack } from "@/lib/history";
 import { useHotkey } from "@/lib/hotkeys";
+import { Slot } from "@/modules/slots";
 import { cn, formatDate, formatDateTime, todayISO } from "@/lib/utils";
 import { Button, Spinner } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/dialog";
@@ -40,7 +42,12 @@ interface FormState {
 
 /* ───────────────────────────── new payment ───────────────────────────── */
 
+/** Customer and supplier payments are separate forms: one must not open with the other's content. */
 export function PaymentNew() {
+  return <NewPayment key={useParams().kind} />;
+}
+
+function NewPayment() {
   const { kind: slug } = useParams();
   const kind = kindFromSlug(slug);
   const [params] = useSearchParams();
@@ -126,7 +133,7 @@ export function PaymentNew() {
     },
   );
 
-  const back = () => navigate(-1);
+  const back = useBack(kind ? `/payments/t/${KIND_SLUGS[kind]}` : "/");
   useHotkey(["mod+s", "mod+enter"], () => !save.isPending && save.mutate(), { inInputs: true });
   useHotkey("escape", back);
 
@@ -337,11 +344,11 @@ function MethodPicker({ value, onChange }: { value: PaymentMethod; onChange: (m:
 export function PaymentView() {
   const { id: idParam } = useParams();
   const id = Number(idParam);
-  const navigate = useNavigate();
   const qc = useQueryClient();
   const confirm = useConfirm();
   const { can } = useAuth();
   const q = useQuery({ queryKey: ["/payments/payments", id], queryFn: () => api.get<Payment>(`/payments/payments/${id}`) });
+  const back = useBack(q.data ? `/payments/t/${KIND_SLUGS[q.data.partyKind]}` : "/");
   const [relettre, setRelettre] = useState(false);
   const [depositOpen, setDepositOpen] = useState(false);
 
@@ -352,7 +359,7 @@ export function PaymentView() {
   const instrument = (action: "paid" | "rejected" | "pending", extra: Record<string, unknown> = {}) =>
     act.mutate({ path: "/payments/instruments", body: { ids: [id], action, date: todayISO(), ...extra } });
 
-  useHotkey("escape", () => (relettre ? setRelettre(false) : navigate(-1)));
+  useHotkey("escape", () => (relettre ? setRelettre(false) : back()));
   useHotkey("mod+p", () => window.open(`/payments/${id}/print`, "_blank"), { inInputs: true });
   useHotkey("l", () => setRelettre(true), { enabled: !!q.data && q.data.status === "validated" && q.data.instrumentStatus !== "rejected" && can(payPerm(q.data.partyKind, "edit")) });
 
@@ -372,7 +379,7 @@ export function PaymentView() {
       <PageHeader
         title={
           <span className="flex items-center gap-2.5">
-            <button onClick={() => navigate(-1)} className="rounded p-0.5 text-fg-subtle hover:bg-hover hover:text-fg" title="Retour (Esc)"><ArrowLeft size={16} /></button>
+            <button onClick={back} className="rounded p-0.5 text-fg-subtle hover:bg-hover hover:text-fg" title="Retour (Esc)"><ArrowLeft size={16} /></button>
             {labels.one}
             <span className="font-mono">{p.number}</span>
             {!active ? <span className="text-[12px] font-normal text-fg-muted">· Annulé</span> : isInstrument && <InstrumentBadge status={p.instrumentStatus} direction={p.direction} />}
@@ -425,7 +432,7 @@ export function PaymentView() {
                 <span className="font-mono">{p.party?.code}</span>{p.party?.city ? ` · ${p.party.city}` : ""}{p.party?.matriculeFiscal ? ` · MF ${p.party.matriculeFiscal}` : ""}
               </div>
               <div className="mt-3 flex gap-3 text-[12px]">
-                <Link className="text-fg-muted underline-offset-2 hover:text-fg hover:underline" to={`/payments/statement/${KIND_SLUGS[p.partyKind]}/${p.partyId}`}>Relevé de compte</Link>
+                <Slot name="party.links" kind={p.partyKind} id={p.partyId} from="payment" hotkeys />
               </div>
             </Card>
             <Card bodyClassName="p-0">

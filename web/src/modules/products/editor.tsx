@@ -6,6 +6,7 @@ import { describeCost, effectiveTaxBp, formatAmount, formatRate, htFromTtc, supp
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useForm, useSave } from "@/lib/form";
+import { useBack } from "@/lib/history";
 import { useHotkey } from "@/lib/hotkeys";
 import { cn, formatDateTime } from "@/lib/utils";
 import { Button, Spinner } from "@/components/ui/button";
@@ -129,7 +130,7 @@ export function ProductEditor() {
   };
   const submit = () => canEdit && save.mutate(buildPayload());
 
-  const leave = () => navigate("/products");
+  const leave = useBack("/products");
 
   useHotkey(["mod+s", "mod+enter"], submit, { inInputs: true });
   useHotkey("escape", leave);

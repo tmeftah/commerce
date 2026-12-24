@@ -150,6 +150,12 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
 - **Unsaved work.** Leaving a changed form (menu, `Ctrl K`, `g` shortcuts, closing the tab) asks first.
   When the session expires, a dialog asks for the password and the form keeps what was typed.
 
+- **Moving between screens.** A document, its client or supplier, their invoices and their statement
+  link to each other. Coming back to a list finds its search, page and row again.
+- **New client from a document.** When the search finds nobody, « Créer le client » opens the card
+  with the name filled in and the next free code; saving selects it and the document keeps its
+  lines. Suppliers work the same way on purchases. It needs the permission to manage them.
+
 ### Products
 
 - A product has one or more variants. Each variant has a SKU and barcodes.
@@ -406,10 +412,17 @@ Press `?` in the app for the full list.
 | Keys | |
 |---|---|
 | `Ctrl/⌘ K` | Command palette and global search |
-| `g` then `h p o d l f c u` | Go to dashboard, products, suppliers, devis, livraisons, factures, clients, users |
+| `Alt ← →` (`⌘ ← →` on a Mac) | Previous / next page visited, also with the arrows at the top of the menu |
+| `g` then `h p o c u` | Go to dashboard, products, suppliers, clients, users |
+| `g` then `d k l f v` | Go to devis, commandes, livraisons, factures, avoirs |
 | `g` then `s m i` | Go to stock, movements, stock operations |
-| `g` then `a r` | Go to purchase orders, receipts |
+| `g` then `a r x y` | Go to purchase orders, receipts, supplier invoices, supplier avoirs |
 | `g` then `e t b` | Go to encaissements, effets (cheques and traites), customer balances |
+| `c` then `d k l f v`, `a r x y` | Create that document, from any screen (same second letter as `g`) |
+| `c` then `c o p e` | Create a client, supplier, product, encaissement |
+| `Ctrl Shift Enter` | Validate the document (a new one is saved first; the confirmation stays) |
+| `t` | On a validated document: "Transformer en…" |
+| `f` / `s` | On a document: client or supplier card / account statement |
 | `e` | On a validated invoice or a statement: record a payment. `l` on a payment: change its lettrage |
 | `i` | On a validated invoice: use an available credit note |
 | `/` | Search the current list |
@@ -418,7 +431,7 @@ Press `?` in the app for the full list.
 | `PgUp PgDn` | Previous / next page |
 | `x` or `Space` | Select rows. Several selected quotes/orders can be merged into one document |
 | `Ctrl S` / `Ctrl Enter` | Save |
-| `Esc` | Close / leave |
+| `Esc` | Leave the field, then the page (back to where you came from) |
 | `Alt 1…5` | Jump to a section of the product form |
 | `Ctrl Enter` / `Esc` | Product import: next step / previous step |
 

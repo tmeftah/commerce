@@ -5,11 +5,11 @@
 export const PURCHASE_TYPES = ["order", "receipt", "invoice", "credit_note"] as const;
 export type PurchaseType = (typeof PURCHASE_TYPES)[number];
 
-export const PURCHASE_LABELS: Record<PurchaseType, { one: string; many: string; prefix: string; short: string }> = {
-  order: { one: "Commande fournisseur", many: "Commandes fournisseurs", prefix: "CF", short: "Commande" },
-  receipt: { one: "Bon de réception", many: "Réceptions", prefix: "BR", short: "Réception" },
-  invoice: { one: "Facture fournisseur", many: "Factures fournisseurs", prefix: "FF", short: "Facture" },
-  credit_note: { one: "Avoir fournisseur", many: "Avoirs fournisseurs", prefix: "AF", short: "Avoir" },
+export const PURCHASE_LABELS: Record<PurchaseType, { one: string; many: string; prefix: string; short: string; create: string; the: string }> = {
+  order: { one: "Commande fournisseur", many: "Commandes fournisseurs", prefix: "CF", short: "Commande", create: "Nouvelle commande fournisseur", the: "la commande" },
+  receipt: { one: "Bon de réception", many: "Réceptions", prefix: "BR", short: "Réception", create: "Nouvelle réception", the: "la réception" },
+  invoice: { one: "Facture fournisseur", many: "Factures fournisseurs", prefix: "FF", short: "Facture", create: "Nouvelle facture fournisseur", the: "la facture" },
+  credit_note: { one: "Avoir fournisseur", many: "Avoirs fournisseurs", prefix: "AF", short: "Avoir", create: "Nouvel avoir fournisseur", the: "l'avoir" },
 };
 
 export interface PurchaseTypeDef {

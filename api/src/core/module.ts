@@ -55,7 +55,8 @@ const usersRoutes = new Hono<AppEnv>()
       .select({
         id: users.id, username: users.username, name: users.name, email: users.email, isActive: users.isActive,
         isSuperadmin: users.isSuperadmin, lastLoginAt: users.lastLoginAt,
-        roles: sql<string | null>`(select group_concat(r.name, ', ') from user_roles ur join roles r on r.id = ur.role_id where ur.user_id = ${users.id})`,
+        // written out: in a select on one table, `${users.id}` becomes a bare "id", which the subquery takes for its own
+        roles: sql<string | null>`(select group_concat(r.name, ', ') from user_roles ur join roles r on r.id = ur.role_id where ur.user_id = users.id)`,
       })
       .from(users).where(where).orderBy(asc(users.name)).limit(p.pageSize).offset(p.offset).all();
     const total = db.select({ n: count() }).from(users).where(where).get()!.n;

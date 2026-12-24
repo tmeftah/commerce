@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ShieldCheck, Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
 import { useForm, useSave } from "@/lib/form";
+import { useBack } from "@/lib/history";
 import { useHotkey } from "@/lib/hotkeys";
 import { DataTable } from "@/components/data-table";
 import { Button } from "@/components/ui/button";
@@ -60,7 +61,7 @@ const emptyRole = { name: "", description: "", permissions: [] as string[] };
 export function RoleEditor() {
   const { id: idParam } = useParams();
   const id = idParam === "new" ? null : Number(idParam);
-  const navigate = useNavigate();
+  const back = useBack("/admin/roles");
   const confirm = useConfirm();
   const form = useForm(emptyRole);
   const { values: v, set, errors } = form;
@@ -76,11 +77,11 @@ export function RoleEditor() {
     form,
     invalidate: [["/core/roles"]],
     success: "Rôle enregistré",
-    onSuccess: () => navigate("/admin/roles"),
+    onSuccess: back,
   });
-  const remove = useSave(() => api.del(`/core/roles/${id}`), { invalidate: [["/core/roles"]], success: "Rôle supprimé", onSuccess: () => navigate("/admin/roles") });
+  const remove = useSave(() => api.del(`/core/roles/${id}`), { invalidate: [["/core/roles"]], success: "Rôle supprimé", onSuccess: back });
   useHotkey(["mod+s", "mod+enter"], () => save.mutate(v), { inInputs: true });
-  useHotkey("escape", () => navigate("/admin/roles"));
+  useHotkey("escape", back);
 
   const has = (k: string) => v.permissions.includes(k);
   const toggle = (k: string, on: boolean) => set("permissions", on ? [...new Set([...v.permissions, k])] : v.permissions.filter((p) => p !== k));
@@ -99,7 +100,7 @@ export function RoleEditor() {
                 Supprimer
               </Button>
             )}
-            <Button variant="ghost" onClick={() => navigate("/admin/roles")}>Annuler</Button>
+            <Button variant="ghost" onClick={back}>Annuler</Button>
             <Button variant="primary" loading={save.isPending} onClick={() => save.mutate(v)} shortcut="mod+s">Enregistrer</Button>
           </>
         }

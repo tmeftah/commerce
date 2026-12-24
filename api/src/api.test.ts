@@ -1,5 +1,6 @@
 // End-to-end API tests: demo data exercised through the real app (auth, permissions, pricing, document flow).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { nextCode } from "./lib/codes";
 import { app, session, startApp, stopApp, type Client } from "./test-app";
 
 beforeAll(() => startApp());
@@ -49,6 +50,24 @@ describe("products", () => {
     expect(r.data.exact).toBe(true);
     expect(r.data.items).toHaveLength(1);
     expect(r.data.items[0].sku).toBe("PERC-GSB13");
+  });
+});
+
+describe("next free code", () => {
+  it("suggests the code after the highest one, and only to those who can create", async () => {
+    const next = async (path: string) => (await admin.get(`${path}/next-code`)).data.code as string;
+    const code = await next("/sales/customers");
+    expect(code).toMatch(/^C\d{4}$/);
+    expect((await admin.post("/sales/customers", { code, name: "Nouveau client du devis" })).status).toBe(201);
+    expect(await next("/sales/customers")).toBe(`C${String(Number(code.slice(1)) + 1).padStart(4, "0")}`);
+    expect(await next("/products/suppliers")).toMatch(/^F\d{3}$/);
+    expect((await app.request("http://test/api/sales/customers/next-code")).status).toBe(401);
+  });
+
+  it("ignores gaps and codes outside the series", () => {
+    expect(nextCode("C", ["C0001", "c0007", "C98123456", "DIVERS", "CX9"], 4)).toBe("C0008");
+    expect(nextCode("F", [], 3)).toBe("F001");
+    expect(nextCode("F", ["F999"], 3)).toBe("F1000");
   });
 });
 

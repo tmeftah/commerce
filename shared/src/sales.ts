@@ -15,12 +15,12 @@ import { BP, QTY_SCALE, roundHalfUp } from "./money";
 export const DOCUMENT_TYPES = ["quote", "order", "delivery", "invoice", "credit_note"] as const;
 export type DocumentType = (typeof DOCUMENT_TYPES)[number];
 
-export const DOCUMENT_LABELS: Record<DocumentType, { one: string; many: string; prefix: string }> = {
-  quote: { one: "Devis", many: "Devis", prefix: "DV" },
-  order: { one: "Bon de commande", many: "Bons de commande", prefix: "BC" },
-  delivery: { one: "Bon de livraison", many: "Bons de livraison", prefix: "BL" },
-  invoice: { one: "Facture", many: "Factures", prefix: "FA" },
-  credit_note: { one: "Avoir", many: "Avoirs", prefix: "AV" },
+export const DOCUMENT_LABELS: Record<DocumentType, { one: string; many: string; prefix: string; create: string; the: string }> = {
+  quote: { one: "Devis", many: "Devis", prefix: "DV", create: "Nouveau devis", the: "le devis" },
+  order: { one: "Bon de commande", many: "Bons de commande", prefix: "BC", create: "Nouveau bon de commande", the: "le bon de commande" },
+  delivery: { one: "Bon de livraison", many: "Bons de livraison", prefix: "BL", create: "Nouveau bon de livraison", the: "le bon de livraison" },
+  invoice: { one: "Facture", many: "Factures", prefix: "FA", create: "Nouvelle facture", the: "la facture" },
+  credit_note: { one: "Avoir", many: "Avoirs", prefix: "AV", create: "Nouvel avoir", the: "l'avoir" },
 };
 
 export const DOCUMENT_STATUSES = ["draft", "validated", "cancelled"] as const;

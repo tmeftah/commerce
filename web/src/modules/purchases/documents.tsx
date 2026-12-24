@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { FileText, Shuffle } from "lucide-react";
 import { formatAmount, PURCHASE_FLOW, PURCHASE_LABELS, type DocumentStatus, type PurchaseType } from "@app/shared";
 import { api } from "@/lib/api";
@@ -39,7 +39,13 @@ export function PurchasesPage() {
   const { can } = useAuth();
   const status = params.get("status") ?? "";
   const supplierId = params.get("supplierId");
-  const list = useServerList<Row>("/purchases/documents", { type, status, supplierId });
+  const list = useServerList<Row>("/purchases/documents", { type, status, supplierId }, 50, type);
+  const setStatus = (s: string) => {
+    const next = new URLSearchParams(params);
+    if (s) next.set("status", s);
+    else next.delete("status");
+    setParams(next, { replace: true });
+  };
   const [selected, setSelected] = useState<Set<number>>(new Set());
   useEffect(() => setSelected(new Set()), [type, status]);
 
@@ -63,15 +69,15 @@ export function PurchasesPage() {
     <ListPage
       key={type}
       title={labels.many}
-      subtitle={supplierId ? "Filtré sur un fournisseur" : undefined}
+      subtitle={supplierId ? <>Fournisseur : {list.rows[0]?.supplierName ?? "—"} · <Link className="hover:text-fg hover:underline" to={`/purchases/t/${slug}`}>Voir tous les fournisseurs</Link></> : undefined}
       list={list}
       rowKey={(r) => r.id}
       onOpen={(r) => navigate(`/purchases/${r.id}`)}
       onCreate={can(purchasePerm(type, "edit")) ? () => navigate(`/purchases/new/${slug}`) : undefined}
-      createLabel={`${type === "order" ? "Nouvelle" : "Nouveau"} ${labels.short.toLowerCase()}`}
+      createLabel={labels.create}
       searchPlaceholder="N°, fournisseur, réf. fournisseur…"
       emptyIcon={<FileText size={18} />}
-      emptyText={`Aucun(e) ${labels.one.toLowerCase()}`}
+      emptyText="Aucun document"
       selected={targets.length ? selected : undefined}
       onToggleSelect={targets.length ? toggle : undefined}
       actions={
@@ -96,7 +102,7 @@ export function PurchasesPage() {
       tabs={
         <Tabs
           value={status}
-          onChange={(s) => setParams(s ? { status: s } : {}, { replace: true })}
+          onChange={setStatus}
           tabs={[
             { value: "", label: "Tous" },
             { value: "draft", label: "Brouillons" },

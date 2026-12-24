@@ -5,6 +5,7 @@ import { normalizeSearch } from "@app/shared";
 import { can, requirePerm } from "../../core/auth";
 import { audit } from "../../core/services";
 import { db } from "../../db/client";
+import { nextCode } from "../../lib/codes";
 import { crud } from "../../lib/crud";
 import { conflict, fromSqliteError, notFound } from "../../lib/errors";
 import { body, idParam, pageQuery, paged, zInt, zOptId, zOptStr, zStr } from "../../lib/http";
@@ -232,12 +233,15 @@ const suppliersRoutes = new Hono<AppEnv>()
       .select({
         id: suppliers.id, code: suppliers.code, name: suppliers.name, city: suppliers.city, phone: suppliers.phone,
         email: suppliers.email, matriculeFiscal: suppliers.matriculeFiscal, isActive: suppliers.isActive,
-        productCount: sql<number>`(select count(distinct product_id) from product_suppliers where supplier_id = ${suppliers.id})`,
+        // written out: in a select on one table, `${suppliers.id}` becomes a bare "id", which the subquery takes for its own
+        productCount: sql<number>`(select count(distinct product_id) from product_suppliers where supplier_id = suppliers.id)`,
       })
       .from(suppliers).where(where).orderBy(asc(suppliers.name)).limit(p.pageSize).offset(p.offset).all();
     const total = db.select({ n: count() }).from(suppliers).where(where).get()!.n;
     return c.json(paged(items, total, p));
   })
+  .get("/next-code", requirePerm(PP.suppliersManage), (c) =>
+    c.json({ code: nextCode("F", db.select({ code: suppliers.code }).from(suppliers).all().map((r) => r.code), 3) }))
   .route(
     "/",
     crud({

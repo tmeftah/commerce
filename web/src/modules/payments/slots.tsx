@@ -10,9 +10,16 @@ import { cn, formatDate } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/dialog";
 import { Card } from "@/components/ui/misc";
+import { PartyLink } from "@/components/party-link";
 import type { SlotProps } from "@/modules/slots";
 import { invalidateMoney, KIND_SLUGS, MODULE_KIND, payPerm, viewPerms, type DocumentSettlement, type OpenDocument, type PartySummary } from "./api";
 import { InstrumentBadge, SettlementBadge } from "./components";
+
+/** "Relevé de compte" (balance and movements) next to a customer or supplier. */
+export function AccountLink({ kind, id, from, hotkeys }: SlotProps["party.links"]) {
+  if (from === "statement") return null;
+  return <PartyLink to={`/payments/statement/${KIND_SLUGS[kind]}/${id}`} perm={viewPerms(kind)} shortcut="s" hotkeys={hotkeys}>Relevé de compte</PartyLink>;
+}
 
 /** Payment state next to the status in sales / purchase lists (invoices and credit notes). */
 export function DocumentListPayment({ row }: SlotProps["documents.list.status"]) {

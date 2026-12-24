@@ -1,4 +1,4 @@
-import { useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Wallet } from "lucide-react";
 import { formatAmount, INSTRUMENT_METHODS, NORMAL_DIRECTION } from "@app/shared";
 import { useAuth } from "@/lib/auth";
@@ -23,7 +23,13 @@ export function PaymentsPage() {
     unallocated: tab === "unallocated" ? "1" : undefined,
     direction: tab === "refunds" && kind ? (NORMAL_DIRECTION[kind] === "in" ? "out" : "in") : undefined,
   };
-  const list = useServerList<PaymentRow>("/payments/payments", filters);
+  const list = useServerList<PaymentRow>("/payments/payments", filters, 50, kind);
+  const setTab = (s: string) => {
+    const next = new URLSearchParams(params);
+    if (s) next.set("tab", s);
+    else next.delete("tab");
+    setParams(next, { replace: true });
+  };
 
   if (!kind) return <EmptyState title="Page introuvable" />;
   if (!viewPerms(kind).some(can)) return <EmptyState title="Accès refusé" />;
@@ -32,7 +38,7 @@ export function PaymentsPage() {
     <ListPage
       key={kind}
       title={kind === "customer" ? "Encaissements" : "Décaissements"}
-      subtitle={partyId ? `Filtré sur un ${kind === "customer" ? "client" : "fournisseur"}` : undefined}
+      subtitle={partyId ? <>{kind === "customer" ? "Client" : "Fournisseur"} : {list.rows[0]?.partyName ?? "—"} · <Link className="hover:text-fg hover:underline" to={`/payments/t/${KIND_SLUGS[kind]}`}>Voir tous les règlements</Link></> : undefined}
       list={list}
       rowKey={(r) => r.id}
       onOpen={(r) => navigate(`/payments/${r.id}`)}
@@ -44,7 +50,7 @@ export function PaymentsPage() {
       tabs={
         <Tabs
           value={tab}
-          onChange={(t) => setParams(t ? { tab: t } : {}, { replace: true })}
+          onChange={setTab}
           tabs={[
             { value: "", label: "Tous" },
             { value: "unallocated", label: "Acomptes non lettrés" },

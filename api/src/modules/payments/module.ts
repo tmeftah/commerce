@@ -283,9 +283,10 @@ export const paymentsModule: ApiModule = {
         const items = db
           .select({
             id: paymentDeposits.id, number: paymentDeposits.number, date: paymentDeposits.date, bank: paymentDeposits.bank,
-            count: sql<number>`(select count(*) from payments p where p.deposit_id = ${paymentDeposits.id})`,
-            total: sql<number>`(select coalesce(sum(p.amount), 0) from payments p where p.deposit_id = ${paymentDeposits.id})`,
-            pending: sql<number>`(select count(*) from payments p where p.deposit_id = ${paymentDeposits.id} and p.instrument_status = 'deposited')`,
+            // written out: in a select on one table, `${paymentDeposits.id}` becomes a bare "id", which the subquery takes for its own
+            count: sql<number>`(select count(*) from payments p where p.deposit_id = payment_deposits.id)`,
+            total: sql<number>`(select coalesce(sum(p.amount), 0) from payments p where p.deposit_id = payment_deposits.id)`,
+            pending: sql<number>`(select count(*) from payments p where p.deposit_id = payment_deposits.id and p.instrument_status = 'deposited')`,
           })
           .from(paymentDeposits)
           .where(p.q ? or(like(paymentDeposits.number, `%${p.q.toUpperCase()}%`), like(paymentDeposits.bank, `%${p.q}%`)) : undefined)

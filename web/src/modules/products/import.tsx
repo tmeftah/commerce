@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Check, Download, FileSpreadsheet, RotateCcw, Upload } from "lucide-react";
 import {
@@ -9,6 +9,7 @@ import {
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useSave } from "@/lib/form";
+import { useBack } from "@/lib/history";
 import { useHotkey } from "@/lib/hotkeys";
 import { cn } from "@/lib/utils";
 import { DataTable } from "@/components/data-table";
@@ -30,7 +31,7 @@ const cellText = (c: Cell) => (c == null ? "" : typeof c === "number" ? String(c
 const memoryKey = (headers: string[]) => `product-import:${normalizeSearch(headers.join("|"))}`;
 
 export function ProductImportPage() {
-  const navigate = useNavigate();
+  const back = useBack("/products");
   const qc = useQueryClient();
   const { can } = useAuth();
   const opts = useCatalogOptions();
@@ -184,7 +185,7 @@ export function ProductImportPage() {
     else if (step === 3 && preview && preview.summary.create + preview.summary.update > 0 && !runImport.isPending) runImport.mutate(false);
   };
   useHotkey("mod+enter", next, { inInputs: true });
-  useHotkey("escape", () => (step === 2 || step === 3 ? setStep((step - 1) as Step) : navigate("/products")), { enabled: !runImport.isPending });
+  useHotkey("escape", () => (step === 2 || step === 3 ? setStep((step - 1) as Step) : back()), { enabled: !runImport.isPending });
 
   if (!can("products.items.create") && !can("products.items.edit")) return <EmptyState title="Accès refusé" />;
   if (!opts.data) return <div className="flex h-full items-center justify-center text-fg-subtle"><Spinner /></div>;
@@ -194,7 +195,7 @@ export function ProductImportPage() {
       <PageHeader
         title={
           <span className="flex items-center gap-2.5">
-            <button onClick={() => navigate("/products")} className="rounded p-0.5 text-fg-subtle hover:bg-hover hover:text-fg" title="Retour (Esc)"><ArrowLeft size={16} /></button>
+            <button onClick={() => back()} className="rounded p-0.5 text-fg-subtle hover:bg-hover hover:text-fg" title="Retour (Esc)"><ArrowLeft size={16} /></button>
             Importer des produits
             {fileName && <span className="font-normal text-fg-muted">{fileName}</span>}
           </span>

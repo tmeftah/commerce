@@ -5,6 +5,7 @@ import { Users } from "lucide-react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useForm, useSave } from "@/lib/form";
+import { useBack } from "@/lib/history";
 import { formatDateTime } from "@/lib/utils";
 import { ListPage, useServerList } from "@/components/list-page";
 import { Button } from "@/components/ui/button";
@@ -27,6 +28,7 @@ export function UsersPage() {
   const list = useServerList<UserRow>("/core/users", {}, 100);
   const navigate = useNavigate();
   const { id } = useParams();
+  const close = useBack("/admin/users");
 
   return (
     <>
@@ -47,7 +49,7 @@ export function UsersPage() {
           { key: "status", header: "Statut", width: "110px", cell: (r) => <span className="flex items-center gap-1.5 text-fg-muted"><Dot tone={r.isActive ? "ok" : "neutral"} />{r.isActive ? "Actif" : "Désactivé"}</span> },
         ]}
       />
-      {id && <UserDialog id={id === "new" ? null : Number(id)} onClose={() => navigate("/admin/users")} />}
+      {id && <UserDialog id={id === "new" ? null : Number(id)} onClose={close} />}
     </>
   );
 }

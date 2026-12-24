@@ -111,7 +111,7 @@ function makeNumeric(parse: (s: string) => number | null, format: (n: number | n
           inputMode="decimal"
           autoComplete="off"
           aria-invalid={invalid || undefined}
-          className={cn(inputClass, "tnum text-right", suffix && "pr-8", className)}
+          className={cn(inputClass, "tnum text-right", suffix && (suffix.length > 2 ? "pr-12" : "pr-8"), className)}
           value={text}
           onFocus={(e) => {
             setFocused(true);

@@ -5,6 +5,7 @@ import { DOCUMENT_LABELS, DOCUMENT_TYPES, normalizeSearch, type DocumentType } f
 import { can, requirePerm } from "../../core/auth";
 import { assertOpenPeriod, audit, DEFAULT_COMPANY, getSetting, setSetting } from "../../core/services";
 import { db, type Tx } from "../../db/client";
+import { nextCode } from "../../lib/codes";
 import { crud } from "../../lib/crud";
 import { conflict, forbidden, notFound } from "../../lib/errors";
 import { body, idParam, localToday, pageQuery, paged, sentVersion, zInt, zStr } from "../../lib/http";
@@ -234,12 +235,15 @@ const customersRoutes = new Hono<AppEnv>()
         id: customers.id, code: customers.code, name: customers.name, kind: customers.kind, city: customers.city, phone: customers.phone,
         email: customers.email, matriculeFiscal: customers.matriculeFiscal, isActive: customers.isActive, vatExempt: customers.vatExempt,
         priceListId: customers.priceListId, discountBp: customers.discountBp,
-        invoiced: sql<number>`(select coalesce(sum(total), 0) from sales_documents d where d.customer_id = ${customers.id} and d.type = 'invoice' and d.status = 'validated')`,
+        // written out: in a select on one table, `${customers.id}` becomes a bare "id", which the subquery takes for its own
+        invoiced: sql<number>`(select coalesce(sum(total), 0) from sales_documents d where d.customer_id = customers.id and d.type = 'invoice' and d.status = 'validated')`,
       })
       .from(customers).where(where).orderBy(asc(customers.name)).limit(p.pageSize).offset(p.offset).all();
     const total = db.select({ n: count() }).from(customers).where(where).get()!.n;
     return c.json(paged(items, total, p));
   })
+  .get("/next-code", requirePerm(SP.customersManage), (c) =>
+    c.json({ code: nextCode("C", db.select({ code: customers.code }).from(customers).all().map((r) => r.code), 4) }))
   .route(
     "/",
     crud({

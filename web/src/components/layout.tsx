@@ -1,12 +1,13 @@
 import { DropdownMenu } from "radix-ui";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
-import { ChevronsUpDown, KeyRound, LogOut, Moon, Search } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronsUpDown, KeyRound, LogOut, Moon, Search } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { hasUnsaved } from "@/lib/unsaved";
-import { useHotkey } from "@/lib/hotkeys";
-import { cn, modKey } from "@/lib/utils";
+import { BACK_KEYS, FORWARD_KEYS, useHistoryNav } from "@/lib/history";
+import { shortcutLabel, useHotkey } from "@/lib/hotkeys";
+import { cn, isMac, modKey } from "@/lib/utils";
 import { activeModules } from "@/modules/registry";
-import type { NavItem } from "@/modules/types";
+import type { CommandDef, NavItem } from "@/modules/types";
 import { useConfirm } from "./ui/dialog";
 import { CommandPalette } from "./command-palette";
 import { ShortcutsHelp } from "./shortcuts-help";
@@ -29,8 +30,32 @@ function NavEntry({ item }: { item: NavItem }) {
     >
       <item.icon size={15} strokeWidth={1.75} className="shrink-0" />
       <span className="truncate">{item.label}</span>
-      {item.shortcut && <Kbd className="ml-auto opacity-0 transition-opacity group-hover:opacity-100">{item.shortcut}</Kbd>}
+      {item.shortcut && <Kbd className="ml-auto opacity-70">{item.shortcut}</Kbd>}
     </NavLink>
+  );
+}
+
+/** Shortcut of a palette command ("c f"), usable from any screen. */
+function CommandHotkey({ command }: { command: CommandDef }) {
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  // already there: keep what is being typed
+  useHotkey(command.shortcut!, () => pathname !== command.to && navigate(command.to));
+  return null;
+}
+
+/** ← → through the pages visited. */
+function HistoryButtons() {
+  const { canBack, canForward, back, forward } = useHistoryNav();
+  // on a Mac the browser handles its own keys, and only it knows when a field needs them
+  useHotkey(BACK_KEYS, () => canBack && back(), { enabled: !isMac });
+  useHotkey(FORWARD_KEYS, () => canForward && forward(), { enabled: !isMac });
+  const button = "flex size-6 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-hover hover:text-fg disabled:pointer-events-none disabled:opacity-30";
+  return (
+    <div className="ml-auto flex shrink-0">
+      <button className={button} disabled={!canBack} onClick={back} aria-label="Page précédente" title={`Page précédente (${shortcutLabel(BACK_KEYS).join(" ")})`}><ArrowLeft size={14} /></button>
+      <button className={button} disabled={!canForward} onClick={forward} aria-label="Page suivante" title={`Page suivante (${shortcutLabel(FORWARD_KEYS).join(" ")})`}><ArrowRight size={14} /></button>
+    </div>
   );
 }
 
@@ -48,17 +73,19 @@ export function Layout() {
   const mods = activeModules(me);
   const visible = (n: NavItem) => !n.perm || can(n.perm);
   const settings = mods.flatMap((m) => m.settings ?? []).filter(visible);
+  const commands = mods.flatMap((m) => m.commands ?? []).filter((c) => c.shortcut && (!c.perm || can(c.perm)));
   const initials = me?.user.name.split(" ").map((s) => s[0]).slice(0, 2).join("").toUpperCase();
 
   return (
     <div className="flex h-full">
-      <aside className="no-print flex w-[232px] shrink-0 flex-col border-r border-border bg-bg">
-        <div className="flex h-[56px] items-center gap-2.5 px-4">
+      <aside className="no-print flex w-[248px] shrink-0 flex-col border-r border-border bg-bg">
+        <div className="flex h-[56px] items-center gap-2.5 pl-4 pr-3">
           <div className="flex size-7 items-center justify-center rounded-md bg-accent text-[12px] font-bold text-accent-fg">{(me?.company.name ?? "G")[0]}</div>
           <div className="min-w-0">
             <div className="truncate text-[13px] font-semibold tracking-[-0.01em]">{me?.company.name}</div>
             <div className="text-[11px] text-fg-subtle">Gestion commerciale</div>
           </div>
+          <HistoryButtons />
         </div>
 
         <button
@@ -114,6 +141,7 @@ export function Layout() {
       <main className="min-w-0 flex-1 overflow-hidden bg-bg">
         <Outlet />
       </main>
+      {commands.map((c) => <CommandHotkey key={c.id} command={c} />)}
       <CommandPalette />
       <ShortcutsHelp />
     </div>

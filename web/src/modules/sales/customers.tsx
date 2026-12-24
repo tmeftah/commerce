@@ -1,11 +1,13 @@
 import { useEffect } from "react";
 import { useNavigate, useParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import { FileText, Users } from "lucide-react";
+import { Users } from "lucide-react";
 import { formatAmount, formatRate, MATRICULE_FISCAL_RE } from "@app/shared";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useForm, useSave } from "@/lib/form";
+import { useBack } from "@/lib/history";
+import { Slot } from "@/modules/slots";
 import { useCatalogOptions } from "@/modules/products/api";
 import { ListPage, useServerList } from "@/components/list-page";
 import { Button } from "@/components/ui/button";
@@ -19,6 +21,7 @@ export function CustomersPage() {
   const navigate = useNavigate();
   const { id } = useParams();
   const { can } = useAuth();
+  const close = useBack("/customers");
   return (
     <>
       <ListPage
@@ -50,7 +53,7 @@ export function CustomersPage() {
           { key: "ca", header: "Facturé TTC", width: "130px", align: "right", cell: (r) => (r.invoiced ? formatAmount(r.invoiced) : <span className="text-fg-subtle">—</span>) },
         ]}
       />
-      {id && <CustomerDialog id={id === "new" ? null : Number(id)} onClose={() => navigate("/customers")} readOnly={!can("sales.customers.manage")} />}
+      {id && <CustomerDialog id={id === "new" ? null : Number(id)} onClose={close} readOnly={!can("sales.customers.manage")} />}
     </>
   );
 }
@@ -60,21 +63,36 @@ const empty = {
   priceListId: null as number | null, paymentTermsDays: 0, discountBp: 0, creditLimit: null as number | null, vatExempt: false, exemptionRef: "", stampExempt: false, notes: "", isActive: true,
 };
 
-function CustomerDialog({ id, onClose, readOnly }: { id: number | null; onClose: () => void; readOnly: boolean }) {
-  const navigate = useNavigate();
+/** Also opened over a document, to create the customer it is for: `initialName` and `onSaved`. */
+export function CustomerDialog({ id, onClose, readOnly, initialName = "", onSaved }: {
+  id: number | null;
+  onClose: () => void;
+  readOnly: boolean;
+  initialName?: string;
+  onSaved?: (saved: { id: number }) => void;
+}) {
   const opts = useCatalogOptions();
-  const form = useForm(empty);
+  const form = useForm({ ...empty, name: initialName });
   const { values: v, set, errors } = form;
   const q = useQuery({ queryKey: ["/sales/customers", id], queryFn: () => api.get<typeof empty>(`/sales/customers/${id}`), enabled: !!id });
   useEffect(() => {
     if (q.data) form.reset({ ...empty, ...Object.fromEntries(Object.entries(q.data).map(([k, x]) => [k, x ?? (typeof empty[k as keyof typeof empty] === "string" ? "" : x)])) } as typeof empty);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q.data]);
-  const save = useSave((b: typeof empty) => (id ? api.put(`/sales/customers/${id}`, b) : api.post("/sales/customers", b)), {
+  // a new one gets the next free code, which stays editable
+  const next = useQuery({ queryKey: ["/sales/customers", "next-code"], queryFn: () => api.get<{ code: string }>("/sales/customers/next-code"), enabled: !id && !readOnly, gcTime: 0 });
+  useEffect(() => {
+    if (!next.data) return;
+    const touched = form.dirty;
+    form.setValues((f) => (f.code ? f : { ...f, code: next.data.code }));
+    form.setDirty(touched); // a suggestion is not a change
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [next.data]);
+  const save = useSave((b: typeof empty) => (id ? api.put<{ id: number }>(`/sales/customers/${id}`, b) : api.post<{ id: number }>("/sales/customers", b)), {
     form,
-    invalidate: [["/sales/customers"]],
+    invalidate: [["/sales/customers"], ["/payments/parties"]],
     success: "Client enregistré",
-    onSuccess: onClose,
+    onSuccess: (saved) => (onSaved ? onSaved(saved) : onClose()),
   });
   const mfWarn = v.matriculeFiscal && !MATRICULE_FISCAL_RE.test(v.matriculeFiscal) ? "Format attendu : 1234567/A/M/000" : undefined;
   const text = (k: keyof typeof empty, label: string, o: { required?: boolean; span?: boolean; mono?: boolean; autoFocus?: boolean; hint?: string } = {}) => (
@@ -92,11 +110,7 @@ function CustomerDialog({ id, onClose, readOnly }: { id: number | null; onClose:
       className="w-[min(720px,calc(100vw-32px))]"
       footer={
         <>
-          {id && (
-            <Button variant="ghost" className="mr-auto" icon={<FileText size={14} />} onClick={() => navigate(`/sales/t/factures?customerId=${id}`)}>
-              Voir ses factures
-            </Button>
-          )}
+          {id && <div className="mr-auto flex items-center gap-4"><Slot name="party.links" kind="customer" id={id} from="card" /></div>}
           <Button variant="ghost" onClick={onClose}>Fermer</Button>
           {!readOnly && <Button variant="primary" type="submit" loading={save.isPending} shortcut="mod+enter">Enregistrer</Button>}
         </>

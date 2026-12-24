@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { FileText, Shuffle } from "lucide-react";
 import { DOCUMENT_FLOW, DOCUMENT_LABELS, formatAmount, STATUS_LABELS, type DocumentStatus, type DocumentType } from "@app/shared";
 import { api } from "@/lib/api";
@@ -50,7 +50,13 @@ export function DocumentsPage() {
   const { can } = useAuth();
   const status = params.get("status") ?? "";
   const customerId = params.get("customerId");
-  const list = useServerList<Row & { sum?: number }>("/sales/documents", { type, status, customerId });
+  const list = useServerList<Row & { sum?: number }>("/sales/documents", { type, status, customerId }, 50, type);
+  const setStatus = (s: string) => {
+    const next = new URLSearchParams(params);
+    if (s) next.set("status", s);
+    else next.delete("status");
+    setParams(next, { replace: true });
+  };
   const [selected, setSelected] = useState<Set<number>>(new Set());
   useEffect(() => setSelected(new Set()), [type, status]);
 
@@ -72,15 +78,15 @@ export function DocumentsPage() {
     <ListPage
       key={type}
       title={labels.many}
-      subtitle={customerId ? "Filtré sur un client" : undefined}
+      subtitle={customerId ? <>Client : {list.rows[0]?.customerName ?? "—"} · <Link className="hover:text-fg hover:underline" to={`/sales/t/${slug}`}>Voir tous les clients</Link></> : undefined}
       list={list}
       rowKey={(r) => r.id}
       onOpen={(r) => navigate(`/sales/${r.id}`)}
       onCreate={can(docPerm(type, "edit")) ? () => navigate(`/sales/new/${slug}`) : undefined}
-      createLabel={`Nouveau ${labels.one.toLowerCase()}`}
+      createLabel={labels.create}
       searchPlaceholder="N°, client, référence…"
       emptyIcon={<FileText size={18} />}
-      emptyText={`Aucun ${labels.one.toLowerCase()}`}
+      emptyText="Aucun document"
       selected={targets.length ? selected : undefined}
       onToggleSelect={targets.length ? (r) => setSelected((s) => { const n = new Set(s); if (n.has(r.id)) n.delete(r.id); else n.add(r.id); return n; }) : undefined}
       actions={
@@ -105,7 +111,7 @@ export function DocumentsPage() {
       tabs={
         <Tabs
           value={status}
-          onChange={(s) => setParams(s ? { status: s } : {}, { replace: true })}
+          onChange={setStatus}
           tabs={[
             { value: "", label: "Tous" },
             { value: "draft", label: "Brouillons" },

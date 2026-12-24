@@ -1,7 +1,7 @@
 // Places where a module can render UI inside another module's screens, without either
 // importing the other (e.g. the stock module adds a warehouse picker to sales documents).
 import type { ComponentType } from "react";
-import type { DocumentType, PurchaseType } from "@app/shared";
+import type { DocumentType, PartyKind, PurchaseType } from "@app/shared";
 import { useAuth } from "@/lib/auth";
 import { activeModules } from "./registry";
 
@@ -28,6 +28,11 @@ export interface SlotProps {
   "documents.editor.footer": { module: "sales" | "purchases"; documentId: number; type: string; status: "draft" | "validated" | "cancelled" };
   /** Under the customer of a sales document. `total` is the document's current TTC. */
   "sales.document.customer": { customerId: number | null; total: number; editable: boolean };
+  /**
+   * Links between the screens about one customer or supplier: card, invoices, account statement.
+   * `from` is the screen showing them; `hotkeys` enables their shortcuts there.
+   */
+  "party.links": { kind: PartyKind; id: number; from: "document" | "card" | "statement" | "payment"; hotkeys?: boolean };
   /** Toolbar of the stock levels page (null = all warehouses). */
   "stock.levels.actions": { warehouseId: number | null };
   /** Right column of the product page, for an existing product. */

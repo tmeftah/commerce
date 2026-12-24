@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useAuth } from "@/lib/auth";
+import { BACK_KEYS, FORWARD_KEYS } from "@/lib/history";
 import { useHotkey } from "@/lib/hotkeys";
 import { activeModules } from "@/modules/registry";
 import { Dialog } from "./ui/dialog";
@@ -7,17 +8,19 @@ import { Kbd } from "./ui/kbd";
 
 const GENERAL: [string, string][] = [
   ["mod+k", "Palette de commandes / recherche globale"],
+  [BACK_KEYS, "Page précédente"],
+  [FORWARD_KEYS, "Page suivante"],
   ["/", "Rechercher dans la liste"],
   ["n", "Nouvel élément"],
   ["arrowdown", "Ligne suivante (ou j)"],
   ["arrowup", "Ligne précédente (ou k)"],
   ["enter", "Ouvrir la ligne sélectionnée"],
-  ["pagedown", "Page suivante"],
+  ["pagedown", "Suite de la liste"],
   ["x", "Sélectionner la ligne (regroupement)"],
   ["alt+1", "Aller à la section 1, 2, 3… (fiche produit)"],
   ["mod+enter", "Enregistrer / valider le formulaire"],
   ["mod+s", "Enregistrer"],
-  ["escape", "Fermer / annuler"],
+  ["escape", "Quitter le champ, puis la page"],
   ["shift+?", "Afficher cette aide"],
 ];
 
@@ -25,16 +28,23 @@ const DOCUMENT: [string, string][] = [
   ["mod+enter", "Ajouter une ligne"],
   ["mod+backspace", "Supprimer la ligne courante"],
   ["alt+arrowup", "Remonter la ligne"],
+  ["mod+shift+enter", "Valider le document"],
+  ["t", "Transformer en…"],
   ["mod+p", "Imprimer"],
   ["e", "Encaisser / régler la facture"],
   ["i", "Utiliser un avoir sur la facture"],
+  ["f", "Fiche du client / fournisseur"],
+  ["s", "Son relevé de compte (solde)"],
 ];
 
 export function ShortcutsHelp() {
   const [open, setOpen] = useState(false);
-  const { me } = useAuth();
+  const { me, can } = useAuth();
   useHotkey(["shift+?", "?"], () => setOpen(true));
-  const nav = activeModules(me).flatMap((m) => [...m.nav, ...(m.settings ?? [])]).filter((n) => n.shortcut);
+  const mods = activeModules(me);
+  const allowed = (x: { shortcut?: string; perm?: string | string[] }) => !!x.shortcut && (!x.perm || can(x.perm));
+  const nav = mods.flatMap((m) => [...m.nav, ...(m.settings ?? [])]).filter(allowed);
+  const create = mods.flatMap((m) => m.commands ?? []).filter(allowed);
 
   const Section = ({ title, rows }: { title: string; rows: [string, string][] }) => (
     <div>
@@ -51,12 +61,13 @@ export function ShortcutsHelp() {
   );
 
   return (
-    <Dialog open={open} onOpenChange={setOpen} title="Raccourcis clavier" className="w-[min(760px,calc(100vw-32px))]">
-      <div className="grid gap-6 md:grid-cols-2">
+    <Dialog open={open} onOpenChange={setOpen} title="Raccourcis clavier" className="w-[min(1040px,calc(100vw-32px))]">
+      <div className="grid gap-6 md:grid-cols-3">
         <Section title="Général" rows={GENERAL} />
+        <Section title="Aller à (g puis…)" rows={nav.map((n) => [n.shortcut!, n.paletteLabel ?? n.label])} />
         <div className="flex flex-col gap-6">
-          <Section title="Navigation" rows={nav.map((n) => [n.shortcut!, n.label])} />
-          <Section title="Documents de vente" rows={DOCUMENT} />
+          <Section title="Créer (c puis…)" rows={create.map((c) => [c.shortcut!, c.label])} />
+          <Section title="Documents" rows={DOCUMENT} />
         </div>
       </div>
     </Dialog>

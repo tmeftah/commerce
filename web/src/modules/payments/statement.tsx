@@ -1,11 +1,12 @@
-import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Plus, Printer } from "lucide-react";
 import { formatAmount, type PartyKind } from "@app/shared";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { useBack, useVisitState } from "@/lib/history";
 import { useHotkey } from "@/lib/hotkeys";
+import { Slot } from "@/modules/slots";
 import { cn, formatDate } from "@/lib/utils";
 import { Button, Spinner } from "@/components/ui/button";
 import { inputClass } from "@/components/ui/input";
@@ -33,11 +34,12 @@ export function StatementPage() {
   const kind = kindFromSlug(slug);
   const navigate = useNavigate();
   const { can } = useAuth();
-  const [from, setFrom] = useState(`${new Date().getFullYear()}-01-01`);
-  const [to, setTo] = useState("");
+  const back = useBack(kind ? `/payments/balances/${KIND_SLUGS[kind]}` : "/");
+  const [from, setFrom] = useVisitState("from", `${new Date().getFullYear()}-01-01`);
+  const [to, setTo] = useVisitState("to", "");
   const st = useStatement(kind, Number(id), from, to);
   const printUrl = `/payments/statement/${slug}/${id}/print?from=${from}&to=${to}`;
-  useHotkey("escape", () => navigate(-1));
+  useHotkey("escape", back);
   useHotkey("mod+p", () => window.open(printUrl, "_blank"), { inInputs: true });
   useHotkey("e", () => kind && navigate(`/payments/new/${KIND_SLUGS[kind]}?partyId=${id}`), { enabled: !!kind && can(payPerm(kind, "edit")) });
 
@@ -53,7 +55,7 @@ export function StatementPage() {
       <PageHeader
         title={
           <span className="flex items-center gap-2.5">
-            <button onClick={() => navigate(-1)} className="rounded p-0.5 text-fg-subtle hover:bg-hover hover:text-fg" title="Retour (Esc)"><ArrowLeft size={16} /></button>
+            <button onClick={back} className="rounded p-0.5 text-fg-subtle hover:bg-hover hover:text-fg" title="Retour (Esc)"><ArrowLeft size={16} /></button>
             Relevé de compte
             <span className="font-normal text-fg-muted">{d.party.name}</span>
           </span>
@@ -61,6 +63,7 @@ export function StatementPage() {
         subtitle={`${d.party.code}${d.party.city ? ` · ${d.party.city}` : ""}`}
         actions={
           <>
+            <div className="mr-2 flex items-center gap-4"><Slot name="party.links" kind={kind} id={Number(id)} from="statement" hotkeys /></div>
             <Button variant="ghost" icon={<Printer size={14} />} onClick={() => window.open(printUrl, "_blank")} shortcut="mod+p">Imprimer</Button>
             {can(payPerm(kind, "edit")) && (
               <Button variant="primary" icon={<Plus size={14} />} onClick={() => navigate(`/payments/new/${KIND_SLUGS[kind]}?partyId=${id}`)} shortcut="e">

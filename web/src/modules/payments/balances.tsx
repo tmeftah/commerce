@@ -20,7 +20,7 @@ export function BalancesPage() {
   const navigate = useNavigate();
   const { can } = useAuth();
   const filter = params.get("filter") ?? "open";
-  const list = useServerList<BalanceRow>(`/payments/balances/${kind}`, { filter }, 500);
+  const list = useServerList<BalanceRow>(`/payments/balances/${kind}`, { filter }, 500, kind);
   const totals = (list.query.data as { totals?: Totals } | undefined)?.totals;
 
   if (!kind) return <EmptyState title="Page introuvable" />;

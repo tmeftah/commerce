@@ -7,6 +7,7 @@ import { formatQty } from "@app/shared";
 import { api, type Paged } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useForm, useSave } from "@/lib/form";
+import { useBack, useFreshKey } from "@/lib/history";
 import { useHotkey } from "@/lib/hotkeys";
 import { cn, formatDateTime, todayISO } from "@/lib/utils";
 import { LineSearch, type LookupItem } from "@/modules/products/line-search";
@@ -41,6 +42,11 @@ const HELP: Record<OperationType, string> = {
 const loadKey = (d: StockOperation) => `${d.id}:${d.status}:${d.updatedAt}`;
 
 export function OperationEditor() {
+  const { id, type } = useParams();
+  return <Editor key={useFreshKey(id, type)} />;
+}
+
+function Editor() {
   const { id: idParam, type: typeParam } = useParams();
   const id = idParam ? Number(idParam) : null;
   const navigate = useNavigate();
@@ -109,6 +115,7 @@ export function OperationEditor() {
     fullCount: v.fullCount, lines: v.lines.map((l) => ({ variantId: l.variantId, quantity: l.quantity })),
     updatedAt: id ? version.current : undefined,
   });
+  const back = useBack("/stock/operations");
   const save = useSave(
     (_: void) => (id ? api.put<StockOperation>(`/stock/operations/${id}`, payload()) : api.post<StockOperation>("/stock/operations", payload())),
     {
@@ -136,7 +143,7 @@ export function OperationEditor() {
           qc.setQueryData(["/stock/operations", r.id], r);
         } else {
           form.release(); // draft deleted
-          navigate("/stock/operations");
+          back();
         }
       },
     },
@@ -154,10 +161,12 @@ export function OperationEditor() {
     if (form.dirty && !(await save.mutateAsync().catch(() => null))) return;
     action.mutate("validate");
   };
-  const back = () => navigate("/stock/operations");
 
   useHotkey(["mod+s"], () => editable && save.mutate(), { inInputs: true });
   useHotkey("escape", back);
+  const canValidate = editable && can("stock.operations.validate");
+  // on a new operation, the first press saves the draft
+  useHotkey("mod+shift+enter", () => (id ? !action.isPending && void validate() : !save.isPending && save.mutate()), { inInputs: true, enabled: canValidate });
   useHotkey("mod+enter", () => document.getElementById("line-search")?.focus(), { inInputs: true, enabled: editable });
 
   /* ─────────── lines ─────────── */
@@ -226,8 +235,8 @@ export function OperationEditor() {
               </Button>
             )}
             {editable && <Button variant={id ? "secondary" : "primary"} loading={save.isPending} onClick={() => save.mutate()} shortcut="mod+s">Enregistrer</Button>}
-            {editable && id && can("stock.operations.validate") && (
-              <Button variant="primary" icon={<CheckCircle2 size={14} />} loading={action.isPending} onClick={validate}>Valider</Button>
+            {canValidate && id && (
+              <Button variant="primary" icon={<CheckCircle2 size={14} />} loading={action.isPending} onClick={validate} shortcut="mod+shift+enter">Valider</Button>
             )}
           </>
         }

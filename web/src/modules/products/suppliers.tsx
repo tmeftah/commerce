@@ -5,6 +5,8 @@ import { Truck } from "lucide-react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useForm, useSave } from "@/lib/form";
+import { useBack } from "@/lib/history";
+import { Slot } from "@/modules/slots";
 import { ListPage, useServerList } from "@/components/list-page";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -28,6 +30,7 @@ export function SuppliersPage() {
   const navigate = useNavigate();
   const { id } = useParams();
   const { can } = useAuth();
+  const close = useBack("/suppliers");
   return (
     <>
       <ListPage
@@ -48,7 +51,7 @@ export function SuppliersPage() {
           { key: "products", header: "Articles", width: "90px", align: "right", cell: (r) => r.productCount },
         ]}
       />
-      {id && <SupplierDialog id={id === "new" ? null : Number(id)} onClose={() => navigate("/suppliers")} readOnly={!can("products.suppliers.manage")} />}
+      {id && <SupplierDialog id={id === "new" ? null : Number(id)} onClose={close} readOnly={!can("products.suppliers.manage")} />}
     </>
   );
 }
@@ -57,19 +60,35 @@ const empty = {
   code: "", name: "", matriculeFiscal: "", contactName: "", phone: "", email: "", address: "", city: "", paymentTermsDays: 0, notes: "", isActive: true,
 };
 
-function SupplierDialog({ id, onClose, readOnly }: { id: number | null; onClose: () => void; readOnly: boolean }) {
-  const form = useForm(empty);
+/** Also opened over a document, to create the supplier it is for: `initialName` and `onSaved`. */
+export function SupplierDialog({ id, onClose, readOnly, initialName = "", onSaved }: {
+  id: number | null;
+  onClose: () => void;
+  readOnly: boolean;
+  initialName?: string;
+  onSaved?: (saved: { id: number }) => void;
+}) {
+  const form = useForm({ ...empty, name: initialName });
   const { values: v, set, errors } = form;
   const q = useQuery({ queryKey: ["/products/suppliers", id], queryFn: () => api.get<typeof empty>(`/products/suppliers/${id}`), enabled: !!id });
   useEffect(() => {
     if (q.data) form.reset(Object.fromEntries(Object.entries({ ...empty, ...q.data }).map(([k, x]) => [k, x ?? ""])) as typeof empty);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q.data]);
-  const save = useSave((b: typeof empty) => (id ? api.put(`/products/suppliers/${id}`, b) : api.post("/products/suppliers", b)), {
+  // a new one gets the next free code, which stays editable
+  const next = useQuery({ queryKey: ["/products/suppliers", "next-code"], queryFn: () => api.get<{ code: string }>("/products/suppliers/next-code"), enabled: !id && !readOnly, gcTime: 0 });
+  useEffect(() => {
+    if (!next.data) return;
+    const touched = form.dirty;
+    form.setValues((f) => (f.code ? f : { ...f, code: next.data.code }));
+    form.setDirty(touched); // a suggestion is not a change
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [next.data]);
+  const save = useSave((b: typeof empty) => (id ? api.put<{ id: number }>(`/products/suppliers/${id}`, b) : api.post<{ id: number }>("/products/suppliers", b)), {
     form,
-    invalidate: [["/products/suppliers"], ["/products/options"]],
+    invalidate: [["/products/suppliers"], ["/products/options"], ["/purchases/suppliers"], ["/payments/parties"]],
     success: "Fournisseur enregistré",
-    onSuccess: onClose,
+    onSuccess: (saved) => (onSaved ? onSaved(saved) : onClose()),
   });
   const text = (k: keyof typeof empty, label: string, props: { required?: boolean; span?: boolean; mono?: boolean; autoFocus?: boolean } = {}) => (
     <Field label={label} error={errors[k]} required={props.required} className={props.span ? "col-span-2" : undefined}>
@@ -85,6 +104,7 @@ function SupplierDialog({ id, onClose, readOnly }: { id: number | null; onClose:
       className="w-[min(640px,calc(100vw-32px))]"
       footer={
         <>
+          {id && <div className="mr-auto flex items-center gap-4"><Slot name="party.links" kind="supplier" id={id} from="card" /></div>}
           <Button variant="ghost" onClick={onClose}>Fermer</Button>
           {!readOnly && <Button variant="primary" type="submit" loading={save.isPending} shortcut="mod+enter">Enregistrer</Button>}
         </>

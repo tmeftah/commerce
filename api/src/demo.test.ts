@@ -38,6 +38,23 @@ describe("demo data", () => {
     expect(level(await check(gerant, "delivery"), "Stock insuffisant")).toBe("warn");
   });
 
+  it("counts per row in the lists, not over the whole table", async () => {
+    const list = async (url: string) => (await gerant.get(url)).data.items as any[];
+    for (const c of (await list("/sales/customers?active=all")).slice(0, 5)) {
+      const mine = await list(`/sales/documents?type=invoice&status=validated&pageSize=200&customerId=${c.id}`);
+      expect(c.invoiced, c.name).toBe(mine.reduce((sum, d) => sum + d.total, 0));
+    }
+    for (const s of await list("/products/suppliers?active=all")) {
+      expect(s.productCount, s.name).toBe((await list(`/products/items?active=all&pageSize=200&supplierId=${s.id}`)).length);
+    }
+    const [slip] = await list("/payments/deposits");
+    const cheques = (await gerant.get(`/payments/deposits/${slip.id}`)).data.items as { amount: number }[];
+    expect([slip.count, slip.total]).toEqual([cheques.length, cheques.reduce((sum, p) => sum + p.amount, 0)]);
+    const admin = await session("admin", "admin-test-pass");
+    const users = (await admin.get("/core/users")).data.items as any[];
+    expect(new Set(users.filter((u) => !u.isSuperadmin).map((u) => u.roles)).size).toBeGreaterThan(2);
+  });
+
   it("gives each demo account its own role", async () => {
     const clerk = await session("commercial", "demo1234");
     expect((await clerk.get("/payments/payments")).status).toBe(403);

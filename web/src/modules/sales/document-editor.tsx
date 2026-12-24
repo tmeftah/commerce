@@ -12,6 +12,7 @@ import { api, type Paged } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useValidationConfirm } from "@/lib/document-check";
 import { useForm, useSave } from "@/lib/form";
+import { useBack, useFreshKey } from "@/lib/history";
 import { useHotkey } from "@/lib/hotkeys";
 import { cn, formatDate, formatDateTime, narrowStale, todayISO, useDebounced } from "@/lib/utils";
 import { useCatalogOptions } from "@/modules/products/api";
@@ -24,6 +25,7 @@ import { AmountInput, Field, Input, QtyInput, RateInput, Select, Textarea, input
 import { Kbd } from "@/components/ui/kbd";
 import { Badge, Card, EmptyState, PageHeader } from "@/components/ui/misc";
 import { docPerm, TYPE_SLUGS, typeFromSlug, useSalesSettings, type CustomerRow, type DocLine, type SalesDocument } from "./api";
+import { CustomerDialog } from "./customers";
 import { StatusBadge } from "./documents";
 
 interface CustomerDetail {
@@ -59,6 +61,11 @@ interface Header {
 const loadKey = (d: SalesDocument) => `${d.id}:${d.status}:${d.updatedAt}`;
 
 export function DocumentEditor() {
+  const { id, type } = useParams();
+  return <Editor key={useFreshKey(id, type)} />;
+}
+
+function Editor() {
   const { id: idParam, type: typeSlug } = useParams();
   const id = idParam ? Number(idParam) : null;
   const navigate = useNavigate();
@@ -225,6 +232,8 @@ export function DocumentEditor() {
     ext: v.ext, updatedAt: id ? version.current : undefined,
   });
 
+  const back = useBack(type ? `/sales/t/${TYPE_SLUGS[type]}` : "/");
+
   const save = useSave(
     async (_: void) => {
       if (!v.customerId) {
@@ -266,28 +275,41 @@ export function DocumentEditor() {
         else if (d && "id" in d) qc.setQueryData(["/sales/documents", d.id], d);
         else {
           form.release(); // draft deleted
-          navigate(type ? `/sales/t/${TYPE_SLUGS[type]}` : "/");
+          back();
         }
       },
     },
   );
 
+  const checking = useRef(false);
   const validate = async () => {
-    if (!type || !id) return;
+    if (!type || !id || checking.current || action.isPending) return;
+    checking.current = true;
+    try {
+      await askAndValidate(type);
+    } finally {
+      checking.current = false;
+    }
+  };
+  const askAndValidate = async (type: DocumentType) => {
     // the checks run on the server: save first, so that they see what is on screen
     if (form.dirty && !(await save.mutateAsync().catch(() => null))) return;
     const ok = await confirmValidation(`/sales/documents/${id}`, {
-      title: `Valider ${DOCUMENT_LABELS[type].one.toLowerCase()} ?`,
+      title: `Valider ${DOCUMENT_LABELS[type].the} ?`,
       message: "Un numéro définitif lui sera attribué et le document ne pourra plus être modifié.",
     });
     if (ok) action.mutate({ kind: "validate", body: { updatedAt: version.current } });
   };
 
-  const back = () => navigate(type ? `/sales/t/${TYPE_SLUGS[type]}` : "/");
-
   useHotkey(["mod+s"], () => editable && save.mutate(), { inInputs: true });
   useHotkey("escape", back);
   useHotkey("mod+p", () => id && window.open(`/sales/${id}/print`, "_blank"), { inInputs: true });
+  const canValidate = editable && !!type && can(docPerm(type, "validate"));
+  // on a new document, the first press saves the draft
+  useHotkey("mod+shift+enter", () => (id ? void validate() : !save.isPending && save.mutate()), { inInputs: true, enabled: canValidate });
+  const [transformOpen, setTransformOpen] = useState(false);
+  const targets = (doc.data?.targets ?? []).filter((t) => can(docPerm(t, "edit")));
+  useHotkey("t", () => setTransformOpen(true), { enabled: targets.length > 0 });
   useHotkey("mod+enter", () => document.getElementById("line-search")?.focus(), { inInputs: true, enabled: editable });
 
   /* ─────────── lines ─────────── */
@@ -385,7 +407,6 @@ export function DocumentEditor() {
 
   const d = doc.data;
   const labels = DOCUMENT_LABELS[type];
-  const targets = (d?.targets ?? []).filter((t) => can(docPerm(t, "edit")));
   const transformedInto = (l: Line) => Object.entries(l.transformed ?? {}).filter(([, q]) => q);
 
   return (
@@ -424,8 +445,8 @@ export function DocumentEditor() {
               </DropdownMenu.Root>
             )}
             {targets.length > 0 && (
-              <DropdownMenu.Root>
-                <DropdownMenu.Trigger asChild><Button icon={<Shuffle size={14} />}>Transformer en…</Button></DropdownMenu.Trigger>
+              <DropdownMenu.Root open={transformOpen} onOpenChange={setTransformOpen}>
+                <DropdownMenu.Trigger asChild><Button icon={<Shuffle size={14} />} shortcut="t">Transformer en…</Button></DropdownMenu.Trigger>
                 <DropdownMenu.Portal>
                   <DropdownMenu.Content align="end" sideOffset={4} className="z-50 w-[220px] rounded-lg border border-border bg-panel p-1 shadow-pop animate-pop">
                     {targets.map((t) => (
@@ -438,8 +459,8 @@ export function DocumentEditor() {
               </DropdownMenu.Root>
             )}
             {editable && <Button variant={id ? "secondary" : "primary"} loading={save.isPending} onClick={() => save.mutate()} shortcut="mod+s">Enregistrer</Button>}
-            {editable && id && can(docPerm(type, "validate")) && (
-              <Button variant="primary" icon={<CheckCircle2 size={14} />} loading={action.isPending} onClick={validate}>Valider</Button>
+            {canValidate && id && (
+              <Button variant="primary" icon={<CheckCircle2 size={14} />} loading={action.isPending} onClick={validate} shortcut="mod+shift+enter">Valider</Button>
             )}
           </>
         }
@@ -463,10 +484,10 @@ export function DocumentEditor() {
 
           {/* ─────────── header ─────────── */}
           <fieldset disabled={!editable} className="grid grid-cols-[1.4fr_1fr] gap-4">
-            <Card title="Client">
+            <Card title="Client" actions={v.customerId && <div className="flex items-center gap-4"><Slot name="party.links" kind="customer" id={v.customerId} from="document" hotkeys /></div>}>
               <CustomerPicker
                 value={v.customerId}
-                label={d?.customer ? `${d.customer.name}` : cust?.name}
+                label={d?.customer && d.customerId === v.customerId ? d.customer.name : cust?.name}
                 invalid={!!errors.customerId}
                 onChange={(cid) => void changeCustomer(cid)}
                 autoFocus={!id}
@@ -716,6 +737,8 @@ function MenuItem({ icon: Icon, children, onSelect, danger }: { icon: typeof Cop
 /* ───────────────────────────── customer picker ───────────────────────────── */
 
 function CustomerPicker({ value, label, onChange, invalid, autoFocus }: { value: number | null; label?: string; onChange: (id: number) => void; invalid?: boolean; autoFocus?: boolean }) {
+  const { can } = useAuth();
+  const [creating, setCreating] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const dq = useDebounced(q, 120);
   const res = useQuery({
@@ -726,7 +749,12 @@ function CustomerPicker({ value, label, onChange, invalid, autoFocus }: { value:
   // while the debounce is pending, keep showing the previous results (narrowed to what is typed)
   const stale = dq !== q || res.isPlaceholderData;
   const items = narrowStale(res.data?.items ?? [], q, stale, (c) => `${c.code} ${c.name} ${c.city ?? ""} ${c.matriculeFiscal ?? ""} ${c.phone ?? ""}`).map((c) => ({ value: c.id, label: c.name, hint: c.city ?? undefined, keywords: c.code, code: c.code }));
+  const pick = (id: number) => {
+    onChange(id);
+    setTimeout(() => document.getElementById("line-search")?.focus(), 30);
+  };
   return (
+    <>
     <Autocomplete
       className="h-9 text-[14px]"
       autoFocus={autoFocus}
@@ -741,10 +769,11 @@ function CustomerPicker({ value, label, onChange, invalid, autoFocus }: { value:
       placeholder="Rechercher un client (nom, code, ville, matricule…)"
       emptyLabel="Aucun client"
       onSelect={(o) => {
-        if (!o) return;
-        onChange(Number(o.value));
-        setTimeout(() => document.getElementById("line-search")?.focus(), 30);
+        if (o) pick(Number(o.value));
       }}
+      // only once the search has answered, so that a fast Enter can't create an existing customer
+      onCreate={can("sales.customers.manage") && !stale && !res.isFetching ? setCreating : undefined}
+      createLabel="Créer le client"
       renderItem={(o) => (
         <>
           <span className="w-[64px] shrink-0 font-mono text-[11.5px] text-fg-subtle">{o.keywords}</span>
@@ -753,5 +782,9 @@ function CustomerPicker({ value, label, onChange, invalid, autoFocus }: { value:
         </>
       )}
     />
+    {creating !== null && (
+      <CustomerDialog id={null} initialName={creating} readOnly={false} onClose={() => setCreating(null)} onSaved={(c) => { setCreating(null); pick(c.id); }} />
+    )}
+    </>
   );
 }

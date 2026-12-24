@@ -62,7 +62,8 @@ export function DataTable<T>({
 
   useEffect(() => {
     body.current?.children[active]?.scrollIntoView({ block: "nearest" });
-  }, [active]);
+    // rows.length: back on a list, its rows may arrive after the remembered position
+  }, [active, rows.length > 0]);
 
   const enabled = hotkeysEnabled && rows.length > 0;
   useHotkey(["arrowdown", "j"], () => setActive(active + 1), { enabled });
@@ -118,7 +119,10 @@ export function DataTable<T>({
               key={rowKey(row)}
               data-active={i === active || undefined}
               onMouseMove={() => i !== active && setActive(i)}
-              onClick={() => onOpen?.(row)}
+              onClick={() => {
+                if (i !== active) setActive(i);
+                onOpen?.(row);
+              }}
               data-selected={selected?.has(rowKey(row)) || undefined}
               className={cn("group cursor-default data-[selected]:bg-subtle", onOpen && "cursor-pointer", rowClassName?.(row))}
             >

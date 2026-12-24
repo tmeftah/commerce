@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useVisitState } from "@/lib/history";
 import { useNavigate } from "react-router";
 import { Box, FileUp } from "lucide-react";
 import { formatAmount, formatRate } from "@app/shared";
@@ -32,9 +32,9 @@ export function ProductsPage() {
   const navigate = useNavigate();
   const { can } = useAuth();
   const opts = useCatalogOptions();
-  const [categoryId, setCategoryId] = useState<number | null>(null);
-  const [active, setActive] = useState("true");
-  const [priceListId, setPriceListId] = useState<number | null>(null);
+  const [categoryId, setCategoryId] = useVisitState<number | null>("category", null);
+  const [active, setActive] = useVisitState("active", "true");
+  const [priceListId, setPriceListId] = useVisitState<number | null>("priceList", null);
   const list = useServerList<Row>("/products/items", { categoryId, active, priceListId });
   const showCost = can("products.costs.view");
   const pl = opts.data?.priceLists.find((p) => p.id === priceListId) ?? opts.data?.priceLists[0];

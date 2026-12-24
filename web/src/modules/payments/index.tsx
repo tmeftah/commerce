@@ -6,7 +6,7 @@ import { PaymentsPage } from "./payments";
 import { PortfolioPage } from "./portfolio";
 import { PrintDeposit, PrintPayment, PrintStatement } from "./print";
 import { PaymentSettingsPage } from "./settings";
-import { CustomerExposure, DocumentListPayment, DocumentPayments } from "./slots";
+import { AccountLink, CustomerExposure, DocumentListPayment, DocumentPayments } from "./slots";
 import { StatementPage } from "./statement";
 
 const customer = ["payments.customer.view", "payments.customer.edit"];
@@ -37,7 +37,7 @@ export const paymentsModule: WebModule = {
     { path: "/payments/:id/print", element: <PrintPayment />, perm: any, bare: true },
   ],
   commands: [
-    { id: "new-payment-in", label: "Nouvel encaissement", group: "Créer", icon: HandCoins, perm: "payments.customer.edit", to: "/payments/new/clients", keywords: "règlement client paiement chèque espèces virement traite" },
+    { id: "new-payment-in", label: "Nouvel encaissement", group: "Créer", icon: HandCoins, perm: "payments.customer.edit", to: "/payments/new/clients", shortcut: "c e", keywords: "règlement client paiement chèque espèces virement traite" },
     { id: "new-payment-out", label: "Nouveau règlement fournisseur", group: "Créer", icon: HandCoins, perm: "payments.supplier.edit", to: "/payments/new/fournisseurs", keywords: "décaissement paiement fournisseur retenue à la source" },
     { id: "payments-overdue", label: "Clients en retard de paiement", group: "Aller à", icon: ScrollText, perm: customer, to: "/payments/balances/clients?filter=overdue", keywords: "impayés échus relance balance âgée" },
     { id: "payments-deposit", label: "Chèques à remettre en banque", group: "Aller à", icon: FileStack, perm: customer, to: "/payments/portfolio?tab=receivable", keywords: "portefeuille bordereau remise" },
@@ -46,5 +46,6 @@ export const paymentsModule: WebModule = {
     "documents.list.status": DocumentListPayment,
     "documents.editor.footer": DocumentPayments,
     "sales.document.customer": CustomerExposure,
+    "party.links": AccountLink,
   },
 };

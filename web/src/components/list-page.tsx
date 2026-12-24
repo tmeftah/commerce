@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useLocation, useNavigationType } from "react-router";
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { api, type Paged } from "@/lib/api";
 import { useHotkey } from "@/lib/hotkeys";
@@ -9,19 +10,49 @@ import { Button } from "./ui/button";
 import { Kbd } from "./ui/kbd";
 import { EmptyState, PageHeader } from "./ui/misc";
 
-/** Hook: paged + searchable server list. */
-export function useServerList<T>(path: string, params: Record<string, string | number | boolean | null | undefined> = {}, pageSize = 50) {
-  const [q, setQ] = useState("");
-  const [page, setPage] = useState(1);
-  const dq = useDebounced(q, 160);
+interface ListState {
+  q: string;
+  page: number;
+  /** Highlighted row. */
+  active: number;
+  /** The search is being typed: wait before querying. */
+  typing?: boolean;
+}
+/** Search, page and row of each list visited, to find them again with back / forward. */
+const visited = new Map<string, ListState>();
+
+/**
+ * Hook: paged + searchable server list. `scope` tells apart the lists one screen shows in turn
+ * (devis, factures…): each starts with its own empty search.
+ */
+export function useServerList<T>(path: string, params: Record<string, string | number | boolean | null | undefined> = {}, pageSize = 50, scope: string | null = "") {
+  const location = useLocation();
+  const comingBack = useNavigationType() === "POP";
+  const place = `${location.key}|${path}`;
   const key = JSON.stringify(params);
-  useEffect(() => setPage(1), [dq, key]);
+  const first = (): ListState => ({ q: new URLSearchParams(location.search).get("q") ?? "", page: 1, active: 0 });
+  const [stored, setState] = useState(() => ({ ...(visited.get(place) ?? first()), place, key, scope }));
+  let state = stored;
+  if (stored.place !== place || stored.key !== key) {
+    // another page or filter, without the screen being rebuilt
+    const other = stored.scope !== scope;
+    const saved = stored.place !== place && (other || comingBack) ? visited.get(place) : undefined;
+    state = { ...(saved ?? (other ? first() : stored.key !== key ? { ...stored, page: 1, active: 0 } : stored)), place, key, scope };
+    setState(state);
+  }
+  const { q, page, active } = state;
+  useEffect(() => void visited.set(place, { q, page, active }), [place, q, page, active]);
+  const setQ = (v: string) => setState((s) => ({ ...s, q: v, page: 1, active: 0, typing: true }));
+  const setPage = (n: number) => setState((s) => ({ ...s, page: n, active: 0 }));
+  const setActive = (n: number) => setState((s) => ({ ...s, active: n }));
+  const debounced = useDebounced(q, 160);
+  const dq = state.typing ? debounced : q;
   const query = useQuery({
     queryKey: [path, "list", dq, page, params],
     queryFn: () => api.get<Paged<T> & Record<string, unknown>>(path, { q: dq, page, pageSize, ...params }),
     placeholderData: keepPreviousData,
   });
-  return { q, setQ, page, setPage, query, rows: query.data?.items ?? [], total: query.data?.total ?? 0, pageSize };
+  return { q, setQ, page, setPage, active, setActive, query, rows: query.data?.items ?? [], total: query.data?.total ?? 0, pageSize };
 }
 
 /**
@@ -65,14 +96,13 @@ export function ListPage<T>({
   onToggleSelect?: (r: T) => void;
 }) {
   const search = useRef<HTMLInputElement>(null);
-  const [active, setActive] = useState(0);
+  const { active, setActive } = list;
   const pages = Math.max(1, Math.ceil(list.total / list.pageSize));
 
   useHotkey("/", () => search.current?.focus());
-  useHotkey(["n", "c"], () => onCreate?.(), { enabled: !!onCreate });
+  useHotkey("n", () => onCreate?.(), { enabled: !!onCreate });
   useHotkey("pagedown", () => list.page < pages && list.setPage(list.page + 1));
   useHotkey("pageup", () => list.page > 1 && list.setPage(list.page - 1));
-  useEffect(() => setActive(0), [list.q, list.page]);
 
   return (
     <div className="flex h-full flex-col">
