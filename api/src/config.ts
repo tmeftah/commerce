@@ -6,8 +6,9 @@ export const config = {
   env: env.NODE_ENV ?? "development",
   isProd: env.NODE_ENV === "production",
   port: Number(env.PORT ?? 3000),
-  databasePath: path.resolve(env.DATABASE_PATH ?? "../data/commerce.db"),
-  backupDir: path.resolve(env.BACKUP_DIR ?? "../backups"),
+  // defaults for development; the production image sets its own paths
+  databasePath: path.resolve(env.DATABASE_PATH ?? "../data/dev/commerce.db"),
+  backupDir: path.resolve(env.BACKUP_DIR ?? "../backups/dev"),
   /** Second place for automatic backups, off this disk. */
   backupCopyDir: env.BACKUP_COPY_DIR ? path.resolve(env.BACKUP_COPY_DIR) : null,
   migrationsDir: path.resolve(env.MIGRATIONS_DIR ?? "./drizzle"),

@@ -11,14 +11,55 @@ relevés). French UI, keyboard-first, REST API, SQLite, Docker.
 
 ```sh
 make dev          # dev stack in Docker: web http://localhost:5173, API on :3000
-make seed-demo    # optional: sample catalogue, customers and documents
+make seed-demo    # optional, on an empty database: a year of sample business (about 20 s)
 ```
 
-First login: `admin` / `admin1234` in dev. In production the account comes from
+First login: `admin` / `admin1234` in dev (or `ADMIN_PASSWORD` when `.env` sets it). The first start
+downloads the packages; later ones reuse them until `package-lock.json` changes. In production the account comes from
 `ADMIN_USERNAME` / `ADMIN_PASSWORD` in `.env`.
 
 Without Docker: `make install`, then `npm -w api run dev` and `npm -w web run dev`
 (the web dev server proxies `/api` to `API_URL`, default `http://localhost:3000`).
+
+The dev database is `data/dev/commerce.db` and its backups go to `backups/dev`, apart from
+production's `data/commerce.db` and `backups`. Both stacks can run on one machine.
+
+## Demo data
+
+`make seed-demo` plays a year of a fictional hardware dealer, ending today: 32 products, 14 customers,
+6 suppliers, 2 warehouses, and about 800 sales documents, 240 purchase documents and 430 payments.
+It needs an empty database and every module, and is refused in production. All names, tax numbers and
+banks are invented.
+
+| Account (password `demo1234`) | Role |
+|---|---|
+| `gerant` | Everything except users and roles |
+| `commercial` | Quotes, orders, deliveries, customers; no purchase prices |
+| `magasin` | Receipts, stock, inventories |
+| `compta` | Payments, cheques, balances, statements |
+
+What to look at (search the customer code with `Ctrl K`):
+
+| Where | What it shows |
+|---|---|
+| Tableau de bord | Twelve months of revenue, best sellers, drafts |
+| Factures → draft of C0006 | Sale at a loss and free article: press *Valider* as `gerant` to see the warnings |
+| Bons de livraison → draft of C0004 | More than the stock: refused to `commercial`, `gerant` can confirm |
+| C0011 Chantiers du Littoral | Overdue invoices of several ages, a bounced cheque, credit limit exceeded, *relevé de compte* |
+| C0001 Ben Salah BTP | Order `CHANTIER-NORD` delivered in two parts, a balance to deliver, nothing invoiced: select both BL with `x` to invoice them together |
+| C0008 Peinture & Déco | Credit note available: press `i` on the open invoice |
+| C0002 Hôtel La Corniche | Invoice half paid, and an advance to allocate (`l` on the payment) |
+| C0007, C0009 | Customer exempt from VAT; customer exempt from the stamp |
+| Effets | Cheques in the portfolio, at the bank, cashed and bounced; traites; post-dated cheque |
+| État du stock → Sous le seuil | Articles to reorder with *Réapprovisionner* |
+| Opérations | Transfers to the shop, breakage, monthly counts, one count in progress |
+| Achats | Order partly received (`OFFRE-118`), supplier credit note, 1 % withholding on payments |
+| Produits | Colours and sizes, barcodes, quantity prices, a promotion (`VISS-18V`), an archived article |
+| Société | A closed period: older documents can't be cancelled |
+| Journal d'activité | Who did what, on each day of the year |
+
+The story is in `api/src/db/demo.ts`. It calls the real API as each user, with the clock set to the
+day, so it obeys every business rule.
 
 ## Production
 
@@ -59,7 +100,7 @@ the host in `./data` (the SQLite DB) and `./backups`. Migrations run automatical
 | Target | |
 |---|---|
 | `dev`, `dev-up`, `dev-down`, `dev-logs`, `dev-shell` | Dev stack (foreground / background / stop / logs / shell) |
-| `seed-demo` | Load demo data into the dev DB |
+| `seed-demo` | Load a year of demo business into an empty dev DB (see *Demo data*) |
 | `db-generate NAME=…` | Generate a migration after changing a schema |
 | `dev-backup`, `dev-reset` | Back up / delete the dev DB |
 | `prod`, `prod-down`, `prod-logs`, `prod-restart`, `prod-shell` | Production stack |
@@ -400,6 +441,8 @@ make test   # shared maths (vitest) + API integration tests on a throwaway SQLit
 credit-note limits, dates and closing, concurrent edits, credit notes used on other invoices, credit
 limit, duplicate cheques and supplier invoices, CMP after a cancellation, deletion of used products,
 default passwords and backup copies.
+
+`api/src/demo.test.ts` plays five months of the demo, so that a new rule can't silently break it.
 
 `api/src/api.test.ts` exercises the rest of the app:
 - authentication and the CSRF guard

@@ -16,14 +16,16 @@ type App = { request: (url: string, init?: RequestInit) => Response | Promise<Re
 export let app: App;
 let closeDb: () => void;
 
-export async function startApp() {
+/** `demo`: the few records most tests build on, or five months of the real demo (`make seed-demo`). */
+export async function startApp({ demo = "short" }: { demo?: "short" | "full" } = {}) {
   const { runMigrations } = await import("./db/migrate");
   const { runSeed, runDemoSeed } = await import("./db/seed");
   const { createApp } = await import("./app");
   const { sqlite } = await import("./db/client");
   await runMigrations();
   await runSeed();
-  await runDemoSeed();
+  if (demo === "full") await (await import("./db/demo")).runDemo({ months: 5 });
+  else await runDemoSeed();
   app = createApp();
   closeDb = () => sqlite.close();
 }

@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { app, session, startApp, stopApp, type Client } from "./test-app";
 
-beforeAll(startApp);
+beforeAll(() => startApp());
 afterAll(stopApp);
 
 let admin: Client;

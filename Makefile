@@ -17,7 +17,7 @@ dev: ## Start the dev stack in the foreground (web: http://localhost:5173)
 
 dev-up: ## Start the dev stack in the background
 	$(DEV) up --build -d
-	@echo "→ http://localhost:$${WEB_PORT:-5173}  (admin / admin1234)"
+	@echo "→ http://localhost:$${WEB_PORT:-5173}  (admin / ADMIN_PASSWORD from .env, else admin1234)"
 
 dev-down: ## Stop the dev stack
 	$(DEV) down
@@ -31,16 +31,16 @@ dev-shell: ## Shell in the dev API container
 db-generate: ## Generate a migration after changing a schema (NAME=add_stock)
 	$(DEV) exec api npm -w api run db:generate -- $(if $(NAME),--name $(NAME),)
 
-seed-demo: ## Load demo data (catalogue, customers, documents) into the dev database
+seed-demo: ## Load a year of demo business into an empty dev database
 	$(DEV) exec api npm -w api run db:seed
 
-dev-backup: ## Back up the dev database to ./backups
+dev-backup: ## Back up the dev database to ./backups/dev
 	$(DEV) exec api npx -w api tsx src/scripts/backup.ts
 
 dev-reset: ## Delete the dev database (asks for confirmation)
-	@read -p "Delete ./data/commerce.db ? [y/N] " a && [ "$$a" = "y" ]
+	@read -p "Delete ./data/dev/commerce.db (dev only) ? [y/N] " a && [ "$$a" = "y" ]
 	$(DEV) stop api
-	rm -f data/commerce.db data/commerce.db-wal data/commerce.db-shm
+	rm -f data/dev/commerce.db data/dev/commerce.db-wal data/dev/commerce.db-shm
 	$(DEV) start api
 
 ##@ Production

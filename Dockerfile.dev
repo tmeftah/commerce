@@ -4,6 +4,6 @@ WORKDIR /app
 ENV npm_config_fetch_retries=5 npm_config_fetch_retry_maxtimeout=120000 npm_config_fetch_timeout=600000
 # build tools: npm runs node-gyp for better-sqlite3 (it then uses the bundled prebuild)
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ && rm -rf /var/lib/apt/lists/*
-RUN mkdir -p /app/node_modules /app/data /app/backups && chown -R node:node /app
+RUN mkdir -p /app/node_modules /app/data /app/backups /home/node/.npm && chown -R node:node /app /home/node/.npm
 USER node
 ENV NODE_ENV=development
