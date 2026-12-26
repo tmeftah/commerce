@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { DropdownMenu } from "radix-ui";
-import { ArrowLeft, Ban, CheckCircle2, ChevronDown, Copy, GripVertical, Printer, Shuffle, Trash2, TriangleAlert, X } from "lucide-react";
+import { ArrowLeft, Ban, CheckCircle2, ChevronDown, Copy, GripVertical, PackageCheck, PackageOpen, Printer, Shuffle, Trash2, TriangleAlert, X } from "lucide-react";
 import {
   computeDocument, describeCost, DOCUMENT_FLOW, DOCUMENT_LABELS, formatAmount, formatQty, formatRate, lossBelowCost, STATUS_LABELS,
   type DocumentType, type UnitCost,
@@ -12,6 +12,7 @@ import { api, type Paged } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useValidationConfirm } from "@/lib/document-check";
 import { useForm, useSave } from "@/lib/form";
+import { LinkBanner } from "@/components/link-banner";
 import { useBack, useFreshKey } from "@/lib/history";
 import { useHotkey } from "@/lib/hotkeys";
 import { cn, formatDate, formatDateTime, narrowStale, todayISO, useDebounced } from "@/lib/utils";
@@ -298,7 +299,7 @@ function Editor() {
   );
 
   const action = useSave(
-    async ({ kind, body }: { kind: "validate" | "cancel" | "duplicate" | "delete" | "convert"; body?: unknown }) => {
+    async ({ kind, body }: { kind: "validate" | "cancel" | "duplicate" | "delete" | "convert" | "close" | "reopen" | "link"; body?: unknown }) => {
       if (kind === "delete") return api.del<SalesDocument>(`/sales/documents/${id}`);
       if (kind === "convert") return api.post<SalesDocument>("/sales/documents/convert", body);
       return api.post<SalesDocument>(`/sales/documents/${id}/${kind}`, body ?? {});
@@ -319,6 +320,13 @@ function Editor() {
       },
     },
   );
+
+  const link = async () => {
+    // what is on screen first, so that nothing typed is lost
+    if (form.dirty && !(await save.mutateAsync().catch(() => null))) return;
+    if (form.unsaved()) return;
+    action.mutate({ kind: "link" });
+  };
 
   const checking = useRef(false);
   const validate = async () => {
@@ -478,6 +486,14 @@ function Editor() {
                 <DropdownMenu.Portal>
                   <DropdownMenu.Content align="end" sideOffset={4} className="z-50 w-[230px] rounded-lg border border-border bg-panel p-1 shadow-pop animate-pop">
                     {can(docPerm(type, "edit")) && <MenuItem icon={Copy} onSelect={() => action.mutate({ kind: "duplicate" })}>Dupliquer</MenuItem>}
+                    {d?.status === "validated" && type === "order" && can(docPerm(type, "validate")) && (d.closedAt
+                      ? <MenuItem icon={PackageOpen} onSelect={() => action.mutate({ kind: "reopen" })}>Rouvrir la commande</MenuItem>
+                      : (
+                        <MenuItem icon={PackageCheck} onSelect={async () => {
+                          const reason = await confirm({ title: "Solder cette commande ?", message: "Le reste ne sera plus livré : la marchandise n'est plus réservée. Ce qui est déjà livré ou facturé ne change pas. Vous pourrez rouvrir la commande.", prompt: { label: "Motif", required: true }, confirmLabel: "Solder" });
+                          if (reason) action.mutate({ kind: "close", body: { reason } });
+                        }}>Solder le reste</MenuItem>
+                      ))}
                     {d?.status === "validated" && can("sales.documents.cancel") && (
                       <MenuItem icon={Ban} danger onSelect={async () => {
                         const reason = await confirm({ title: "Annuler ce document ?", message: "Le document reste dans l'historique avec le statut « Annulé ». Sa numérotation est conservée.", prompt: { label: "Motif d'annulation", required: true }, danger: true, confirmLabel: "Annuler le document" });
@@ -520,6 +536,12 @@ function Editor() {
               <span className="font-medium text-fg">Document annulé.</span> Motif : {d.cancelReason}
             </div>
           )}
+          {d?.closedAt && (
+            <div className="rounded-lg border border-border bg-subtle px-4 py-3 text-[12.5px] text-fg-muted">
+              <span className="font-medium text-fg">Commande soldée le {formatDateTime(d.closedAt)}.</span> Motif : {d.closeReason}
+            </div>
+          )}
+          {id && d && editable && <LinkBanner path={`/sales/documents/${id}`} version={d.updatedAt} labels={DOCUMENT_LABELS} loading={action.isPending || save.isPending} onLink={link} />}
           {(d?.sources.length || d?.derived.length) ? (
             <div className="flex flex-wrap items-center gap-2 text-[12px] text-fg-muted">
               {d.sources.length > 0 && <span>Origine :</span>}

@@ -30,6 +30,7 @@ const DOCUMENT: [string, string][] = [
   ["alt+arrowup", "Remonter la ligne"],
   ["mod+shift+enter", "Valider le document"],
   ["t", "Transformer en…"],
+  ["mod+shift+l", "Rattacher à la commande ou au BL existant"],
   ["mod+p", "Imprimer"],
   ["e", "Encaisser / régler la facture"],
   ["i", "Utiliser un avoir sur la facture"],

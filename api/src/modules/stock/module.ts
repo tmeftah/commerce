@@ -13,7 +13,7 @@ import type { ApiModule, AppEnv, AuthUser } from "../types";
 import { stockCosts, stockLevels, stockMovements, stockOperationLines, stockOperations, warehouses, MOVEMENT_KINDS, type MovementKind } from "./schema";
 import { seedStock, seedStockDemo } from "./seed";
 import {
-  DEFAULT_STOCK_SETTINGS, defaultWarehouseId, loadOperation, OPERATION_LABELS, onPurchaseDocumentCancelled, onPurchaseDocumentValidated, onSalesDocumentCancelled, onSalesDocumentValidated,
+  DEFAULT_STOCK_SETTINGS, defaultWarehouseId, loadOperation, OPERATION_LABELS, onPurchaseDocumentCancelled, onPurchaseDocumentValidated, repriceReceipts, onSalesDocumentCancelled, onSalesDocumentValidated,
   reservedFor, reservedQuantities, stockSettings, validateOperation, writeOperation, type OperationType,
 } from "./service";
 import { minQtyInput, operationInput, settingsInput, warehouseInput } from "./validation";
@@ -370,8 +370,14 @@ export const stockModule: ApiModule = {
   hooks: {
     "sales.document.validated": (tx, doc, user, issues) => onSalesDocumentValidated(tx, doc, user, issues),
     "sales.document.cancelled": (tx, doc, user) => onSalesDocumentCancelled(tx, doc, user),
-    "purchases.document.validated": (tx, doc, user, issues) => onPurchaseDocumentValidated(tx, doc, user, issues),
-    "purchases.document.cancelled": (tx, doc, user) => onPurchaseDocumentCancelled(tx, doc, user),
+    "purchases.document.validated": (tx, doc, user, issues) => {
+      onPurchaseDocumentValidated(tx, doc, user, issues);
+      if (doc.type === "invoice" || doc.type === "receipt") repriceReceipts(tx, doc.id);
+    },
+    "purchases.document.cancelled": (tx, doc, user) => {
+      onPurchaseDocumentCancelled(tx, doc, user);
+      if (doc.type === "invoice" || doc.type === "receipt") repriceReceipts(tx, doc.id);
+    },
     "products.usage": (tx, variantIds) =>
       tx.select({ n: count() }).from(stockMovements).where(inArray(stockMovements.variantId, variantIds)).get()!.n +
       tx.select({ n: count() }).from(stockOperationLines).where(inArray(stockOperationLines.variantId, variantIds)).get()!.n,

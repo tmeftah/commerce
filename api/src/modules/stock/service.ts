@@ -8,6 +8,7 @@ import { conflict, notFound, validationError } from "../../lib/errors";
 import { assertNoBlock, listSome, raise, type ControlMode, type Issue } from "../issues";
 import { isModuleEnabled, type PurchaseDocumentEvent, type SalesDocumentEvent } from "../hooks";
 import { products, units, variants } from "../products/schema";
+import { openQuantitySql } from "../../lib/chain";
 import { bestCost } from "../products/service";
 import { salesDocumentLines } from "../sales/schema";
 import type { AuthUser } from "../types";
@@ -431,6 +432,49 @@ export function onPurchaseDocumentValidated(tx: Tx, doc: PurchaseDocumentEvent, 
   }
 }
 
+/**
+ * The supplier's invoice has the last word on the price: the goods it covers are valued at it, and the
+ * CMP is rebuilt. Called when an invoice is validated or cancelled (the receipt's own price comes back).
+ */
+export function repriceReceipts(tx: Tx, invoiceId: number) {
+  const { lines, docs } = CHAINS.purchases;
+  const roots = new Set(tx.all<{ id: number }>(sql`select id from ${lines} where document_id = ${invoiceId} and variant_id is not null and source_line_id is not null`).map((l) => chainRoot(tx, "purchases", l.id).id));
+  const touched = new Set<number>();
+  for (const root of roots) {
+    const rows = tx.all<{ id: number; type: string; source: number | null; variantId: number; quantity: number; cost: number; moved: number }>(sql`
+      with recursive tree(id) as (
+        select ${root}
+        union all
+        select l.id from ${lines} l join tree t on l.source_line_id = t.id
+      )
+      select l.id, d.type, l.source_line_id as source, l.variant_id as variantId, l.quantity, (l.net + l.fodec_amount) * 1000.0 / l.quantity as cost,
+        (select coalesce(sum(m.quantity), 0) from stock_movements m where m.source_type = 'purchases' and m.source_line_id = l.id and m.kind in ('receipt', 'receipt_cancel')) as moved
+      from ${lines} l join ${docs} d on d.id = l.document_id
+      where l.id in (select id from tree) and d.status = 'validated' and d.type in ('receipt', 'invoice') and l.variant_id is not null and l.quantity > 0
+      order by d.id, l.id`);
+    // units an invoice covers without having brought them in itself
+    const invoices = rows.filter((r) => r.type === "invoice" && r.cost > 0).map((r) => ({ ...r, left: r.quantity - r.moved }));
+    for (const r of rows.filter((x) => x.type === "receipt" && x.moved > 0)) {
+      let left = r.moved;
+      let value = 0;
+      // the invoices of this receipt first, then those made straight from the order
+      for (const inv of [...invoices.filter((x) => x.source === r.id), ...invoices.filter((x) => !rows.some((y) => y.type === "receipt" && y.id === x.source))]) {
+        const n = Math.min(left, inv.left);
+        if (n <= 0) continue;
+        value += n * inv.cost;
+        inv.left -= n;
+        left -= n;
+      }
+      const own = r.cost || currentCost(tx, r.variantId) || 0;
+      const unitCost = Math.round((value + left * own) / r.moved);
+      if (!unitCost) continue;
+      const changed = tx.run(sql`update stock_movements set unit_cost = ${unitCost} where source_type = 'purchases' and source_line_id = ${r.id} and kind = 'receipt' and unit_cost is not ${unitCost}`).changes;
+      if (changed) touched.add(r.variantId);
+    }
+  }
+  for (const v of touched) recomputeAverageCost(tx, v);
+}
+
 /** Cancelling a purchase document reverses its movements and takes its receipts out of the CMP. */
 export function onPurchaseDocumentCancelled(tx: Tx, doc: PurchaseDocumentEvent, user: AuthUser | null) {
   const moved = tx
@@ -477,13 +521,7 @@ export function reservedQuantities(tx: Tx = db, variantIds?: number[]): Map<stri
   const rows = tx.all<{ variantId: number; warehouseId: number; qty: number }>(sql`
     select l.variant_id as variantId,
            coalesce(json_extract(d.ext, '$.stock.warehouseId'), ${def}) as warehouseId,
-           -- delivered and invoiced units are the same ones: the larger of the two, not their sum
-           sum(max(0, l.quantity - coalesce((
-             select max(q) from (
-               select sum(c.quantity) as q from sales_document_lines c join sales_documents cd on cd.id = c.document_id
-               where c.source_line_id = l.id and cd.type in ('delivery', 'invoice') and cd.status <> 'cancelled' group by cd.type
-             )
-           ), 0))) as qty
+           sum(${openQuantitySql("sales")}) as qty
     from sales_document_lines l join sales_documents d on d.id = l.document_id
     where d.type = 'order' and d.status = 'validated' and l.variant_id is not null ${filter}
     group by 1, 2`);

@@ -134,6 +134,7 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
   - Customers can be exempt from VAT or the stamp.
   - The total is printed in words.
   - Numbering is gap-free per type and year (`FA26-00001`): a number is assigned only on validation.
+    The number format must contain the year (`{YY}` or `{YYYY}`), so that January can restart at 1.
 
 ### Controls shared by all modules
 
@@ -284,6 +285,18 @@ Rules:
   derived from it.
 - Without `sales.prices.override`, the server recomputes price, tax and discount from
   the catalogue and the customer's terms, ignoring whatever the client sent.
+- **Linking afterwards** (`Ctrl+Shift+L`, « Rattacher »). A draft typed by hand whose articles also wait on
+  another document of the same party says so, and links to it in one step. No order of work is imposed:
+  without the link the document can still be validated, after a warning.
+  - a BL finds the orders and recent direct invoices (7 days); an invoice finds BL first, then orders;
+    receipts and supplier invoices work the same way (30 days)
+  - a line covering several documents is split; prices typed by hand are kept
+- **Invoice first, BL after.** A direct invoice can be turned into a BL; the goods leave once.
+- **Closing an order** (*Plus → Solder le reste*, with a reason). The rest is no longer reserved or
+  awaited; what was delivered or invoiced stays as it is. *Rouvrir la commande* undoes it. A draft made
+  from the order must be validated or deleted first. Supplier orders work the same way.
+- **Price correction.** A credit note without goods back and with only the difference as its price does not use
+  up the quantities: the goods can still be returned later, at the corrected price.
 - **Changing the price list re-prices the lines.** This happens when the « Liste de prix » field
   changes, or when a new customer brings another list. Each catalogue line gets its price in the new
   list at its own quantity; free-text lines keep theirs.
@@ -314,7 +327,8 @@ Rules:
     invoiced quantity (order 10, BL 4, invoice of those 4 → 4 out)
   - cancelling a document reverses its movements; when an invoice validated before the BL is
     cancelled, the BL that stands takes its goods over in the ledger
-- **Reserved** = validated orders not yet delivered or invoiced. **Available** = on hand − reserved.
+- **Reserved** = validated orders not yet delivered or invoiced: ordered minus the larger of the two,
+  over the whole chain. A draft BL keeps the reservation; a closed order has none. **Available** = on hand − reserved.
 - **Operations**, all drafts until validated (then numbered `AJ26-…`, `TR26-…`, `INV26-…` and immutable):
   - adjustment: signed changes with a reason (casse, perte, stock initial…)
   - transfer between two warehouses
@@ -337,8 +351,9 @@ Rules:
   - The CMP is company-wide (all warehouses).
   - Each receipt updates it at the line's actual cost: net HT after discount, plus FODEC, per unit.
   - Articles never received fall back to the reference purchase cost.
-  - Cancelling a receipt reverses the quantities and recomputes the CMP without it. The supplier
-    price it wrote is not restored.
+  - Cancelling a receipt reverses the quantities and recomputes the CMP without it.
+  - The supplier's invoice has the last word: goods received at 20 and invoiced at 25 are valued at 25.
+    Validation warns about the difference, and cancelling the invoice brings the receipt price back.
   - A receipt at price 0 leaves the CMP unchanged, and validation warns about it.
 - Only products of type "Article stocké" are tracked; services and consumables are not.
 
@@ -355,6 +370,7 @@ Rules:
 - **Supplier prices.** A validated receipt or invoice writes its price and discount back to the
   article's supplier record, and adds the supplier to the article if it wasn't one yet.
   *Paramètres → Achats* can turn this off.
+  Cancelling the document puts the previous price back, unless a later one replaced it.
 - **Supplier invoices:**
   - need the supplier's invoice number before validation; the same number can't be used twice for
     one supplier in a year
@@ -378,6 +394,8 @@ Rules:
 - **Lettrage.** A payment is spread over the party's open invoices, oldest first (or manually,
   `Space` in a row fills it). What isn't allocated stays on the account as an advance and can be
   allocated later. An invoice can't be cancelled while active payments are allocated to it.
+- **Refunding an advance.** A refund beyond the credit notes it settles is tied to the oldest advances:
+  that money can't pay an invoice any more. Cancel the refund before cancelling the advance.
 - **Credit notes** made from an invoice are imputed to it when validated; cancelling the credit
   note gives the invoice its amount back. What is left of a credit note can be used on another
   invoice of the same party (`i` on that invoice), and removed again.

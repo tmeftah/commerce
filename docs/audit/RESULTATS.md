@@ -2,7 +2,7 @@
 
 > Fichier écrit par `make audit`. Ne pas le modifier à la main. L'analyse est dans [RAPPORT.md](RAPPORT.md).
 
-**26/12/2026** : 96 situations jouées, **45 conformes**, **51 écarts** (A : 12, B : 32, C : 7).
+**26/12/2026** : 96 situations jouées, **58 conformes**, **38 écarts** (A : 0, B : 31, C : 7).
 
 A = à corriger avant la production · B = gênant, on peut contourner · C = confort.
 
@@ -12,7 +12,7 @@ A = à corriger avant la production · B = gênant, on peut contourner · C = co
 |---|---|---|---|---|
 | V01 | Le client renonce à un devis déjà validé | Le devis s'annule avec un motif | Annulé, motif et numéro conservés. | ✅ |
 | V02 | Le client annule sa commande avant la livraison | La marchandise réservée est libérée | Réservation 8 → 0, stock inchangé. | ✅ |
-| V03 | Commande de 10, 4 livrés, le client ne veut plus le reste | On peut solder le reste : la réservation des 6 tombe | Annulation refusée (« Des documents ont été générés à partir de celui-ci : annulez-les d'abord. »), pas de fonction « Solder » (404) : 6 pièces restent réservées sans fin. | ❌ A |
+| V03 | Commande de 10, 4 livrés, le client ne veut plus le reste | On peut solder le reste : la réservation des 6 tombe | Reste soldé, réservation libérée. | ✅ |
 | V04 | Le client veut changer sa commande validée, rien n'est livré | Annuler, dupliquer, corriger | Trois gestes, prix convenu gardé, réservation juste. | ✅ |
 | V05 | Annuler une commande alors qu'un BL brouillon existe | Le message dit de supprimer le brouillon | « Des documents ont été générés à partir de celui-ci : annulez-les d'abord. » : or un brouillon ne s'annule pas, il se supprime. Le document en cause n'est pas nommé. | ❌ C |
 | V06 | BL validé avec une quantité fausse, pas encore facturé | Annuler le BL, le refaire : stock et reste à livrer justes | Stock 10 → 5, il reste 1 à livrer. | ✅ |
@@ -20,7 +20,7 @@ A = à corriger avant la production · B = gênant, on peut contourner · C = co
 | V08 | Le client rend un article déjà facturé et payé | Avoir, retour en stock, remboursement, solde à zéro | Stock 7 → 8, solde client 0. | ✅ |
 | V09 | Le client rend un article cassé | Avoir sans retour en stock | Le stock ne bouge pas (case « Retour en stock » décochée). | ✅ |
 | V10 | Facture faite au mauvais client, déjà réglée | Libérer le règlement, annuler, refaire au bon client | Annulation bloquée tant que le règlement est là, puis tout se corrige. Stock sorti une seule fois. | ✅ |
-| V11 | Prix facturé trop cher, corrigé par un avoir, puis le client rend des pièces | Les deux corrections sont possibles | L'avoir de 10 × 10 DT (sur 1 100 DT facturés) consomme les 10 pièces : le retour est refusé, « Tout a déjà été transformé en avoirs. » | ❌ A |
+| V11 | Prix facturé trop cher, corrigé par un avoir, puis le client rend des pièces | Les deux corrections sont possibles | Le retour reste possible après la correction de prix. | ✅ |
 | V12 | Même cas, correction de prix saisie en ligne libre | Contournement de V11 | Une ligne libre « Erreur de prix » laisse le retour possible. | ✅ |
 | V13 | Avoir sans facture d'origine | Au moins une alerte : rien ne limite le montant | Avoir de 59500 DT validé sans alerte pour un client qui n'a jamais acheté ; 50 pièces entrent en stock. | ❌ B |
 | V14 | Le client demande un délai de paiement après la facture | Changer l'échéance sans refaire la facture | « Seuls les brouillons peuvent être modifiés. » La facture reste « en retard ». | ❌ B |
@@ -37,7 +37,7 @@ A = à corriger avant la production · B = gênant, on peut contourner · C = co
 | V25 | Annuler par erreur le bon document | Le refaire depuis l'origine, sans rien perdre | La commande se retransforme, même total. Le numéro annulé reste dans la liste. | ✅ |
 | V26 | Annuler une facture d'il y a deux mois, déjà remise au client | Une alerte : un avoir est préférable | Annulée sans mise en garde : le chiffre d'affaires et la TVA d'un mois déjà déclaré changent. Seule la clôture de période l'empêche. | ❌ B |
 | V27 | Le client change d'adresse ou de nom après la facture | L'ancienne facture ne change pas | La facture garde l'adresse d'origine. | ✅ |
-| V28 | Un BL reste en brouillon | La marchandise reste réservée tant qu'elle n'est pas sortie | Le brouillon suffit à libérer la réservation : 10 affichés disponibles alors qu'ils sont promis. | ❌ B |
+| V28 | Un BL reste en brouillon | La marchandise reste réservée tant qu'elle n'est pas sortie | Toujours réservée. | ✅ |
 | V29 | Deux employés transforment la même commande | Le deuxième est refusé | Un seul document créé. « Tout a déjà été transformé en factures. » | ✅ |
 | V30 | Le client ajoute 3 pièces à une commande déjà livrée en partie | Le BL accepte une ligne en plus | Ligne ajoutée au BL : 8 sortis, commande soldée. | ✅ |
 | V31 | Annuler l'avoir d'une facture | La facture redevient due du même montant | Reste dû rétabli en entier. | ✅ |
@@ -46,11 +46,11 @@ A = à corriger avant la production · B = gênant, on peut contourner · C = co
 
 | N° | Situation | Attendu | Ce que fait l'application | |
 |---|---|---|---|---|
-| A01 | Commandé 10, reçu 8 : le reste ne viendra jamais | On peut solder la commande fournisseur | Annulation refusée, pas de fonction « Solder » (404). Les 2 manquants comptent toujours « en commande » : le réapprovisionnement ne les redemande pas. | ❌ A |
+| A01 | Commandé 10, reçu 8 : le reste ne viendra jamais | On peut solder la commande fournisseur | Commande soldée. | ✅ |
 | A02 | Le fournisseur livre 12 au lieu de 10 | On peut recevoir les 12 | Taper 12 est refusé (« Certains champs sont invalides. Dépasse la quantité restante sur le document d'origine (10). »), mais une 2e ligne de 2 passe. | ✅ |
-| A03 | Prix de réception tapé dix fois trop haut, puis bon annulé | Le prix fournisseur revient à l'ancien | Coût moyen rétabli (20 DT), mais le prix fournisseur reste à 200 DT : prochaines commandes et prix de vente calculés faux. | ❌ A |
+| A03 | Prix de réception tapé dix fois trop haut, puis bon annulé | Le prix fournisseur revient à l'ancien | Prix fournisseur et coût moyen rétablis à 20 DT. | ✅ |
 | A04 | Prix de réception dix fois trop haut, avant de valider | Une alerte si le prix s'écarte du dernier achat | De 20 à 200 DT : aucune alerte. Le coût moyen et le prix fournisseur suivent l'erreur. | ❌ B |
-| A05 | La facture du fournisseur est plus chère que la réception | Une alerte et un coût moyen corrigé | Reçu à 20, facturé à 25 : aucune alerte, le coût moyen reste à 20 DT. La marge affichée est trop belle. | ❌ A |
+| A05 | La facture du fournisseur est plus chère que la réception | Une alerte et un coût moyen corrigé | Coût 25 DT. Prix facturé différent du prix reçu ou commandé : AUD-ART-9 (20,000 → 25,000). Le coût moyen suivra la facture. | ✅ |
 | A06 | Corriger une réception déjà facturée | Un ordre clair : facture, puis réception | D'abord refusé (« Des documents ont été générés à partir de celui-ci : annulez-les d'abord. »), puis tout s'annule. | ✅ |
 | A07 | Annuler une réception dont la marchandise est déjà vendue | Refus, ou confirmation pour un responsable | Sans le droit « stock négatif » : refusé, « Stock insuffisant — AUD-ART-13 (Article audit 13) : il manque 7. ». Mais administrateur et gérant annulent sans être prévenus : stock -7. | ❌ B |
 | A08 | Rendre au fournisseur des pièces défectueuses avant sa facture | Un retour partiel depuis la réception | « Un(e) bon de réception ne peut pas être transformé(e) en avoir fournisseur. » Il faut annuler la réception et la refaire, ou passer par un ajustement de stock. | ❌ B |
@@ -82,7 +82,7 @@ A = à corriger avant la production · B = gênant, on peut contourner · C = co
 |---|---|---|---|---|
 | R01 | Montant encaissé mal tapé | Annuler et refaire ; la facture redevient due | Facture due en entier, règlement gardé « Annulé ». | ✅ |
 | R02 | Le client paie trop | Le surplus reste en avance et sert plus tard | Avance de 50 DT, utilisée sur la facture suivante. | ✅ |
-| R03 | Acompte de 500 DT remboursé car le client annule | L'acompte ne peut plus servir | Solde 0 après remboursement, mais les 500 DT restent proposés : la facture suivante passe « réglée » avec cet argent déjà rendu, alors que le client doit 477 DT. | ❌ A |
+| R03 | Acompte de 500 DT remboursé car le client annule | L'acompte ne peut plus servir | Certains champs sont invalides. 500,000 DT de ce règlement ont été remboursés : il reste 0,000 DT à utiliser. | ✅ |
 | R04 | Rembourser un client qui n'a rien payé | Une alerte | 800 DT sortis de la caisse sans avoir ni avance : aucune alerte. | ❌ B |
 | R05 | Chèque sans provision | La facture redevient due, on peut le représenter | Impayé : facture due. Représenté : facture réglée. | ✅ |
 | R06 | « Encaissé » cliqué par erreur sur un chèque | Revenir en arrière | « RC26-00006 : action impossible dans son état actuel. » Il faut le déclarer « impayé » puis le représenter : l'historique dit que le client a eu un impayé. | ❌ B |
@@ -116,7 +116,7 @@ A = à corriger avant la production · B = gênant, on peut contourner · C = co
 | D01 | Facture datée de demain | Refus | « La date du 27/12/2026 est dans le futur : corrigez-la avant d'enregistrer. » | ✅ |
 | D02 | BL daté d'il y a deux ans par erreur | Une alerte | Validé sans alerte sous le n° BL24-00001. Seule une période clôturée l'empêche. | ❌ B |
 | D03 | Facture de décembre validée en janvier, après la première facture de janvier | Message clair, confirmation possible pour un responsable | « Date antérieure à FA27-00001 du 02/01/2027 : les numéros ne suivraient plus l'ordre des dates. » Un responsable peut confirmer ; le numéro suit l'année 2026. | ✅ |
-| D04 | Format de numéro sans l'année : première facture de janvier | Refuser ce réglage, ou continuer la suite | Réglage accepté, puis le 2 janvier plus rien ne se valide (500 : « Erreur interne du serveur. ») : le compteur repart à 1 et le numéro existe déjà. | ❌ A |
+| D04 | Format de numéro sans l'année : première facture de janvier | Refuser ce réglage, ou continuer la suite | Réglage refusé : « Certains champs sont invalides. Ajoutez l'année, {YY} ou {YYYY} : le compteur repart à 1 chaque année, et un même numéro reviendrait. » | ✅ |
 | D05 | Commande de décembre livrée en janvier | La suite se fait normalement | BL BL27-00001, nouvelle suite de janvier. | ✅ |
 
 ## Ordre libre
@@ -125,14 +125,14 @@ A = à corriger avant la production · B = gênant, on peut contourner · C = co
 |---|---|---|---|---|
 | L01 | Vente au comptoir : facture directe, sans devis, commande ni BL | Accepté, le stock sort | Accepté, stock 10 → 7. | ✅ |
 | L02 | Commande facturée d'abord, livrée ensuite | La marchandise sort une seule fois | Stock 10 → 6, plus rien de réservé. | ✅ |
-| L03 | Facture directe, puis le client demande un BL | Un BL depuis la facture, sans sortir le stock deux fois | Impossible depuis la facture. Un BL saisi à part ressort la marchandise : stock 4 au lieu de 7, sans alerte. | ❌ A |
-| L04 | BL saisi à la main alors qu'une commande du client existe | Rattacher le BL à la commande, ou au moins prévenir | Sans lien ni alerte : 4 livrés, mais 4 toujours réservés. La commande risque d'être livrée une deuxième fois. | ❌ A |
-| L05 | Facture saisie à la main alors que la marchandise est déjà sortie par un BL | Rattacher la facture au BL, ou au moins prévenir | Sans lien ni alerte : stock 2 au lieu de 6, et le BL reste « à facturer ». | ❌ A |
-| L06 | Réception saisie à la main alors qu'une commande fournisseur existe | Rattacher la réception, ou au moins prévenir | Sans lien ni alerte : la commande attend toujours 10 pièces déjà reçues. | ❌ A |
+| L03 | Facture directe, puis le client demande un BL | Un BL depuis la facture, sans sortir le stock deux fois | BL lié à la facture, stock sorti une fois. | ✅ |
+| L04 | BL saisi à la main alors qu'une commande du client existe | Rattacher le BL à la commande, ou au moins prévenir | Alerte et bouton « Rattacher » : 4 livrés, plus rien de réservé. | ✅ |
+| L05 | Facture saisie à la main alors que la marchandise est déjà sortie par un BL | Rattacher la facture au BL, ou au moins prévenir | Alerte et bouton « Rattacher » : le stock sort une seule fois. | ✅ |
+| L06 | Réception saisie à la main alors qu'une commande fournisseur existe | Rattacher la réception, ou au moins prévenir | Alerte et bouton « Rattacher » : la commande n'attend plus rien. | ✅ |
 | L07 | Vendu avant d'avoir saisi la réception | Un responsable peut passer ; stock et coût justes après la réception | Alerte à confirmer, puis stock 7 et coût 20 DT. | ✅ |
 | L08 | Facture du fournisseur saisie avant la réception de la même commande | La marchandise entre une seule fois | Stock 10. | ✅ |
 | L09 | Le client paie avant la facture | L'argent attend, puis règle la facture | Facture réglée, le reste demeure en avance. | ✅ |
 | L10 | Prix, quantité et articles changés au moment de facturer la commande | Accepté ; le reste à facturer suit | Accepté : 3 facturés, 2 encore à servir, article ajouté sorti. | ✅ |
 | L11 | Facturer un BL à un autre client que prévu (société du même patron) | Possible avant validation | « Certains champs sont invalides. La ligne d'origine doit provenir d'un document validé du même client. » Il faut annuler le BL et le refaire à l'autre client. | ❌ B |
 | L12 | BL saisi trois jours après la sortie | Date passée acceptée | Accepté à sa vraie date. | ✅ |
-| L13 | Commande de 6 : BL de 4 facturé, puis les 2 autres facturés directement | 6 sortis, plus rien de réservé | Stock juste (4), mais 2 pièces restent réservées alors que tout est servi : le calcul ne compte que la plus grande des deux parties. | ❌ A |
+| L13 | Commande de 6 : BL de 4 facturé, puis les 2 autres facturés directement | 6 sortis, plus rien de réservé | 4 puis 2 facturés, stock 10 → 4. | ✅ |

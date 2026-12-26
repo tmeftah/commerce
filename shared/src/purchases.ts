@@ -25,6 +25,6 @@ export interface PurchaseTypeDef {
 export const PURCHASE_FLOW: Record<PurchaseType, PurchaseTypeDef> = {
   order: { targets: ["receipt", "invoice"], stamped: false, hasDueDate: true, dueDateLabel: "Livraison prévue", supplierRefLabel: "Réf. offre fournisseur" },
   receipt: { targets: ["invoice"], stamped: false, hasDueDate: false, dueDateLabel: "", supplierRefLabel: "N° BL fournisseur" },
-  invoice: { targets: ["credit_note"], stamped: true, hasDueDate: true, dueDateLabel: "Échéance", supplierRefLabel: "N° facture fournisseur" },
+  invoice: { targets: ["credit_note", "receipt"], stamped: true, hasDueDate: true, dueDateLabel: "Échéance", supplierRefLabel: "N° facture fournisseur" },
   credit_note: { targets: [], stamped: false, hasDueDate: false, dueDateLabel: "", supplierRefLabel: "N° avoir fournisseur" },
 };

@@ -519,6 +519,12 @@ export function PaymentView() {
               ) : (
                 <div className="px-4 py-5 text-center text-[12.5px] text-fg-subtle">Aucun document lettré.</div>
               )}
+              {p.refunds.map((r) => (
+                <div key={r.id} className="flex justify-between border-t border-border px-4 py-2 text-[12px] text-fg-muted">
+                  <span>{p.direction === (p.partyKind === "customer" ? "in" : "out") ? "Remboursé par" : "Rembourse l'acompte"} <Link to={`/payments/${r.id}`} className="font-mono font-medium text-fg hover:underline">{r.number}</Link> du {formatDate(r.date)}</span>
+                  <span className="tnum font-medium text-fg">{formatAmount(r.amount)}</span>
+                </div>
+              ))}
               {p.unallocated > 0 && active && (
                 <div className="flex justify-between border-t border-border bg-subtle/50 px-4 py-2 text-[12px] text-fg-muted">
                   <span>Acompte non lettré</span>
@@ -568,7 +574,8 @@ function CertificateDialog({ payment: p, onClose }: { payment: Payment; onClose:
 
 function Relettrage({ payment: p, onDone }: { payment: Payment; onDone: () => void }) {
   const qc = useQueryClient();
-  const value = p.amount + p.withholding;
+  // a refund may be moved from advances to credit notes; money given back can't settle anything
+  const value = p.amount + p.withholding - (p.direction === (p.partyKind === "customer" ? "in" : "out") ? p.refunded : 0);
   const open = useQuery({
     queryKey: ["/payments/open", p.partyKind, p.partyId, p.direction, "edit", p.id],
     queryFn: () => api.get<{ items: OpenDocument[] }>(`/payments/open/${p.partyKind}/${p.partyId}`, { direction: p.direction, excludePaymentId: p.id, include: p.allocations.map((a) => a.documentId).join(",") }),

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { PAYMENT_METHODS } from "@app/shared";
 import { zDate, zId, zInt, zOptDate, zOptStr } from "../../lib/http";
+import { zNumberFormat } from "../../lib/numbering";
 
 const allocation = z.object({ documentId: zId, amount: zInt() });
 
@@ -50,7 +51,7 @@ export const instrumentActionInput = z.object({
 
 const prefix = z.string().trim().max(10);
 export const paymentSettingsInput = z.object({
-  numberFormat: z.string().trim().min(1).max(60).refine((s) => /\{SEQ\d?\}/.test(s), "Le format doit contenir {SEQ}, {SEQ4}, {SEQ5}…"),
+  numberFormat: zNumberFormat,
   prefixes: z.object({ customer_in: prefix, customer_out: prefix, supplier_out: prefix, supplier_in: prefix, deposit: prefix }),
   withholdingThreshold: zInt(),
   withholdingRates: z.array(z.object({ label: z.string().trim().min(1, "Libellé requis.").max(100), bp: zInt().min(1).max(10000) })).max(20),

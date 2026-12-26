@@ -47,7 +47,8 @@ export const DOCUMENT_FLOW: Record<DocumentType, DocumentTypeDef> = {
   quote: { targets: ["order", "delivery", "invoice"], stamped: false, hasDueDate: true, dueDateLabel: "Valable jusqu'au" },
   order: { targets: ["delivery", "invoice"], stamped: false, hasDueDate: true, dueDateLabel: "Livraison prévue" },
   delivery: { targets: ["invoice"], stamped: false, hasDueDate: false, dueDateLabel: "" },
-  invoice: { targets: ["credit_note"], stamped: true, hasDueDate: true, dueDateLabel: "Échéance" },
+  // a BL made after a direct invoice moves nothing more: the invoice took the goods out
+  invoice: { targets: ["credit_note", "delivery"], stamped: true, hasDueDate: true, dueDateLabel: "Échéance" },
   credit_note: { targets: [], stamped: false, hasDueDate: false, dueDateLabel: "" },
 };
 

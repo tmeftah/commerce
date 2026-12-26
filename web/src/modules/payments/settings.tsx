@@ -92,7 +92,7 @@ export function PaymentSettingsPage() {
           </Card>
 
           <Card title="Numérotation">
-            <Field label="Format" error={e.numberFormat} hint="Jetons : {PREFIX} {YYYY} {YY} {SEQ} {SEQ4} {SEQ5} {SEQ6} — compteur remis à zéro chaque année.">
+            <Field label="Format" error={e.numberFormat} hint="Jetons : {PREFIX} {YYYY} {YY} {SEQ} {SEQ4} {SEQ5} {SEQ6} — l'année est obligatoire, le compteur repart à 1 en janvier.">
               <Input className="font-mono" value={v.numberFormat} onChange={(ev) => set("numberFormat", ev.target.value)} />
             </Field>
             <div className="mt-4 grid grid-cols-3 gap-3">

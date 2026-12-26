@@ -76,6 +76,18 @@ export const paymentAllocations = sqliteTable(
   ],
 );
 
+/** An advance given back: which refund returned the money of which payment. That money can't settle anything any more. */
+export const paymentRefunds = sqliteTable(
+  "payment_refunds",
+  {
+    id: id(),
+    paymentId: integer("payment_id").notNull().references(() => payments.id, { onDelete: "cascade" }),
+    refundId: integer("refund_id").notNull().references(() => payments.id, { onDelete: "cascade" }),
+    amount: integer("amount").notNull(),
+  },
+  (t) => [index("payment_refunds_payment_idx").on(t.paymentId), index("payment_refunds_refund_idx").on(t.refundId)],
+);
+
 /** Bordereau de remise: cheques / traites handed to the bank together. */
 export const paymentDeposits = sqliteTable(
   "payment_deposits",

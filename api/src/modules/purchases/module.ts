@@ -5,6 +5,7 @@ import { normalizeSearch, PURCHASE_LABELS, PURCHASE_TYPES, type PurchaseType } f
 import { can, requirePerm } from "../../core/auth";
 import { assertOpenPeriod, audit, setSetting } from "../../core/services";
 import { db, type Tx } from "../../db/client";
+import { candidateDocuments, openQuantitySql, setOrderClosed } from "../../lib/chain";
 import { conflict, forbidden, notFound } from "../../lib/errors";
 import { body, idParam, localToday, pageQuery, paged, sentVersion, zStr } from "../../lib/http";
 import { enrichRows, runHook, type PurchaseDocumentEvent } from "../hooks";
@@ -14,7 +15,7 @@ import type { ApiModule, AppEnv, AuthUser, PermissionDef } from "../types";
 import { replenish } from "./replenish";
 import { purchaseDocumentLines, purchaseDocuments } from "./schema";
 import { seedPurchasesDemo } from "./seed";
-import { convertPurchases, DEFAULT_PURCHASE_SETTINGS, loadPurchase, purchaseSettings, supplierTerms, validatePurchase, writePurchase } from "./service";
+import { convertPurchases, linkPurchase, priceDifferences, restoreSupplierPrices, DEFAULT_PURCHASE_SETTINGS, loadPurchase, purchaseSettings, supplierTerms, validatePurchase, writePurchase } from "./service";
 import { purchaseConvertInput, purchaseInput, purchaseSettingsInput, replenishInput } from "./validation";
 
 type DocAction = "view" | "edit" | "validate";
@@ -51,6 +52,14 @@ function runValidation(tx: Tx, d: { id: number; type: PurchaseType }, user: Auth
       .all();
     if (free.length) issues.push({ level: "warn", message: `Article sans prix d'achat : ${listSome(free.map((l) => l.sku ?? "—"))}. Le coût moyen ne sera pas modifié.` });
   }
+  const links = candidateDocuments(tx, "purchases", d.id);
+  if (links.length) {
+    issues.push({ level: "warn", message: `Ces articles figurent aussi sur ${listSome(links.map((l) => `${PURCHASE_LABELS[l.type as PurchaseType].one.toLowerCase()} ${l.number}`))}. Si c'est la même marchandise, fermez et choisissez « Rattacher » : sinon elle sera comptée deux fois.` });
+  }
+  if (d.type === "invoice") {
+    const diff = priceDifferences(tx, d.id);
+    if (diff.length) issues.push({ level: "warn", message: `Prix facturé différent du prix reçu ou commandé : ${listSome(diff)}. Le coût moyen suivra la facture.` });
+  }
   const res = validatePurchase(tx, d.id, user.id, version);
   runHook("purchases.document.validated", tx, documentEvent(tx, d.id), user, issues);
   return res;
@@ -80,8 +89,9 @@ const documentsRoutes = new Hono<AppEnv>()
         dueDate: purchaseDocuments.dueDate, supplierReference: purchaseDocuments.supplierReference,
         supplierId: purchaseDocuments.supplierId, supplierName: suppliers.name, supplierCode: suppliers.code,
         net: purchaseDocuments.net, tax: purchaseDocuments.tax, total: purchaseDocuments.total,
+        closed: sql<boolean>`${purchaseDocuments.closedAt} is not null`.mapWith(Boolean),
         derivedCount: sql<number>`(select count(*) from purchase_document_links k join purchase_documents t on t.id = k.target_id where k.source_id = ${purchaseDocuments.id} and t.status <> 'cancelled')`,
-        pendingLines: sql<number>`(select count(*) from purchase_document_lines l where l.document_id = ${purchaseDocuments.id} and not exists (select 1 from purchase_document_lines c join purchase_documents cd on cd.id = c.document_id where c.source_line_id = l.id and cd.status <> 'cancelled' group by cd.type having sum(c.quantity) >= l.quantity))`,
+        pendingLines: sql<number>`(select count(*) from purchase_document_lines l where l.document_id = ${purchaseDocuments.id} and not exists (select 1 from purchase_document_lines c join purchase_documents cd on cd.id = c.document_id where c.source_line_id = l.id and cd.status <> 'cancelled' group by cd.type having sum(c.quantity) >= l.quantity) and (${purchaseDocuments.type} <> 'order' or (select ${openQuantitySql("purchases")} from purchase_documents d where d.id = l.document_id) > 0))`,
       })
       .from(purchaseDocuments)
       .innerJoin(suppliers, eq(suppliers.id, purchaseDocuments.supplierId))
@@ -170,8 +180,48 @@ const documentsRoutes = new Hono<AppEnv>()
     db.transaction((tx) => {
       assertOpenPeriod(documentEvent(tx, d.id).date, tx);
       tx.update(purchaseDocuments).set({ status: "cancelled", cancelledAt: new Date(), cancelReason: reason }).where(eq(purchaseDocuments.id, d.id)).run();
+      restoreSupplierPrices(tx, d.id, documentEvent(tx, d.id).supplierId);
       runHook("purchases.document.cancelled", tx, documentEvent(tx, d.id), user);
       audit(user, "cancel", "purchases.document", d.id, docLabel(d.type, d.number, d.id), { reason }, tx);
+    });
+    return c.json(loadPurchase(d.id));
+  })
+  /** Documents of the same party that a draft typed by hand could be linked to. */
+  .get("/:id/links", (c) => {
+    const user = c.get("user");
+    const d = getDoc(idParam(c));
+    assertDoc(user, d.type, "view");
+    return c.json({ items: candidateDocuments(db, "purchases", d.id).filter((x) => canDoc(user, x.type as PurchaseType, "view")) });
+  })
+  .post("/:id/link", async (c) => {
+    const user = c.get("user");
+    const d = getDoc(idParam(c));
+    assertDoc(user, d.type, "edit");
+    db.transaction((tx) => {
+      const sourceIds = linkPurchase(tx, d.id, user.id, (t) => canDoc(user, t as PurchaseType, "view"));
+      audit(user, "link", "purchases.document", d.id, docLabel(d.type, d.number, d.id), { sourceIds }, tx);
+    });
+    return c.json(loadPurchase(d.id));
+  })
+  /** Solder: the rest of an order will not come. */
+  .post("/:id/close", async (c) => {
+    const user = c.get("user");
+    const d = getDoc(idParam(c));
+    assertDoc(user, d.type, "validate");
+    const { reason } = await body(c, z.object({ reason: zStr(500) }));
+    db.transaction((tx) => {
+      setOrderClosed(tx, "purchases", d.id, reason);
+      audit(user, "close", "purchases.document", d.id, docLabel(d.type, d.number, d.id), { reason }, tx);
+    });
+    return c.json(loadPurchase(d.id));
+  })
+  .post("/:id/reopen", (c) => {
+    const user = c.get("user");
+    const d = getDoc(idParam(c));
+    assertDoc(user, d.type, "validate");
+    db.transaction((tx) => {
+      setOrderClosed(tx, "purchases", d.id, null);
+      audit(user, "reopen", "purchases.document", d.id, docLabel(d.type, d.number, d.id), undefined, tx);
     });
     return c.json(loadPurchase(d.id));
   })

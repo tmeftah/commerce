@@ -87,6 +87,8 @@ export const transformeValide = async (module: Module, id: number, type: string,
 };
 export const modifier = (module: Module, d: any, plus: object) => admin.put(`/${module}/documents/${d.id}`, { ...d, ...plus });
 export const annuler = (module: Module, id: number) => admin.post(`/${module}/documents/${id}/cancel`, { reason: "Audit" });
+/** « Rattacher » : links a draft typed by hand to the documents its goods come from. */
+export const rattacher = (module: Module, id: number) => admin.post(`/${module}/documents/${id}/link`);
 export const lire = async (module: Module, id: number) => fait(await admin.get(`/${module}/documents/${id}`));
 export const alertes = async (module: Module, id: number): Promise<string[]> => fait(await admin.get(`/${module}/documents/${id}/check`)).issues.map((i: any) => i.message);
 

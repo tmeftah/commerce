@@ -6,13 +6,14 @@ import {
 import { users } from "../../core/schema";
 import { assertPostingDate, getSetting, nextSequence } from "../../core/services";
 import { db, type Tx } from "../../db/client";
+import { nextFreeNumber } from "../../lib/numbering";
 import { ChainQuota } from "../../lib/chain";
 import { AppError, conflict, notFound, validationError } from "../../lib/errors";
 import { frDate, localToday } from "../../lib/http";
 import { raise, type Issue } from "../issues";
 import { suppliers } from "../products/schema";
 import { customers } from "../sales/schema";
-import { paymentAllocations, paymentDeposits, payments } from "./schema";
+import { paymentAllocations, paymentRefunds, paymentDeposits, payments } from "./schema";
 import type { PaymentInput } from "./validation";
 
 export type DocModule = "sales" | "purchases";
@@ -58,18 +59,11 @@ export const DEFAULT_PAYMENT_SETTINGS: PaymentSettings = {
 };
 export const paymentSettings = (tx: Tx = db) => getSetting("payments", DEFAULT_PAYMENT_SETTINGS, tx);
 
-function formatNumber(format: string, prefix: string, date: string, seq: number) {
-  const yyyy = date.slice(0, 4);
-  return format
-    .replace("{PREFIX}", prefix)
-    .replace("{YYYY}", yyyy)
-    .replace("{YY}", yyyy.slice(2))
-    .replace(/\{SEQ(\d)?\}/, (_, n: string | undefined) => String(seq).padStart(n ? Number(n) : 1, "0"));
-}
-
 function nextNumber(tx: Tx, key: PrefixKey, date: string) {
   const s = paymentSettings(tx);
-  return formatNumber(s.numberFormat, s.prefixes[key] || DEFAULT_PAYMENT_SETTINGS.prefixes[key], date, nextSequence(`payments.${key}.${date.slice(0, 4)}`, tx));
+  const [kind, direction] = key.split("_");
+  return nextFreeNumber(s.numberFormat, s.prefixes[key] || DEFAULT_PAYMENT_SETTINGS.prefixes[key], date, () => nextSequence(`payments.${key}.${date.slice(0, 4)}`, tx), (n) =>
+    !!tx.get(key === "deposit" ? sql`select 1 from payment_deposits where number = ${n}` : sql`select 1 from payments where party_kind = ${kind} and direction = ${direction} and number = ${n}`));
 }
 
 /* ───────────────────────────── settlement ───────────────────────────── */
@@ -83,6 +77,33 @@ const settledSql = (module: DocModule, docId: SQL, excludePaymentId?: number) =>
   where a.module = ${module} and (a.document_id = ${docId} or a.credit_document_id = ${docId})
     and (a.payment_id is null or ${ACTIVE_PAYMENT})
     ${excludePaymentId ? sql`and (a.payment_id is null or a.payment_id <> ${excludePaymentId})` : sql``})`;
+
+/* An advance given back: `payment_refunds` ties the refund to the money it returned. */
+
+const activeSql = (id: SQL) => sql`exists (select 1 from payments p where p.id = ${id} and ${ACTIVE_PAYMENT})`;
+/** Part of a payment that was given back, or part of a refund that gives back advances. */
+export const refundLinkedSql = (id: SQL) => sql`(select coalesce(sum(r.amount), 0) from payment_refunds r
+  where (r.payment_id = ${id} and ${activeSql(sql`r.refund_id`)}) or (r.refund_id = ${id} and ${activeSql(sql`r.payment_id`)}))`;
+const refundLinked = (tx: Tx, id: number) => tx.get<{ n: number }>(sql`select ${refundLinkedSql(sql`${id}`)} as n`)!.n;
+
+/** What a refund gives back beyond the credit notes it settles comes out of the party's advances, oldest first. */
+function matchRefund(tx: Tx, refundId: number) {
+  const p = tx.select().from(payments).where(eq(payments.id, refundId)).get()!;
+  if (p.direction === NORMAL_DIRECTION[p.partyKind]) return;
+  tx.delete(paymentRefunds).where(eq(paymentRefunds.refundId, refundId)).run();
+  const freeSql = sql`p.amount + p.withholding - coalesce((select sum(a.amount) from payment_allocations a where a.payment_id = p.id), 0) - ${refundLinkedSql(sql`p.id`)}`;
+  let left = tx.get<{ n: number }>(sql`select ${freeSql} as n from payments p where p.id = ${refundId}`)!.n;
+  const advances = tx.all<{ id: number; free: number }>(sql`
+    select * from (select p.id, p.date, ${freeSql} as free from payments p
+      where p.party_kind = ${p.partyKind} and p.${PAY_PARTY[p.partyKind]} = ${(p.customerId ?? p.supplierId)!} and p.direction = ${NORMAL_DIRECTION[p.partyKind]} and ${ACTIVE_PAYMENT})
+    where free > 0 order by date, id`);
+  for (const a of advances) {
+    if (left <= 0) break;
+    const amount = Math.min(left, a.free);
+    tx.insert(paymentRefunds).values({ paymentId: a.id, refundId, amount }).run();
+    left -= amount;
+  }
+}
 
 /** Document type a payment settles: invoices, or credit notes for refunds. */
 export const targetType = (kind: PartyKind, direction: PaymentDirection) => (direction === NORMAL_DIRECTION[kind] ? "invoice" : "credit_note");
@@ -249,6 +270,7 @@ export function writePayment(tx: Tx, input: PaymentInput, userId: number | null)
   if (input.allocations.length) {
     tx.insert(paymentAllocations).values(input.allocations.filter((a) => a.amount > 0).map((a) => ({ module: MODULE_OF[kind], documentId: a.documentId, paymentId: row.id, amount: a.amount }))).run();
   }
+  matchRefund(tx, row.id);
   return row.id;
 }
 
@@ -288,10 +310,23 @@ export function setAllocations(tx: Tx, paymentId: number, allocations: { documen
   if (!p) throw notFound("Règlement introuvable.");
   if (p.status !== "validated" || p.instrumentStatus === "rejected") throw conflict("Ce règlement est annulé ou impayé : il ne règle plus rien.");
   const partyId = (p.customerId ?? p.supplierId)!;
-  checkAllocations(tx, p.partyKind, p.direction, partyId, p.amount + p.withholding, allocations, paymentId);
+  // re-lettering a refund frees the advances it gave back: they are matched again below
+  const returned = p.direction === NORMAL_DIRECTION[p.partyKind] ? refundLinked(tx, paymentId) : 0;
+  const usable = p.amount + p.withholding - returned;
+  if (returned && allocations.reduce((s, a) => s + a.amount, 0) > usable) {
+    throw validationError({ allocations: `${formatAmount(returned)} DT de ce règlement ont été remboursés : il reste ${formatAmount(usable)} DT à utiliser.` });
+  }
+  checkAllocations(tx, p.partyKind, p.direction, partyId, usable, allocations, paymentId);
   tx.delete(paymentAllocations).where(eq(paymentAllocations.paymentId, paymentId)).run();
   const rows = allocations.filter((a) => a.amount > 0);
   if (rows.length) tx.insert(paymentAllocations).values(rows.map((a) => ({ module: MODULE_OF[p.partyKind], documentId: a.documentId, paymentId, amount: a.amount }))).run();
+  matchRefund(tx, paymentId);
+}
+
+/** The refund would give back money that never came in. */
+export function assertNotRefunded(tx: Tx, paymentId: number) {
+  const r = tx.get<{ number: string }>(sql`select p.number from payment_refunds r join payments p on p.id = r.refund_id where r.payment_id = ${paymentId} and ${ACTIVE_PAYMENT} limit 1`);
+  if (r) throw conflict(`Ce règlement a été remboursé par ${r.number} : annulez d'abord ce remboursement.`);
 }
 
 export function loadPayment(id: number) {
@@ -309,7 +344,11 @@ export function loadPayment(id: number) {
   const deposit = p.depositId ? db.select({ id: paymentDeposits.id, number: paymentDeposits.number, date: paymentDeposits.date, bank: paymentDeposits.bank }).from(paymentDeposits).where(eq(paymentDeposits.id, p.depositId)).get() ?? null : null;
   const createdByName = p.createdBy ? db.select({ name: users.name }).from(users).where(eq(users.id, p.createdBy)).get()?.name ?? null : null;
   const allocated = allocations.reduce((s, a) => s + a.amount, 0);
-  return { ...p, partyId: (p.customerId ?? p.supplierId)!, party, allocations, allocated, unallocated: p.amount + p.withholding - allocated, deposit, createdByName };
+  const refunds = db.all<{ id: number; number: string; date: string; amount: number }>(sql`
+    select p.id, p.number, p.date, r.amount from payment_refunds r join payments p on p.id = case when r.payment_id = ${id} then r.refund_id else r.payment_id end
+    where (r.payment_id = ${id} or r.refund_id = ${id}) and ${ACTIVE_PAYMENT} order by p.date, p.id`);
+  const refunded = refundLinked(db, id);
+  return { refunds, refunded, ...p, partyId: (p.customerId ?? p.supplierId)!, party, allocations, allocated, unallocated: p.amount + p.withholding - allocated - refunded, deposit, createdByName };
 }
 
 /* ───────────────────────────── portfolio ───────────────────────────── */
@@ -412,8 +451,8 @@ export function partyBalances(tx: Tx, kind: PartyKind, opts: { partyIds?: number
   const today = localToday();
   const open = openDocuments(tx, kind, opts.partyIds?.length === 1 ? { partyId: opts.partyIds[0] } : {});
   const unalloc = tx.all<{ partyId: number; u: number }>(sql`
-    select p.${PAY_PARTY[kind]} as partyId, sum(p.amount + p.withholding - coalesce((select sum(a.amount) from payment_allocations a where a.payment_id = p.id), 0)) as u
-    from payments p where p.party_kind = ${kind} and ${ACTIVE_PAYMENT} group by p.${PAY_PARTY[kind]}`);
+    select p.${PAY_PARTY[kind]} as partyId, sum(p.amount + p.withholding - coalesce((select sum(a.amount) from payment_allocations a where a.payment_id = p.id), 0) - ${refundLinkedSql(sql`p.id`)}) as u
+    from payments p where p.party_kind = ${kind} and p.direction = ${NORMAL_DIRECTION[kind]} and ${ACTIVE_PAYMENT} group by p.${PAY_PARTY[kind]}`);
   return rows.map((r) => {
     const aging = Object.fromEntries(AGING_BUCKETS.map((b) => [b.key, 0])) as Record<AgingKey, number>;
     for (const d of open) if (d.partyId === r.id) aging[agingBucket(d.dueDate, today)] += d.remaining;

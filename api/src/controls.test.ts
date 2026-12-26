@@ -412,6 +412,225 @@ describe("security", () => {
   });
 });
 
+describe("steps in any order", () => {
+  let n = 0;
+  const stocked = async (quantity: number) => {
+    const sku = `FREE-ORDER-${++n}`;
+    const id = (await newProduct(sku)).variants[0].id as number;
+    const wh = (await admin.get("/stock/warehouses/options")).data[0].id;
+    if (quantity) ok(await admin.post(`/stock/operations/${ok(await admin.post("/stock/operations", { type: "adjustment", date: today(), warehouseId: wh, lines: [{ variantId: id, quantity }] })).id}/validate`));
+    return { sku, id };
+  };
+  const level = async (sku: string) => (await admin.get(`/stock/levels?q=${sku}`)).data.items.find((i: any) => i.sku === sku);
+  const cancel = (id: number, module = "sales") => admin.post(`/${module}/documents/${id}/cancel`, { reason: "test" });
+  const link = (id: number, module = "sales", as = admin) => as.post(`/${module}/documents/${id}/link`);
+  const lowerTo = async (doc: any, quantity: number, module = "sales") => ok(await admin.put(`/${module}/documents/${doc.id}`, { ...doc, lines: [{ ...doc.lines[0], quantity }] }));
+
+  it("links a delivery note typed by hand to the orders waiting for it, splitting its line", async () => {
+    const a = await stocked(20_000);
+    const o1 = await validated("order", [line(a.id, 4_000)]);
+    const o2 = await validated("order", [line(a.id, 3_000)]);
+    const bl = ok(await sale("delivery", [line(a.id, 9_000, 77_000)]));
+    expect((await admin.get(`/sales/documents/${bl.id}/links`)).data.items.map((d: any) => d.id)).toEqual([o1.id, o2.id]);
+    expect((await admin.get(`/sales/documents/${bl.id}/check`)).data.issues[0].message).toMatch(/Rattacher/);
+    const linked = ok(await link(bl.id));
+    expect(linked.lines.map((l: any) => [l.quantity, l.sourceLineId, l.unitPrice])).toEqual([[4_000, o1.lines[0].id, 77_000], [3_000, o2.lines[0].id, 77_000], [2_000, null, 77_000]]);
+    expect(linked.sources.map((d: any) => d.id).sort()).toEqual([o1.id, o2.id].sort());
+    expect(linked.total).toBe(bl.total);
+    expect((await admin.get(`/sales/documents/${bl.id}/links`)).data.items).toEqual([]);
+    expect((await link(bl.id)).status).toBe(409);
+    ok(await admin.post(`/sales/documents/${bl.id}/validate`));
+    expect(await level(a.sku)).toMatchObject({ onHand: 11_000, reserved: 0 });
+  });
+
+  it("suggests nothing from another customer, a served order or an old direct invoice", async () => {
+    const a = await stocked(20_000);
+    const done = await validated("order", [line(a.id, 2_000)]);
+    await convertValid(done.id, "delivery");
+    ok(await sale("order", [line(a.id, 2_000)])); // still a draft
+    await validated("order", [line(a.id, 2_000)], { customerId: await newCustomer("LINK-OTHER") });
+    await validated("invoice", [line(a.id, 1_000)], { date: day(-10) });
+    const bl = ok(await sale("delivery", [line(a.id, 1_000)]));
+    expect((await admin.get(`/sales/documents/${bl.id}/links`)).data.items).toEqual([]);
+  });
+
+  it("needs the right to see the other document", async () => {
+    const a = await stocked(5_000);
+    const o = await validated("order", [line(a.id, 1_000)]);
+    const role = ok(await admin.post("/core/roles", { name: "Livreur", permissions: ["sales.delivery.view", "sales.delivery.edit"] }));
+    ok(await admin.post("/core/users", { username: "livreur", name: "Livreur", roleIds: [role.id], password: "livreur-pass" }));
+    const driver = await session("livreur", "livreur-pass");
+    const bl = ok(await sale("delivery", [line(a.id, 1_000)]));
+    expect((await driver.get(`/sales/documents/${bl.id}/links`)).data.items).toEqual([]);
+    expect((await link(bl.id, "sales", driver)).status).toBe(403);
+    expect(o.status).toBe("validated");
+  });
+
+  it("makes a delivery note from a direct invoice without moving the goods again, nor invoicing it again", async () => {
+    const a = await stocked(10_000);
+    const inv = await validated("invoice", [line(a.id, 3_000)]);
+    const bl = await convertValid(inv.id, "delivery");
+    expect((await level(a.sku)).onHand).toBe(7_000);
+    expect((await convert(bl.id, "invoice")).status).toBe(409);
+    expect((await convert(inv.id, "delivery")).status).toBe(409);
+    expect((await cancel(inv.id)).status).toBe(409);
+    ok(await cancel(bl.id));
+    ok(await cancel(inv.id));
+    expect((await level(a.sku)).onHand).toBe(10_000);
+    // an invoice made from a BL has nothing left to deliver
+    const delivered = await validated("delivery", [line(a.id, 1_000)]);
+    const billed = await convertValid(delivered.id, "invoice");
+    expect((await convert(billed.id, "delivery")).status).toBe(409);
+  });
+
+  it("counts what an order has left across BL and direct invoices; a draft serves nothing", async () => {
+    const a = await stocked(10_000);
+    const o = await validated("order", [line(a.id, 6_000)]);
+    const draft = ok(await convert(o.id, "delivery"));
+    expect((await level(a.sku)).reserved).toBe(6_000);
+    await lowerTo(draft, 4_000);
+    const bl = ok(await admin.post(`/sales/documents/${draft.id}/validate`));
+    expect((await level(a.sku)).reserved).toBe(2_000);
+    await convertValid(bl.id, "invoice");
+    expect((await level(a.sku)).reserved).toBe(2_000);
+    await convertValid(o.id, "invoice");
+    expect(await level(a.sku)).toMatchObject({ onHand: 4_000, reserved: 0 });
+    const row = (await admin.get("/sales/documents?type=order&pageSize=100")).data.items.find((r: any) => r.id === o.id);
+    expect(row.pendingLines).toBe(0);
+  });
+
+  it("closes the rest of an order, and opens it again", async () => {
+    const a = await stocked(10_000);
+    const o = await validated("order", [line(a.id, 10_000)]);
+    const bl = ok(await convert(o.id, "delivery"));
+    const close = (id: number, module = "sales") => admin.post(`/${module}/documents/${id}/close`, { reason: "Le client n'en veut plus" });
+    expect((await close(o.id)).data.error.message).toMatch(/brouillon/);
+    await lowerTo(bl, 4_000);
+    ok(await admin.post(`/sales/documents/${bl.id}/validate`));
+    expect((await clerk.post(`/sales/documents/${bl.id}/close`, { reason: "x" })).status).toBe(409); // not an order
+    const closed = ok(await close(o.id));
+    expect(closed).toMatchObject({ status: "validated", closeReason: "Le client n'en veut plus", targets: [] });
+    expect((await level(a.sku)).reserved).toBe(0);
+    expect((await convert(o.id, "delivery")).data.error.message).toMatch(/soldée/);
+    // what was delivered can still be invoiced
+    await convertValid(bl.id, "invoice");
+    ok(await admin.post(`/sales/documents/${o.id}/reopen`));
+    expect((await level(a.sku)).reserved).toBe(6_000);
+    ok(await convert(o.id, "delivery"));
+  });
+
+  it("stops waiting for the rest of a closed purchase order", async () => {
+    const a = await stocked(0);
+    const wh = (await admin.get("/stock/warehouses/options")).data[0].id;
+    const o = await received("order", [line(a.id, 10_000, 20_000)]);
+    const br = ok(await convert(o.id, "receipt", "purchases"));
+    await lowerTo(br, 8_000, "purchases");
+    ok(await admin.post(`/purchases/documents/${br.id}/validate`));
+    ok(await admin.put("/stock/levels/min", { variantId: a.id, warehouseId: wh, minQty: 10_000 }));
+    const replenish = async () => ok(await admin.post("/purchases/replenish", { warehouseId: wh, variantIds: [a.id] })).created.length;
+    expect(await replenish()).toBe(0); // 8 here + 2 awaited
+    ok(await admin.post(`/purchases/documents/${o.id}/close`, { reason: "Rupture chez le fournisseur" }));
+    expect(await replenish()).toBe(1);
+  });
+
+  it("keeps goods returnable after a price correction, at the corrected price", async () => {
+    const a = await stocked(20_000);
+    const inv = await validated("invoice", [line(a.id, 10_000, 110_000)]);
+    const fix = ok(await convert(inv.id, "credit_note"));
+    ok(await admin.put(`/sales/documents/${fix.id}`, { ...fix, ext: { stock: { restock: false } }, lines: [{ ...fix.lines[0], unitPrice: 10_000 }] }));
+    ok(await admin.post(`/sales/documents/${fix.id}/validate`));
+    const back = ok(await convert(inv.id, "credit_note"));
+    expect(back.lines[0]).toMatchObject({ quantity: 10_000, unitPrice: 100_000 });
+    await lowerTo({ ...back, ext: {} }, 2_000);
+    ok(await admin.post(`/sales/documents/${back.id}/validate`));
+    expect((await level(a.sku)).onHand).toBe(12_000);
+    // the goods themselves are still returned only once
+    const rest = ok(await convert(inv.id, "credit_note"));
+    expect(rest.lines[0].quantity).toBe(8_000);
+    expect((await admin.put(`/sales/documents/${rest.id}`, { ...rest, lines: [{ ...rest.lines[0], quantity: 9_000 }] })).status).toBe(422);
+    // and a correction can't exceed the amount left
+    expect((await admin.put(`/sales/documents/${rest.id}`, { ...rest, ext: { stock: { restock: false } }, lines: [{ ...rest.lines[0], quantity: 10_000, unitPrice: 109_000 }] })).status).toBe(409);
+  });
+
+  it("does not let an advance that was given back settle anything", async () => {
+    const c = await newCustomer("REFUND-1");
+    const pay = (amount: number, extra = {}) => admin.post("/payments/payments", { partyKind: "customer", direction: "in", partyId: c, date: today(), method: "cash", amount, ...extra });
+    const unallocated = async () => (await admin.get(`/payments/statement/customer/${c}`)).data.summary.unallocated;
+    const advance = ok(await pay(500_000));
+    const refund = ok(await pay(300_000, { direction: "out" }));
+    expect(refund).toMatchObject({ refunded: 300_000, unallocated: 0, refunds: [{ id: advance.id, amount: 300_000 }] });
+    expect(await unallocated()).toBe(200_000);
+    const inv = await validated("invoice", [line(service, 1_000, 400_000)], { customerId: c });
+    const settle = (amount: number) => admin.put(`/payments/payments/${advance.id}/allocations`, { allocations: [{ documentId: inv.id, amount }] });
+    expect((await settle(300_000)).data.error.fields.allocations).toMatch(/remboursés/);
+    ok(await settle(200_000));
+    expect(await unallocated()).toBe(0);
+    // the advance can't be cancelled under its refund; cancelling the refund frees the money
+    expect((await admin.post(`/payments/payments/${advance.id}/cancel`, { reason: "x" })).data.error.message).toMatch(/remboursé par/);
+    ok(await admin.post(`/payments/payments/${refund.id}/cancel`, { reason: "x" }));
+    ok(await settle(400_000));
+    // a refund of a credit note leaves the advances alone
+    const cn = await convertValid(inv.id, "credit_note");
+    const cnLeft = (await admin.get(`/payments/documents/sales/${cn.id}`)).data.remaining;
+    if (cnLeft) expect(ok(await pay(cnLeft, { direction: "out", allocations: [{ documentId: cn.id, amount: cnLeft }] })).refunded).toBe(0);
+    const s = (await admin.get(`/payments/statement/customer/${c}`)).data.summary;
+    expect(s.unallocated).toBe(100_000);
+  });
+
+  it("puts supplier prices back when the document that wrote them is cancelled", async () => {
+    const a = await stocked(0);
+    const productId = (await admin.get(`/products/lookup?q=${a.sku}`)).data.items[0].productId;
+    const price = async () => (await admin.get(`/products/items/${productId}`)).data.suppliers.find((s: any) => s.supplierId === supplier)?.purchasePrice;
+    const first = await received("receipt", [line(a.id, 1_000, 20_000)]);
+    const wrong = await received("receipt", [line(a.id, 1_000, 200_000)]);
+    const third = await received("receipt", [line(a.id, 1_000, 21_000)]);
+    ok(await cancel(wrong.id, "purchases"));
+    expect(await price()).toBe(21_000); // a later price stands
+    ok(await cancel(third.id, "purchases"));
+    expect(await price()).toBe(20_000); // not the one of the cancelled receipt
+    ok(await cancel(first.id, "purchases"));
+    expect(await price()).toBeUndefined(); // nothing bought from them any more
+  });
+
+  it("values goods at the supplier's invoice, whichever way it was made", async () => {
+    const a = await stocked(0);
+    const cost = async (sku: string) => (await level(sku)).unitCost;
+    const invoice = async (from: number, quantity: number, unitPrice: number) => {
+      const d = ok(await convert(from, "invoice", "purchases"));
+      ok(await admin.put(`/purchases/documents/${d.id}`, { ...d, supplierReference: `REPRICE-${++n}`, lines: [{ ...d.lines[0], quantity, unitPrice }] }));
+      const issues = (await admin.get(`/purchases/documents/${d.id}/check`)).data.issues;
+      expect(issues.some((i: any) => /Prix facturé différent/.test(i.message))).toBe(unitPrice !== 20_000);
+      return ok(await admin.post(`/purchases/documents/${d.id}/validate`));
+    };
+    const br = await received("receipt", [line(a.id, 10_000, 20_000)]);
+    const half = await invoice(br.id, 5_000, 30_000);
+    expect(await cost(a.sku)).toBe(25_000);
+    await invoice(br.id, 5_000, 20_000);
+    expect(await cost(a.sku)).toBe(25_000);
+    ok(await cancel(half.id, "purchases"));
+    expect(await cost(a.sku)).toBe(20_000);
+    // receipt and invoice both made from the order
+    const b = await stocked(0);
+    const o = await received("order", [line(b.id, 10_000, 20_000)]);
+    await convertValid(o.id, "receipt", "purchases");
+    await invoice(o.id, 10_000, 26_000);
+    expect(await level(b.sku)).toMatchObject({ onHand: 10_000, unitCost: 26_000 });
+  });
+
+  it("numbers with the year, and goes on after an old format without it", async () => {
+    const settings = (await admin.get("/sales/settings")).data;
+    expect((await admin.put("/sales/settings", { ...settings, numberFormat: "{PREFIX}-{SEQ5}" })).status).toBe(422);
+    const { setSetting } = await import("./core/services");
+    setSetting("sales", { ...settings, numberFormat: "{PREFIX}-{SEQ5}" });
+    const first = await validated("quote", [line(service)]);
+    const { nextFreeNumber } = await import("./lib/numbering");
+    let seq = 0;
+    expect(nextFreeNumber("{PREFIX}-{SEQ5}", "D", "2027-01-02", () => ++seq, (x) => x === "D-00001" || x === "D-00002")).toBe("D-00003");
+    expect(first.number).toMatch(/-\d{5}$/);
+    setSetting("sales", settings);
+  });
+});
+
 describe("late stock counts", () => {
   let wh: number;
   const at = async (sku: string) => (await admin.get(`/stock/levels?q=${sku}&warehouseId=${wh}`)).data.items.find((i: any) => i.sku === sku)?.onHand ?? 0;

@@ -14,7 +14,7 @@ import type { ApiModule, AppEnv, AuthUser } from "../types";
 import { paymentAllocations, paymentDeposits, payments } from "./schema";
 import { seedPaymentsDemo } from "./seed";
 import {
-  checkCreditLimit, DEFAULT_PAYMENT_SETTINGS, documentSettlement, imputeCreditNote, imputeOn, instrumentAction, listSettlements, loadPayment,
+  assertNotRefunded, refundLinkedSql, checkCreditLimit, DEFAULT_PAYMENT_SETTINGS, documentSettlement, imputeCreditNote, imputeOn, instrumentAction, listSettlements, loadPayment,
   MODULE_OF, onDocumentCancelled, openDocuments, partyBalances, partyStatement, partySummary, paymentSettings, setAllocations, targetType, writePayment,
   type DocModule,
 } from "./service";
@@ -48,7 +48,7 @@ const payLabel = (p: { partyKind: PartyKind; direction: "in" | "out"; number: st
 
 const partyName = sql<string>`coalesce(${customers.name}, ${suppliers.name})`;
 const partyCode = sql<string>`coalesce(${customers.code}, ${suppliers.code})`;
-const allocatedSql = sql<number>`(select coalesce(sum(a.amount), 0) from payment_allocations a where a.payment_id = ${payments.id})`;
+const allocatedSql = sql<number>`(select coalesce(sum(a.amount), 0) from payment_allocations a where a.payment_id = ${payments.id}) + ${refundLinkedSql(sql`payments.id`)}`;
 
 function listWhere(user: AuthUser, qs: Record<string, string | undefined>, q: string): SQL | undefined {
   const kinds = (qs.partyKind ? [kindParam(qs.partyKind)] : viewableKinds(user)).filter((k) => viewableKinds(user).includes(k));
@@ -64,7 +64,7 @@ function listWhere(user: AuthUser, qs: Record<string, string | undefined>, q: st
     Number(qs.depositId) ? eq(payments.depositId, Number(qs.depositId)) : undefined,
     qs.from ? gte(qs.dateField === "due" ? payments.dueDate : payments.date, qs.from) : undefined,
     qs.to ? lte(qs.dateField === "due" ? payments.dueDate : payments.date, qs.to) : undefined,
-    qs.unallocated === "1" ? sql`${payments.amount} + ${payments.withholding} > ${allocatedSql}` : undefined,
+    qs.unallocated === "1" ? sql`${payments.amount} + ${payments.withholding} > (${allocatedSql})` : undefined,
     ...words.map((w) => or(like(payments.number, `%${w.toUpperCase()}%`), like(payments.instrumentNumber, `%${w}%`), like(payments.reference, `%${w}%`), like(customers.search, `%${w}%`), like(suppliers.search, `%${w}%`))),
   );
 }
@@ -218,6 +218,7 @@ const paymentRoutes = new Hono<AppEnv>()
     if (p.instrumentStatus === "deposited") throw conflict("Cet effet est sur un bordereau de remise : retirez-le du bordereau d'abord.");
     db.transaction((tx) => {
       assertOpenPeriod(p.date, tx);
+      assertNotRefunded(tx, p.id);
       tx.update(payments).set({ status: "cancelled", cancelledAt: new Date(), cancelReason: reason }).where(eq(payments.id, p.id)).run();
       audit(user, "cancel", "payments.payment", p.id, payLabel(p), { reason }, tx);
     });

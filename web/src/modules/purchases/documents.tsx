@@ -28,6 +28,7 @@ interface Row {
   tax: number;
   total: number;
   derivedCount: number;
+  closed: boolean;
   pendingLines: number;
 }
 
@@ -131,7 +132,7 @@ export function PurchasesPage() {
         { key: "total", header: "Total TTC", width: "130px", align: "right" as const, cell: (r: Row) => <span className={r.status === "cancelled" ? "text-fg-subtle line-through" : "font-medium"}>{formatAmount(r.total)}</span> },
         {
           key: "status", header: "Statut", width: "150px",
-          cell: (r: Row) => <span className="flex items-center gap-2"><StatusBadge status={r.status} />{r.derivedCount > 0 && <Badge>{r.pendingLines > 0 ? "Partiel" : "Transformé"}</Badge>}<Slot name="documents.list.status" module="purchases" row={r} /></span>,
+          cell: (r: Row) => <span className="flex items-center gap-2"><StatusBadge status={r.status} />{r.closed ? <Badge>Soldée</Badge> : r.derivedCount > 0 && <Badge>{r.pendingLines > 0 ? "Partiel" : "Transformé"}</Badge>}<Slot name="documents.list.status" module="purchases" row={r} /></span>,
         },
       ]}
     />

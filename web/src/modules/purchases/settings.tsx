@@ -43,7 +43,7 @@ export function PurchaseSettingsPage() {
             />
           </Card>
           <Card title="Numérotation">
-            <Field label="Format" error={form.errors.numberFormat} hint="Jetons : {PREFIX} {YYYY} {YY} {SEQ} {SEQ4} {SEQ5} {SEQ6} — compteur remis à zéro chaque année, sans trou.">
+            <Field label="Format" error={form.errors.numberFormat} hint="Jetons : {PREFIX} {YYYY} {YY} {SEQ} {SEQ4} {SEQ5} {SEQ6} — l'année est obligatoire, le compteur repart à 1 en janvier, sans trou.">
               <Input className="font-mono" value={v.numberFormat} onChange={(e) => set("numberFormat", e.target.value)} />
             </Field>
             <div className="mt-4 grid grid-cols-4 gap-3">

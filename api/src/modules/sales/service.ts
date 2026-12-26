@@ -7,7 +7,8 @@ import { users } from "../../core/schema";
 import { can } from "../../core/auth";
 import { assertFresh, assertPostingDate, getSetting, nextSequence, nextVersion } from "../../core/services";
 import { db, type Tx } from "../../db/client";
-import { ChainQuota, checkCreditNote, trimCreditNote } from "../../lib/chain";
+import { assertNotClosed, ChainQuota, checkCreditNote, correctedPrice, isPriceCorrection, linkLines, trimCreditNote } from "../../lib/chain";
+import { nextFreeNumber } from "../../lib/numbering";
 import { conflict, notFound, validationError } from "../../lib/errors";
 import { frDate, localToday } from "../../lib/http";
 import { listSome, raise, type ControlMode, type Issue } from "../issues";
@@ -44,15 +45,6 @@ export const DEFAULT_SALES_SETTINGS: SalesSettings = {
 };
 
 export const salesSettings = (tx: Tx = db) => getSetting("sales", DEFAULT_SALES_SETTINGS, tx);
-
-export function formatNumber(format: string, prefix: string, date: string, seq: number) {
-  const yyyy = date.slice(0, 4);
-  return format
-    .replace("{PREFIX}", prefix)
-    .replace("{YYYY}", yyyy)
-    .replace("{YY}", yyyy.slice(2))
-    .replace(/\{SEQ(\d)?\}/, (_, n: string | undefined) => String(seq).padStart(n ? Number(n) : 1, "0"));
-}
 
 export function addDays(date: string, days: number) {
   const d = new Date(date + "T00:00:00Z");
@@ -144,10 +136,13 @@ export function writeDocument(tx: Tx, input: DocumentInput, userId: number, opts
 
   // a transformed line cannot carry more than what is left on its source line
   const quota = new ChainQuota(tx, "sales", input.type, { excludeId: existingId });
+  const ext = input.ext ?? (existingId ? tx.select({ ext: salesDocuments.ext }).from(salesDocuments).where(eq(salesDocuments.id, existingId)).get()?.ext : undefined);
   lines.forEach((l, i) => {
     if (!l.sourceLineId) return;
-    const left = quota.remaining(l.sourceLineId);
-    quota.take(l.sourceLineId, l.quantity);
+    const src = tx.select({ unitPrice: salesDocumentLines.unitPrice, discountBp: salesDocumentLines.discountBp, quantity: salesDocumentLines.quantity }).from(salesDocumentLines).where(eq(salesDocumentLines.id, l.sourceLineId)).get()!;
+    const correction = isPriceCorrection(input.type, ext, l, src);
+    const left = correction ? src.quantity : quota.remaining(l.sourceLineId);
+    if (!correction) quota.take(l.sourceLineId, l.quantity);
     if (l.quantity > left) throw validationError({ [`lines.${i}.quantity`]: `Dépasse la quantité restante sur le document d'origine (${formatQty(Math.max(0, left))}).` });
   });
 
@@ -208,7 +203,7 @@ export function validateDocument(tx: Tx, id: number, userId: number, sentVersion
   assertFresh(tx, "sales.document", id, doc.updatedAt, sentVersion);
   assertPostingDate(doc.date, tx);
   const lines = tx
-    .select({ sourceLineId: salesDocumentLines.sourceLineId, quantity: salesDocumentLines.quantity })
+    .select({ sourceLineId: salesDocumentLines.sourceLineId, quantity: salesDocumentLines.quantity, unitPrice: salesDocumentLines.unitPrice, discountBp: salesDocumentLines.discountBp })
     .from(salesDocumentLines)
     .where(eq(salesDocumentLines.documentId, id))
     .orderBy(asc(salesDocumentLines.position))
@@ -219,6 +214,8 @@ export function validateDocument(tx: Tx, id: number, userId: number, sentVersion
   const quota = new ChainQuota(tx, "sales", doc.type, { excludeId: id });
   for (const l of lines) {
     if (!l.sourceLineId) continue;
+    const src = tx.select({ unitPrice: salesDocumentLines.unitPrice, discountBp: salesDocumentLines.discountBp }).from(salesDocumentLines).where(eq(salesDocumentLines.id, l.sourceLineId)).get();
+    if (src && isPriceCorrection(doc.type, doc.ext, l, src)) continue; // an amount, not a quantity
     if (l.quantity > quota.remaining(l.sourceLineId)) {
       throw conflict("Certaines quantités dépassent ce qui reste à transformer sur le document d'origine. Ouvrez le brouillon et ajustez-les.");
     }
@@ -227,8 +224,8 @@ export function validateDocument(tx: Tx, id: number, userId: number, sentVersion
   if (doc.type === "credit_note") trimCreditNote(tx, "sales", id, checkCreditNote(tx, "sales", id));
   const settings = salesSettings(tx);
   const year = doc.date.slice(0, 4);
-  const seq = nextSequence(`sales.${doc.type}.${year}`, tx);
-  const number = formatNumber(settings.numberFormat, settings.prefixes[doc.type] ?? DOCUMENT_LABELS[doc.type].prefix, doc.date, seq);
+  const number = nextFreeNumber(settings.numberFormat, settings.prefixes[doc.type] ?? DOCUMENT_LABELS[doc.type].prefix, doc.date, () => nextSequence(`sales.${doc.type}.${year}`, tx),
+    (n) => !!tx.select({ id: salesDocuments.id }).from(salesDocuments).where(and(eq(salesDocuments.type, doc.type), eq(salesDocuments.number, n))).get());
   tx.update(salesDocuments)
     .set({ status: "validated", number, validatedAt: new Date(), validatedBy: userId, customerSnapshot: customerSnapshot(doc.customerId, tx) })
     .where(eq(salesDocuments.id, id))
@@ -305,7 +302,7 @@ export function loadDocument(id: number) {
     .where(eq(salesDocumentLinks.sourceId, id))
     .all();
   // how much of each line has already been carried into each next type, directly or further down the chain
-  const targets = doc.status === "validated" ? DOCUMENT_FLOW[doc.type].targets : [];
+  const targets = doc.status === "validated" && !doc.closedAt ? DOCUMENT_FLOW[doc.type].targets : [];
   const quotas = targets.map((t) => ({ type: t, quota: new ChainQuota(db, "sales", t) }));
   const nameOf = (uid: number | null) => (uid ? db.select({ name: users.name }).from(users).where(eq(users.id, uid)).get()?.name ?? null : null);
   return {
@@ -339,6 +336,7 @@ export function convertDocuments(
   const sources = tx.select().from(salesDocuments).where(inArray(salesDocuments.id, sourceIds)).orderBy(asc(salesDocuments.date), asc(salesDocuments.id)).all();
   if (sources.length !== new Set(sourceIds).size) throw notFound("Document d'origine introuvable.");
   for (const s of sources) {
+    assertNotClosed(s);
     if (s.status !== "validated") throw conflict(`${DOCUMENT_LABELS[s.type].one} ${s.number ?? "#" + s.id} : seuls les documents validés peuvent être transformés.`);
     if (!DOCUMENT_FLOW[s.type].targets.includes(type)) {
       throw conflict(`Un(e) ${DOCUMENT_LABELS[s.type].one.toLowerCase()} ne peut pas être transformé(e) en ${DOCUMENT_LABELS[type].one.toLowerCase()}.`);
@@ -360,7 +358,7 @@ export function convertDocuments(
     if (!remaining) return [];
     return [{
       sourceLineId: l.id, variantId: l.variantId, sku: l.sku, description: l.description,
-      unit: l.unit, quantity: remaining, unitPrice: l.unitPrice, discountBp: l.discountBp, taxBp: l.taxBp, fodec: l.fodec,
+      unit: l.unit, quantity: remaining, unitPrice: type === "credit_note" ? correctedPrice(tx, "sales", l) : l.unitPrice, discountBp: l.discountBp, taxBp: l.taxBp, fodec: l.fodec,
     }];
   });
   if (!lines.length) throw conflict(`Tout a déjà été transformé en ${DOCUMENT_LABELS[type].many.toLowerCase()}.`);
@@ -379,4 +377,16 @@ export function convertDocuments(
   );
   tx.insert(salesDocumentLinks).values(sources.map((s) => ({ sourceId: s.id, targetId: id }))).run();
   return id;
+}
+
+/** Links a draft typed by hand to the documents its goods come from (commande, BL, or the invoice already made). */
+export function linkDocument(tx: Tx, id: number, userId: number, opts: WriteOptions & { mayView: (type: string) => boolean }) {
+  const doc = tx.select().from(salesDocuments).where(eq(salesDocuments.id, id)).get();
+  if (!doc) throw notFound("Document introuvable.");
+  if (doc.status !== "draft") throw conflict("Seul un brouillon peut être rattaché.");
+  const own = tx.select().from(salesDocumentLines).where(eq(salesDocumentLines.documentId, id)).orderBy(asc(salesDocumentLines.position)).all();
+  const { lines, sourceIds } = linkLines(tx, "sales", id, doc.type, own, opts.mayView);
+  writeDocument(tx, { ...doc, ext: undefined, updatedAt: undefined, lines }, userId, opts, id);
+  tx.insert(salesDocumentLinks).values(sourceIds.map((sourceId) => ({ sourceId, targetId: id }))).onConflictDoNothing().run();
+  return sourceIds;
 }

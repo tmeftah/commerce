@@ -7,15 +7,17 @@ import { assertOpenPeriod, audit, DEFAULT_COMPANY, getSetting, setSetting } from
 import { db, type Tx } from "../../db/client";
 import { nextCode } from "../../lib/codes";
 import { crud } from "../../lib/crud";
+import { candidateDocuments, openQuantitySql, setOrderClosed } from "../../lib/chain";
 import { conflict, forbidden, notFound } from "../../lib/errors";
 import { body, idParam, localToday, pageQuery, paged, sentVersion, zInt, zStr } from "../../lib/http";
+import { zNumberFormat } from "../../lib/numbering";
 import { searchWords } from "../products/service";
 import { enrichRows, runHook, type SalesDocumentEvent } from "../hooks";
-import { assertNoBlock, previewIssues, zControlMode, type Issue } from "../issues";
+import { assertNoBlock, listSome, previewIssues, zControlMode, type Issue } from "../issues";
 import type { ApiModule, AppEnv, AuthUser, PermissionDef } from "../types";
 import { customers, salesDocumentLines, salesDocuments } from "./schema";
 import { seedSales, seedSalesDemo } from "./seed";
-import { checkSalesRules, convertDocuments, DEFAULT_SALES_SETTINGS, loadDocument, salesSettings, validateDocument, writeDocument } from "./service";
+import { checkSalesRules, convertDocuments, linkDocument, DEFAULT_SALES_SETTINGS, loadDocument, salesSettings, validateDocument, writeDocument } from "./service";
 import { convertInput, customerInput, documentInput } from "./validation";
 
 type DocAction = "view" | "edit" | "validate";
@@ -60,6 +62,10 @@ function runValidation(tx: Tx, d: { id: number; type: DocumentType }, user: Auth
     issues.push({ level: "block", message: "Le matricule fiscal de votre société est vide : renseignez-le dans Paramètres → Société avant de facturer." });
   }
   checkSalesRules(tx, d.id, user, issues);
+  const links = candidateDocuments(tx, "sales", d.id);
+  if (links.length) {
+    issues.push({ level: "warn", message: `Ces articles figurent aussi sur ${listSome(links.map((l) => `${DOCUMENT_LABELS[l.type as DocumentType].one.toLowerCase()} ${l.number}`))}. Si c'est la même marchandise, fermez et choisissez « Rattacher » : sinon elle sera comptée deux fois.` });
+  }
   const number = validateDocument(tx, d.id, user.id, version);
   runHook("sales.document.validated", tx, documentEvent(tx, d.id), user, issues);
   return number;
@@ -90,9 +96,10 @@ const documentsRoutes = new Hono<AppEnv>()
         customerId: salesDocuments.customerId, customerName: customers.name, customerCode: customers.code,
         net: salesDocuments.net, tax: salesDocuments.tax, total: salesDocuments.total,
         lineCount: sql<number>`(select count(*) from sales_document_lines l where l.document_id = ${salesDocuments.id})`,
+        closed: sql<boolean>`${salesDocuments.closedAt} is not null`.mapWith(Boolean),
         derivedCount: sql<number>`(select count(*) from sales_document_links k join sales_documents t on t.id = k.target_id where k.source_id = ${salesDocuments.id} and t.status <> 'cancelled')`,
         // lines not yet fully carried into documents of any single next type (conversion is tracked per type)
-        pendingLines: sql<number>`(select count(*) from sales_document_lines l where l.document_id = ${salesDocuments.id} and not exists (select 1 from sales_document_lines c join sales_documents cd on cd.id = c.document_id where c.source_line_id = l.id and cd.status <> 'cancelled' group by cd.type having sum(c.quantity) >= l.quantity))`,
+        pendingLines: sql<number>`(select count(*) from sales_document_lines l where l.document_id = ${salesDocuments.id} and not exists (select 1 from sales_document_lines c join sales_documents cd on cd.id = c.document_id where c.source_line_id = l.id and cd.status <> 'cancelled' group by cd.type having sum(c.quantity) >= l.quantity) and (${salesDocuments.type} <> 'order' or (select ${openQuantitySql("sales")} from sales_documents d where d.id = l.document_id) > 0))`,
       })
       .from(salesDocuments)
       .innerJoin(customers, eq(customers.id, salesDocuments.customerId))
@@ -187,6 +194,45 @@ const documentsRoutes = new Hono<AppEnv>()
     });
     return c.json(loadDocument(d.id));
   })
+  /** Documents of the same party that a draft typed by hand could be linked to. */
+  .get("/:id/links", (c) => {
+    const user = c.get("user");
+    const d = getDoc(idParam(c));
+    assertDoc(user, d.type, "view");
+    return c.json({ items: candidateDocuments(db, "sales", d.id).filter((x) => canDoc(user, x.type as DocumentType, "view")) });
+  })
+  .post("/:id/link", async (c) => {
+    const user = c.get("user");
+    const d = getDoc(idParam(c));
+    assertDoc(user, d.type, "edit");
+    db.transaction((tx) => {
+      const sourceIds = linkDocument(tx, d.id, user.id, { canOverridePrices: can(user, SP.override), mayView: (t) => canDoc(user, t as DocumentType, "view") });
+      audit(user, "link", "sales.document", d.id, docLabel(d.type, d.number, d.id), { sourceIds }, tx);
+    });
+    return c.json(loadDocument(d.id));
+  })
+  /** Solder: the rest of an order will not come. */
+  .post("/:id/close", async (c) => {
+    const user = c.get("user");
+    const d = getDoc(idParam(c));
+    assertDoc(user, d.type, "validate");
+    const { reason } = await body(c, z.object({ reason: zStr(500) }));
+    db.transaction((tx) => {
+      setOrderClosed(tx, "sales", d.id, reason);
+      audit(user, "close", "sales.document", d.id, docLabel(d.type, d.number, d.id), { reason }, tx);
+    });
+    return c.json(loadDocument(d.id));
+  })
+  .post("/:id/reopen", (c) => {
+    const user = c.get("user");
+    const d = getDoc(idParam(c));
+    assertDoc(user, d.type, "validate");
+    db.transaction((tx) => {
+      setOrderClosed(tx, "sales", d.id, null);
+      audit(user, "reopen", "sales.document", d.id, docLabel(d.type, d.number, d.id), undefined, tx);
+    });
+    return c.json(loadDocument(d.id));
+  })
   .post("/convert", async (c) => {
     const user = c.get("user");
     const input = await body(c, convertInput);
@@ -268,7 +314,7 @@ const settingsInput = z.object({
   stampMillimes: zInt(),
   fodecBp: zInt().max(10000),
   quoteValidityDays: zInt().max(365),
-  numberFormat: zStr(60).refine((s) => /\{SEQ\d?\}/.test(s), "Le format doit contenir {SEQ}, {SEQ4}, {SEQ5}…"),
+  numberFormat: zNumberFormat,
   prefixes: z.object(Object.fromEntries(DOCUMENT_TYPES.map((t) => [t, z.string().trim().max(10)])) as Record<DocumentType, z.ZodString>),
   footer: z.string().max(2000).default(""),
   invoiceTerms: z.string().max(2000).default(""),

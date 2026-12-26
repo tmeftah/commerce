@@ -87,6 +87,8 @@ export interface SalesDocument {
   validatedByName: string | null;
   validatedAt: string | null;
   cancelReason: string | null;
+  closedAt: string | null;
+  closeReason: string | null;
   createdAt: string;
   updatedAt: string;
 }

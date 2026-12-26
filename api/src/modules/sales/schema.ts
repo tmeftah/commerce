@@ -72,6 +72,9 @@ export const salesDocuments = sqliteTable(
     validatedAt: integer("validated_at", { mode: "timestamp_ms" }),
     cancelledAt: integer("cancelled_at", { mode: "timestamp_ms" }),
     cancelReason: text("cancel_reason"),
+    /** Orders: what is left will not come ("soldée"). It is no longer reserved or awaited. */
+    closedAt: integer("closed_at", { mode: "timestamp_ms" }),
+    closeReason: text("close_reason"),
     ...timestamps(),
   },
   (t) => [

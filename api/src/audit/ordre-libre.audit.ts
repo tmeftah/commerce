@@ -2,7 +2,7 @@
 // another order. The app must let it happen, and stock, reservations and balances must stay right.
 import { describe } from "vitest";
 import {
-  admin, alertes, constat, creer, dt, fait, jour, lettrage, ligne, message, modifier, niveau, nouveauClient, nouveauFournisseur, nouvelArticle, preparer, q, refuse, regler, reste, scenario, solde,
+  admin, alertes, constat, rattacher, creer, dt, fait, jour, lettrage, ligne, message, modifier, niveau, nouveauClient, nouveauFournisseur, nouvelArticle, preparer, q, refuse, regler, reste, scenario, solde,
   transformer, transformeValide, valide, valider,
 } from "./outils";
 
@@ -46,9 +46,10 @@ describe("Ordre libre", () => {
     await valide("sales", "order", c, [ligne(a.id, 4)]);
     const bl = fait(await creer("sales", "delivery", c, [ligne(a.id, 4)]));
     const m = await alertes("sales", bl.id);
+    const lien = await rattacher("sales", bl.id);
     fait(await valider("sales", bl.id));
     const n = await niveau(a.sku);
-    return constat(n.reserved === 0 || m.length > 0, m.join(" ") || "Commande soldée.", `Sans lien ni alerte : 4 livrés, mais ${n.reserved / 1000} toujours réservés. La commande risque d'être livrée une deuxième fois.`);
+    return constat(m.length > 0 && !refuse(lien) && n.reserved === 0 && n.onHand === q(6), "Alerte et bouton « Rattacher » : 4 livrés, plus rien de réservé.", `Sans lien ni alerte : 4 livrés, mais ${n.reserved / 1000} toujours réservés. La commande risque d'être livrée une deuxième fois.`);
   });
 
   scenario("L05", "A", "Facture saisie à la main alors que la marchandise est déjà sortie par un BL", "Rattacher la facture au BL, ou au moins prévenir", async () => {
@@ -56,9 +57,10 @@ describe("Ordre libre", () => {
     await valide("sales", "delivery", c, [ligne(a.id, 4)]);
     const f = fait(await creer("sales", "invoice", c, [ligne(a.id, 4)]));
     const m = await alertes("sales", f.id);
+    const lien = await rattacher("sales", f.id);
     fait(await valider("sales", f.id));
     const n = (await niveau(a.sku)).onHand;
-    return constat(n === q(6) || m.length > 0, m.join(" ") || "Stock sorti une fois.", `Sans lien ni alerte : stock ${n / 1000} au lieu de 6, et le BL reste « à facturer ».`);
+    return constat(m.length > 0 && !refuse(lien) && n === q(6), "Alerte et bouton « Rattacher » : le stock sort une seule fois.", `Sans lien ni alerte : stock ${n / 1000} au lieu de 6, et le BL reste « à facturer ».`);
   });
 
   scenario("L06", "A", "Réception saisie à la main alors qu'une commande fournisseur existe", "Rattacher la réception, ou au moins prévenir", async () => {
@@ -66,9 +68,10 @@ describe("Ordre libre", () => {
     const cf = await valide("purchases", "order", f, [ligne(a.id, 10, 20)]);
     const br = fait(await creer("purchases", "receipt", f, [ligne(a.id, 10, 20)]));
     const m = await alertes("purchases", br.id);
+    const lien = await rattacher("purchases", br.id);
     fait(await valider("purchases", br.id));
     const encore = !refuse(await transformer("purchases", cf.id, "receipt"));
-    return constat(!encore || m.length > 0, m.join(" ") || "Commande soldée.", "Sans lien ni alerte : la commande attend toujours 10 pièces déjà reçues.");
+    return constat(m.length > 0 && !refuse(lien) && !encore, "Alerte et bouton « Rattacher » : la commande n'attend plus rien.", "Sans lien ni alerte : la commande attend toujours 10 pièces déjà reçues.");
   });
 
   scenario("L07", "A", "Vendu avant d'avoir saisi la réception", "Un responsable peut passer ; stock et coût justes après la réception", async () => {

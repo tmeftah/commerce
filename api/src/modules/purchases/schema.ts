@@ -14,6 +14,15 @@ export interface SupplierSnapshot {
   email: string | null;
 }
 
+export interface PriceChange {
+  /** product_suppliers row */
+  id: number;
+  price: number;
+  discountBp: number;
+  /** Null when the document added the supplier to the article. */
+  before: { price: number; discountBp: number } | null;
+}
+
 export const purchaseDocuments = sqliteTable(
   "purchase_documents",
   {
@@ -44,6 +53,11 @@ export const purchaseDocuments = sqliteTable(
     validatedAt: integer("validated_at", { mode: "timestamp_ms" }),
     cancelledAt: integer("cancelled_at", { mode: "timestamp_ms" }),
     cancelReason: text("cancel_reason"),
+    /** Orders: what is left will not come ("soldée"). It is no longer reserved or awaited. */
+    closedAt: integer("closed_at", { mode: "timestamp_ms" }),
+    closeReason: text("close_reason"),
+    /** Supplier prices this document wrote to the catalogue, to put the previous ones back if it is cancelled. */
+    priceChanges: text("price_changes", { mode: "json" }).$type<PriceChange[]>(),
     ...timestamps(),
   },
   (t) => [

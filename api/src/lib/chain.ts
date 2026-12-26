@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { formatAmount, type TaxGroup } from "@app/shared";
 import type { Tx } from "../db/client";
-import { conflict, validationError } from "./errors";
+import { conflict, forbidden, notFound, validationError } from "./errors";
 import { frDate } from "./http";
 
 /**
@@ -10,8 +10,8 @@ import { frDate } from "./http";
  * smallest left on that line *and on every line above it*, counting everything derived from each.
  */
 const TABLES = {
-  sales: { lines: sql.raw("sales_document_lines"), docs: sql.raw("sales_documents"), links: sql.raw("sales_document_links") },
-  purchases: { lines: sql.raw("purchase_document_lines"), docs: sql.raw("purchase_documents"), links: sql.raw("purchase_document_links") },
+  sales: { party: sql.raw("customer_id"), mover: "delivery", lines: sql.raw("sales_document_lines"), docs: sql.raw("sales_documents"), links: sql.raw("sales_document_links") },
+  purchases: { party: sql.raw("supplier_id"), mover: "receipt", lines: sql.raw("purchase_document_lines"), docs: sql.raw("purchase_documents"), links: sql.raw("purchase_document_links") },
 } as const;
 export type ChainModule = keyof typeof TABLES;
 
@@ -33,15 +33,16 @@ export class ChainQuota {
   private chain(lineId: number): number[] {
     const known = this.chains.get(lineId);
     if (known) return known;
-    const { lines } = TABLES[this.module];
-    const rows = this.tx.all<{ id: number; quantity: number }>(sql`
-      with recursive up(id, quantity, source_line_id, depth) as (
-        select id, quantity, source_line_id, 0 from ${lines} where id = ${lineId}
+    const { lines, docs } = TABLES[this.module];
+    const rows = this.tx.all<{ id: number; quantity: number; type: string }>(sql`
+      with recursive up(id, quantity, source_line_id, document_id, depth) as (
+        select id, quantity, source_line_id, document_id, 0 from ${lines} where id = ${lineId}
         union all
-        select l.id, l.quantity, l.source_line_id, up.depth + 1 from ${lines} l join up on l.id = up.source_line_id where up.depth < 20
+        select l.id, l.quantity, l.source_line_id, l.document_id, up.depth + 1 from ${lines} l join up on l.id = up.source_line_id where up.depth < 20
       )
-      select id, quantity from up order by depth`);
-    for (const r of rows) if (!this.left.has(r.id)) this.left.set(r.id, r.quantity - this.carried(r.id));
+      select up.id, up.quantity, d.type from up join ${docs} d on d.id = up.document_id order by up.depth`);
+    // a line that is, or comes from, a document of the target type is already there (facture → BL → facture)
+    for (const r of rows) if (!this.left.has(r.id)) this.left.set(r.id, r.type === this.type ? 0 : r.quantity - this.carried(r.id));
     const ids = rows.map((r) => r.id);
     this.chains.set(lineId, ids);
     return ids;
@@ -58,6 +59,7 @@ export class ChainQuota {
       )
       select coalesce(sum(l.quantity), 0) as q from ${lines} l join ${docs} d on d.id = l.document_id
       where l.id in (select id from tree) and d.type = ${this.type}
+        ${this.type === "credit_note" ? sql`and not ${isCorrectionSql(this.module)}` : sql``}
         and ${this.opts.validatedOnly ? sql`d.status = 'validated'` : sql`d.status <> 'cancelled'`}
         ${this.opts.excludeId ? sql`and d.id <> ${this.opts.excludeId}` : sql``}`)!.q;
   }
@@ -77,6 +79,139 @@ export class ChainQuota {
     if (qty) this.take(lineId, qty);
     return qty;
   }
+}
+
+/* ───────────────────────────── price corrections ───────────────────────────── */
+
+type Priced = { unitPrice: number; discountBp: number };
+const netPrice = (l: Priced) => l.unitPrice * (10_000 - l.discountBp);
+
+/**
+ * A credit note line that lowers the price of goods the customer keeps ("retour en stock" unticked,
+ * below the invoiced price) uses up an amount, not a quantity: the goods can still be returned later.
+ */
+export const isPriceCorrection = (type: string, ext: Record<string, unknown> | null | undefined, line: Priced, src: Priced) =>
+  type === "credit_note" && (ext?.stock as { restock?: boolean } | undefined)?.restock === false && netPrice(line) < netPrice(src);
+
+/** The same rule in SQL, on a line `l` and its document `d`. */
+const isCorrectionSql = (module: ChainModule) => sql`(coalesce(json_extract(d.ext, '$.stock.restock') = 0, 0) and exists (
+  select 1 from ${TABLES[module].lines} s where s.id = l.source_line_id
+    and l.unit_price * (10000 - l.discount_bp) < s.unit_price * (10000 - s.discount_bp)))`;
+
+/** Unit price of an invoiced line once its price corrections are taken off: what a return is worth. */
+export function correctedPrice(tx: Tx, module: ChainModule, line: Priced & { id: number; quantity: number }): number {
+  const { lines, docs } = TABLES[module];
+  if (line.discountBp >= 10_000 || !line.quantity) return line.unitPrice;
+  const net = tx.get<{ n: number }>(sql`
+    select coalesce(sum(l.net), 0) as n from ${lines} l join ${docs} d on d.id = l.document_id
+    where l.source_line_id = ${line.id} and d.type = 'credit_note' and d.status <> 'cancelled' and ${isCorrectionSql(module)}`)!.n;
+  return Math.max(0, line.unitPrice - Math.round((net * 1000 * 10_000) / line.quantity / (10_000 - line.discountBp)));
+}
+
+/* ───────────────────────────── orders: what is left ───────────────────────────── */
+
+/**
+ * Quantity of an order line `l` (document `d`) still to deliver or receive. A unit delivered and a unit
+ * invoiced may be the same one: the larger of the two totals of the whole chain is served, not their sum.
+ * Drafts serve nothing yet; a closed order waits for nothing more.
+ */
+export const openQuantitySql = (module: ChainModule) => {
+  const { lines, docs, mover } = TABLES[module];
+  return sql`(case when d.closed_at is not null then 0 else max(0, l.quantity - coalesce((
+    with recursive tree(id) as (
+      select x.id from ${lines} x where x.source_line_id = l.id
+      union all
+      select x.id from ${lines} x join tree t on x.source_line_id = t.id
+    )
+    select max(q) from (
+      select sum(c.quantity) as q from ${lines} c join ${docs} cd on cd.id = c.document_id
+      where c.id in (select id from tree) and cd.type in (${mover}, 'invoice') and cd.status = 'validated' group by cd.type)
+  ), 0)) end)`;
+};
+
+/** Closes a validated order whose rest will not come ("solder"), or opens it again. */
+export function setOrderClosed(tx: Tx, module: ChainModule, id: number, reason: string | null) {
+  const { docs, links } = TABLES[module];
+  const d = tx.get<{ type: string; status: string; closed: number | null }>(sql`select type, status, closed_at as closed from ${docs} where id = ${id}`);
+  if (!d) throw notFound("Document introuvable.");
+  if (d.type !== "order" || d.status !== "validated") throw conflict("Seule une commande validée peut être soldée.");
+  if (reason === null) {
+    if (!d.closed) throw conflict("Cette commande n'est pas soldée.");
+  } else {
+    if (d.closed) throw conflict("Cette commande est déjà soldée.");
+    const drafts = tx.get<{ n: number }>(sql`select count(*) as n from ${links} k join ${docs} t on t.id = k.target_id where k.source_id = ${id} and t.status = 'draft'`)!.n;
+    if (drafts) throw conflict("Un brouillon a été créé depuis cette commande : validez-le ou supprimez-le avant de la solder.");
+  }
+  tx.run(sql`update ${docs} set closed_at = ${reason === null ? null : Date.now()}, close_reason = ${reason} where id = ${id}`);
+}
+
+export const assertNotClosed = (d: { closedAt: Date | null; number: string | null }) => {
+  if (d.closedAt) throw conflict(`La commande ${d.number} est soldée : rouvrez-la d'abord.`);
+};
+
+/* ───────────────────────────── linking afterwards ───────────────────────────── */
+
+export interface LinkCandidate { documentId: number; lineId: number; type: string; number: string; date: string }
+
+/** Days during which goods that left (or came in) with a direct invoice are likely those of a BL typed later. */
+const RECENT = { sales: 7, purchases: 30 } as const;
+
+/**
+ * Lines typed by hand whose article is also waiting on a validated document of the same party: an order
+ * not delivered yet, a BL not invoiced yet… Without the link, goods and orders would count twice.
+ */
+export function linkCandidates(tx: Tx, module: ChainModule, id: number): Map<number, LinkCandidate[]> {
+  const { lines, docs, party, mover } = TABLES[module];
+  const doc = tx.get<{ type: string; status: string; date: string }>(sql`select type, status, date from ${docs} where id = ${id}`);
+  const out = new Map<number, LinkCandidate[]>();
+  if (doc?.status !== "draft" || (doc.type !== mover && doc.type !== "invoice")) return out;
+  // for an invoice, a BL before an order: it is the closest document
+  const rows = tx.all<LinkCandidate & { target: number }>(sql`
+    select t.id as target, l.id as lineId, d.id as documentId, d.type, d.number, d.date
+    from ${lines} t join ${docs} td on td.id = t.document_id
+    join ${docs} d on d.${party} = td.${party} and d.status = 'validated' and d.closed_at is null
+    join ${lines} l on l.document_id = d.id and l.variant_id = t.variant_id
+    where t.document_id = ${id} and t.source_line_id is null
+      and (d.type = 'order' or ${doc.type === "invoice" ? sql`d.type = ${mover}` : sql`(d.type = 'invoice' and d.date >= date(td.date, ${`-${RECENT[module]} days`}))`})
+    order by t.position, d.type = 'order', d.date, d.id, l.position`);
+  const quota = new ChainQuota(tx, module, doc.type, { excludeId: id });
+  // what this draft already takes from them is no longer waiting
+  for (const l of tx.all<{ src: number; quantity: number }>(sql`select source_line_id as src, quantity from ${lines} where document_id = ${id} and source_line_id is not null`)) quota.takeUpTo(l.src, l.quantity);
+  for (const { target, ...r } of rows) if (quota.remaining(r.lineId) > 0) out.set(target, [...(out.get(target) ?? []), r]);
+  return out;
+}
+
+/** The documents a draft could be linked to, each once. */
+export function candidateDocuments(tx: Tx, module: ChainModule, id: number): { id: number; type: string; number: string; date: string }[] {
+  const seen = new Map<number, { id: number; type: string; number: string; date: string }>();
+  for (const list of linkCandidates(tx, module, id).values()) for (const c of list) seen.set(c.documentId, { id: c.documentId, type: c.type, number: c.number, date: c.date });
+  return [...seen.values()];
+}
+
+/** Gives the lines of a draft their source, splitting those that several documents share. Returns the lines to save. */
+export function linkLines<L extends { id: number; quantity: number; sourceLineId: number | null }>(tx: Tx, module: ChainModule, id: number, type: string, docLines: L[], mayView: (type: string) => boolean): { lines: L[]; sourceIds: number[] } {
+  const found = linkCandidates(tx, module, id);
+  const quota = new ChainQuota(tx, module, type, { excludeId: id });
+  for (const l of docLines) if (l.sourceLineId) quota.take(l.sourceLineId, l.quantity);
+  const sourceIds = new Set<number>();
+  let hidden = false;
+  const lines = docLines.flatMap((l) => {
+    let left = l.quantity;
+    const parts: L[] = [];
+    for (const c of found.get(l.id) ?? []) {
+      if (!left) break;
+      if (!mayView(c.type)) { hidden = true; continue; }
+      const quantity = quota.takeUpTo(c.lineId, left);
+      if (!quantity) continue;
+      parts.push({ ...l, quantity, sourceLineId: c.lineId });
+      sourceIds.add(c.documentId);
+      left -= quantity;
+    }
+    return left ? [...parts, { ...l, quantity: left }] : parts;
+  });
+  if (!sourceIds.size && hidden) throw forbidden("Vous n'avez pas le droit de consulter le document d'origine.");
+  if (!sourceIds.size) throw conflict("Rien à rattacher : ce document a peut-être déjà été rattaché.");
+  return { lines, sourceIds: [...sourceIds] };
 }
 
 /**

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { PURCHASE_TYPES } from "@app/shared";
 import { zDate, zId, zInt, zOptDate, zOptId, zOptStr } from "../../lib/http";
+import { zNumberFormat } from "../../lib/numbering";
 
 export const purchaseLineInput = z.object({
   sourceLineId: zOptId,
@@ -44,7 +45,7 @@ export const purchaseConvertInput = z.object({
 
 export const purchaseSettingsInput = z.object({
   updateSupplierPrices: z.boolean(),
-  numberFormat: z.string().trim().min(1).max(60).refine((s) => /\{SEQ\d?\}/.test(s), "Le format doit contenir {SEQ}, {SEQ4}, {SEQ5}…"),
+  numberFormat: zNumberFormat,
   prefixes: z.object(Object.fromEntries(PURCHASE_TYPES.map((t) => [t, z.string().trim().max(10)])) as Record<(typeof PURCHASE_TYPES)[number], z.ZodString>),
   orderFooter: z.string().max(2000).default(""),
 });

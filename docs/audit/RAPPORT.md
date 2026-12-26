@@ -1,22 +1,20 @@
 # Audit de l'usage quotidien
 
-**Date :** 26/12/2026 · **Version :** branche `fix/security` (`1e37a12`), après v0.6.0
+**Date :** 26/12/2026 · **Version :** branche `fix/usage-quotidien`, après v0.6.0
 
 ## En bref
 
-L'application calcule juste quand on suit l'ordre prévu. Elle est moins à l'aise dans deux cas : **quand on saisit les documents dans un autre ordre**, et **quand quelqu'un change d'avis après la validation**.
+Les 12 problèmes graves du premier passage sont corrigés : l'application accepte maintenant les documents saisis dans un autre ordre, et prévient quand la même marchandise risque d'être comptée deux fois.
 
-- 96 situations jouées automatiquement : **45 conformes, 51 écarts**.
-- **12 écarts à corriger avant la production**, 32 gênants mais contournables, 7 de confort.
-- 10 contrôles faits à l'écran : 8 conformes, 2 écarts.
+- 96 situations jouées automatiquement : **58 conformes, 38 écarts** (45 et 51 au premier passage).
+- **Aucun écart grave**, 31 gênants mais contournables, 7 de confort.
+- 10 contrôles faits à l'écran au premier passage : 8 conformes, 2 écarts.
 
-Cinq chantiers règlent la plus grande partie :
+Trois chantiers règlent la plus grande partie du reste :
 
-1. **Rattacher** un document saisi à la main à la commande, au BL ou à la facture qui existe déjà.
-2. **Solder** une commande, client ou fournisseur, quand le reste ne viendra pas.
-3. **Prévenir avant de valider** : prix anormal, doublon, client désactivé, stock négatif.
-4. **Corriger un détail** sans tout annuler : échéance, référence, numéro de chèque.
-5. **Enregistrer un retour** avant la facture.
+1. **Prévenir avant de valider** : prix anormal, doublon, client désactivé, stock négatif.
+2. **Corriger un détail** sans tout annuler : échéance, référence, numéro de chèque.
+3. **Enregistrer un retour** avant la facture.
 
 ## Règle suivie : souple, mais toujours juste
 
@@ -50,26 +48,28 @@ Peu de commerces suivent toujours devis → commande → BL → facture. On saut
 
 Le détail de chaque situation est dans [RESULTATS.md](RESULTATS.md).
 
-## A. À corriger avant la production
+## A. À corriger avant la production : tout est corrigé
 
-| N° | Problème | Exemple | Correction proposée |
-|---|---|---|---|
-| L05 | Facture saisie à la main après un BL : la marchandise sort deux fois | BL de 4, puis facture de 4 sans lien : stock 2 au lieu de 6 | Proposer « Ce client a un BL non facturé : le rattacher ? » |
-| L03 | Pas de BL possible après une facture directe | Le client demande un BL après coup : saisi à part, il ressort la marchandise | Permettre facture → BL, sans nouvelle sortie de stock |
-| L04 | BL saisi à la main alors qu'une commande existe | 4 livrés, mais 4 toujours réservés : risque de livrer deux fois | Proposer de le rattacher à la commande |
-| L06 | Même problème à la réception fournisseur | 10 reçus, mais la commande en attend toujours 10 | Proposer de la rattacher à la commande |
-| L13 | Réservation fausse quand une commande est servie de deux façons | Commande de 6 : BL de 4 facturé, puis 2 facturés directement. Tout est servi, 2 restent réservés | Corriger le calcul |
-| V03 | Une commande client livrée en partie ne peut pas être soldée | Commandé 10, livré 4, le client ne veut plus le reste : 6 pièces restent réservées sans fin | Bouton « Solder le reste », avec motif |
-| A01 | Même problème pour une commande fournisseur | Commandé 10, reçu 8 : les 2 manquants comptent toujours « en commande » et ne sont plus redemandés | Même bouton |
-| V11 | Après un avoir de correction de prix, un retour de marchandise est refusé | 10 pièces facturées 10 DT trop cher, avoir fait. Le client rend ensuite 2 pièces : refusé | Un avoir de prix ne consomme pas les quantités |
-| R03 | Un acompte remboursé peut servir une deuxième fois | Acompte de 500 DT rendu au client, puis utilisé pour « régler » sa facture suivante | Lier le remboursement à l'acompte |
-| A03 | Un mauvais prix d'achat reste après l'annulation | 200 DT tapé au lieu de 20, réception annulée : le prix fournisseur reste à 200 DT | Remettre l'ancien prix à l'annulation |
-| A05 | Une facture fournisseur plus chère que la réception passe sans alerte | Reçu à 20 DT, facturé à 25 DT : le coût reste à 20 DT, la marge affichée est trop belle | Alerte et coût moyen corrigé |
-| D04 | Un format de numéro sans l'année bloque tout au 1er janvier | Le premier document de janvier donne une erreur technique | Refuser ce format dans les paramètres |
+Aucun écart A ne reste. Chaque correction est rejouée par `make audit`.
 
-**D04 ne touche pas le format d'origine**, qui contient l'année. À vérifier avant le 1er janvier dans *Paramètres* si le format a été changé : il doit contenir `{YY}` ou `{YYYY}`.
+| N° | Problème trouvé | Ce que fait l'application maintenant |
+|---|---|---|
+| L05 | Facture saisie à la main après un BL : la marchandise sortait deux fois | Elle prévient et propose « Rattacher » (`Ctrl+Maj+L`) |
+| L03 | Pas de BL possible après une facture directe | Facture → BL, sans nouvelle sortie de stock |
+| L04 | BL saisi à la main alors qu'une commande existe | Même bouton « Rattacher » |
+| L06 | Même problème à la réception fournisseur | Même bouton « Rattacher » |
+| L13 | Réservation fausse quand une commande est servie de deux façons | Calcul corrigé |
+| V03 | Une commande client livrée en partie ne pouvait pas être soldée | « Plus → Solder le reste », avec motif ; on peut la rouvrir |
+| A01 | Même problème pour une commande fournisseur | Même commande |
+| V11 | Après un avoir de correction de prix, un retour était refusé | Le retour reste possible, au prix corrigé |
+| R03 | Un acompte remboursé pouvait servir une deuxième fois | Le remboursement est lié à l'acompte |
+| A03 | Un mauvais prix d'achat restait après l'annulation | L'ancien prix revient |
+| A05 | Facture fournisseur plus chère que la réception, sans alerte | Alerte, et coût moyen corrigé |
+| D04 | Un format de numéro sans l'année bloquait tout au 1er janvier | Format refusé dans les paramètres ; un ancien format continue sans erreur |
 
-**En attendant, pour V11 :** saisir la correction de prix en ligne libre (« Erreur de prix »), sans l'article. Le retour reste alors possible (V12).
+**« Rattacher » reste un choix.** Sans rattacher, on peut valider après l'alerte : ce peut être une autre vente. Si c'est la même marchandise, elle est alors comptée deux fois.
+
+**Remboursements déjà saisis avant cette version :** ils ne sont pas liés à leur acompte. Ouvrir le remboursement et enregistrer de nouveau son lettrage suffit.
 
 ## B. Gênant, on peut contourner
 
@@ -88,7 +88,6 @@ Le détail de chaque situation est dans [RESULTATS.md](RESULTATS.md).
 **Stock**
 
 - Livrer à un client la marchandise réservée pour un autre (V20).
-- Un BL en brouillon libère la réservation (V28).
 - Le réapprovisionnement lancé deux fois crée deux commandes (A13).
 - Le gérant et l'administrateur passent sous zéro sans être prévenus : transfert (S02), ajustement (S03), réception annulée (A07). Un employé sans ce droit est bien refusé.
 - Un ajustement, un transfert ou un inventaire validé ne s'annule pas (S01).
@@ -122,7 +121,7 @@ Le détail de chaque situation est dans [RESULTATS.md](RESULTATS.md).
 
 ## Ce qui marche bien
 
-- **Ordre libre, si les documents sont liés** : facture sans commande, facture avant le BL, paiement avant la facture, vente avant d'avoir saisi la réception, saisie en retard.
+- **Ordre libre** : BL ou facture saisis à part puis rattachés, facture sans commande, facture avant le BL, paiement avant la facture, vente avant d'avoir saisi la réception, saisie en retard.
 - **Annuler et refaire** : devis, commande, BL, facture au mauvais client. Stock, réservation et solde restent justes.
 - **Retours après facture** : article rendu, article cassé, remboursement, avoir annulé.
 - **Argent** : montant mal tapé, trop-perçu, chèque sans provision, facture payée puis annulée.
@@ -196,3 +195,4 @@ scenario("V32", "B", "Ce qui arrive", "Ce qu'on attend", async () => {
 | Date | Version | Situations | Conformes | A | B | C |
 |---|---|---|---|---|---|---|
 | 26/12/2026 | `1e37a12` | 96 | 45 | 12 | 32 | 7 |
+| 26/12/2026 | `fix/usage-quotidien` | 96 | 58 | 0 | 31 | 7 |
