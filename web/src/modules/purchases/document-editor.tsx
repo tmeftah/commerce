@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { DropdownMenu } from "radix-ui";
@@ -59,11 +59,12 @@ function Editor() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { can } = useAuth();
+  const [params] = useSearchParams(); // a new document may be started from its supplier
   const catalog = useCatalogOptions();
 
   const doc = useQuery({ queryKey: ["/purchases/documents", id], queryFn: () => api.get<PurchaseDocument>(`/purchases/documents/${id}`), enabled: !!id });
   const type: PurchaseType | null = id ? doc.data?.type ?? null : purchaseTypeFromSlug(typeSlug);
-  const form = useForm<Header>({ supplierId: null, date: todayISO(), dueDate: null, supplierReference: "", notes: "", internalNotes: "", applyStamp: true, lines: [], ext: {} });
+  const form = useForm<Header>({ supplierId: (!idParam && Number(params.get("supplierId"))) || null, date: todayISO(), dueDate: null, supplierReference: "", notes: "", internalNotes: "", applyStamp: true, lines: [], ext: {} });
   const { values: v, set, errors } = form;
   const loadedFor = useRef<string | null>(null);
   /** `updatedAt` of what is on screen: the server refuses to overwrite a more recent save. */
@@ -365,7 +366,7 @@ function Editor() {
                 label={d?.supplier && d.supplierId === v.supplierId ? d.supplier.name : supplier.data?.name}
                 invalid={!!errors.supplierId}
                 onChange={(sid) => set("supplierId", sid)}
-                autoFocus={!id}
+                autoFocus={!id && !v.supplierId}
               />
               {errors.supplierId && <div className="mt-1 text-[11.5px] text-danger">{errors.supplierId}</div>}
               {sup && (
@@ -498,7 +499,7 @@ function Editor() {
             </table>
             {editable ? (
               v.supplierId ? (
-                <LineSearch
+                <LineSearch autoFocus={!id && !!v.supplierId}
                   params={{ supplierId: v.supplierId, warehouseId }}
                   priceOf={(i) => i.purchase?.unitPrice ?? null}
                   hintOf={(i) => i.purchase?.supplierSku}

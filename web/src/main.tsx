@@ -6,6 +6,7 @@ import { Toaster } from "sonner";
 import { AuthProvider } from "@/lib/auth";
 import { installSequenceTracker } from "@/lib/hotkeys";
 import { ConfirmProvider } from "@/components/ui/dialog";
+import { AppMenu } from "@/components/app-menu";
 import { App } from "./app";
 import "./styles.css";
 
@@ -23,6 +24,7 @@ const router = createBrowserRouter([
       <AuthProvider>
         <ConfirmProvider>
           <App />
+          <AppMenu />
           <Toaster position="bottom-right" toastOptions={{ className: "!text-[13px] !rounded-lg !border-border !bg-panel !text-fg !shadow-pop" }} />
         </ConfirmProvider>
       </AuthProvider>

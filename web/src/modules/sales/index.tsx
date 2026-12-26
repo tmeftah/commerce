@@ -2,7 +2,7 @@ import { FilePlus2, FileText, FileMinus, ClipboardList, Receipt, Settings, Truck
 import { DOCUMENT_LABELS, type DocumentType } from "@app/shared";
 import { PartyLink } from "@/components/party-link";
 import type { SlotProps } from "../slots";
-import type { CommandDef, NavItem, WebModule } from "../types";
+import type { CommandDef, DocumentMenuEntry, NavItem, WebModule } from "../types";
 import { docPerm, TYPE_SLUGS } from "./api";
 import { CustomersPage } from "./customers";
 import { DocumentEditor } from "./document-editor";
@@ -63,6 +63,16 @@ export const salesModule: WebModule = {
     { id: "new-customer", label: "Nouveau client", group: "Créer", icon: UserPlus, perm: "sales.customers.manage", to: "/customers/new", shortcut: "c c" },
   ],
   slots: { "party.links": CustomerLinks },
+  partyMenu: ({ kind, party, can }) => {
+    if (kind !== "customer") return [];
+    const out: DocumentMenuEntry[] = NAV.filter((n) => (n.type === "quote" || n.type === "invoice") && can(docPerm(n.type, "edit"))).map((n) => ({
+      id: `new-${n.type}`, group: "action", label: DOCUMENT_LABELS[n.type].create, icon: FilePlus2, to: `/sales/new/${TYPE_SLUGS[n.type]}?customerId=${party.id}`,
+      disabled: party.isActive === false ? "Client inactif : réactivez-le dans sa fiche." : undefined,
+    }));
+    if (can(viewCustomers)) out.push({ id: "card", group: "party", label: "Fiche du client", icon: Users, shortcut: "f", to: `/customers/${party.id}` });
+    if (can(docPerm("invoice", "view"))) out.push({ id: "invoices", group: "party", label: "Ses factures", icon: Receipt, to: `/sales/t/${TYPE_SLUGS.invoice}?customerId=${party.id}` });
+    return out;
+  },
   documentMenu: ({ module, doc, can }) =>
     module === "sales" && can(viewCustomers) ? [{ id: "card", group: "party", label: "Fiche du client", icon: Users, shortcut: "f", to: `/customers/${doc.partyId}` }] : [],
 };

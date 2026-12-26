@@ -35,6 +35,10 @@ export const productsModule: WebModule = {
   ],
   documentMenu: ({ module, doc, can }) =>
     module === "purchases" && can(viewSuppliers) ? [{ id: "card", group: "party", label: "Fiche du fournisseur", icon: Truck, shortcut: "f", to: `/suppliers/${doc.partyId}` }] : [],
+  partyMenu: ({ kind, party, can }) =>
+    kind === "supplier" && can(viewSuppliers) ? [{ id: "card", group: "party", label: "Fiche du fournisseur", icon: Truck, shortcut: "f", to: `/suppliers/${party.id}` }] : [],
+  articleMenu: ({ article, can }) =>
+    can("products.items.view") ? [{ id: "card", label: "Fiche de l'article", icon: Box, shortcut: "f", to: `/products/${article.productId}` }] : [],
   commands: [
     { id: "new-product", label: "Nouveau produit", group: "Créer", icon: PackagePlus, perm: "products.items.create", to: "/products/new", keywords: "article", shortcut: "c p" },
     { id: "import-products", label: "Importer des produits (CSV, Excel)", group: "Actions", icon: FileUp, perm: ["products.items.create", "products.items.edit"], to: "/products/import", keywords: "import excel csv xlsx tableur catalogue mise à jour prix" },

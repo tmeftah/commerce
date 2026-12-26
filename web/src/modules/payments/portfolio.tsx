@@ -1,18 +1,15 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { useQueryClient } from "@tanstack/react-query";
-import { FileStack, Landmark, Printer, RotateCcw, ShieldCheck, XCircle } from "lucide-react";
+import { FileStack, Hash, Landmark, Printer, RotateCcw, ShieldCheck, XCircle } from "lucide-react";
 import { formatAmount } from "@app/shared";
-import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { useSave } from "@/lib/form";
+import { copyText } from "@/lib/clipboard";
 import { cn, formatDate, todayISO } from "@/lib/utils";
 import { ListPage, useServerList } from "@/components/list-page";
 import { Button } from "@/components/ui/button";
-import { Dialog, useConfirm } from "@/components/ui/dialog";
-import { Field, Input, inputClass } from "@/components/ui/input";
 import { EmptyState, Tabs } from "@/components/ui/misc";
-import { invalidateMoney, usePaymentSettings, viewPerms, type PaymentRow } from "./api";
+import { viewPerms, type PaymentRow } from "./api";
+import { effectsMenu, usePaymentActions, usePaymentMenu, type BulkAction } from "./payment-actions";
 import { InstrumentBadge, MethodText } from "./components";
 
 type Tab = "receivable" | "deposited" | "payable" | "rejected" | "paid" | "deposits";
@@ -46,8 +43,6 @@ export function PortfolioPage() {
 
 function EffectsList({ tab, tabs }: { tab: Exclude<Tab, "deposits">; tabs: React.ReactNode }) {
   const navigate = useNavigate();
-  const qc = useQueryClient();
-  const confirm = useConfirm();
   const { can } = useAuth();
   const filters: Record<string, string | undefined> = {
     method: "check,draft",
@@ -62,17 +57,22 @@ function EffectsList({ tab, tabs }: { tab: Exclude<Tab, "deposits">; tabs: React
   };
   const list = useServerList<PaymentRow & { sum?: number }>("/payments/payments", filters, 100);
   const [selected, setSelected] = useState<Set<number>>(new Set());
-  const [depositOpen, setDepositOpen] = useState(false);
   useEffect(() => setSelected(new Set()), [list.rows.length]);
   const manage = can("payments.instruments.manage");
   const rows = list.rows.filter((r) => selected.has(r.id));
   const sum = rows.reduce((s, r) => s + r.amount, 0);
   const today = todayISO();
 
-  const act = useSave(
-    (body: Record<string, unknown>) => api.post<{ depositId: number | null }>("/payments/instruments", { ids: [...selected], date: todayISO(), ...body }),
-    { success: "Portefeuille mis à jour", onSuccess: () => { invalidateMoney(qc); setSelected(new Set()); } },
-  );
+  const clear = () => setSelected(new Set());
+  const actions = usePaymentActions(clear);
+  const menu = usePaymentMenu(actions);
+  // of the ticked effects, which are all in the state of this tab
+  const bulk: BulkAction[] = [
+    ...(tab === "receivable" ? [{ id: "deposit", label: "Remettre en banque", icon: Landmark, run: () => actions.deposit(rows) }] : []),
+    ...(tab === "receivable" || tab === "deposited" || tab === "payable" ? [{ id: "paid", label: tab === "payable" ? "Débités" : "Encaissés", icon: ShieldCheck, run: () => actions.paid(rows) }] : []),
+    ...(tab !== "rejected" ? [{ id: "reject", label: "Impayés", icon: XCircle, quiet: true, danger: true, run: () => void actions.reject(rows) }] : []),
+    ...(tab === "deposited" || tab === "rejected" ? [{ id: "pending", label: tab === "rejected" ? "Représenter" : "Retirer du bordereau", icon: RotateCcw, quiet: true, run: () => actions.pending(rows) }] : []),
+  ];
 
   return (
     <>
@@ -82,6 +82,7 @@ function EffectsList({ tab, tabs }: { tab: Exclude<Tab, "deposits">; tabs: React
         tabs={tabs}
         rowKey={(r) => r.id}
         onOpen={(r) => navigate(`/payments/${r.id}`)}
+        menu={(r) => (selected.size > 1 && selected.has(r.id) ? effectsMenu(selected.size, bulk, clear) : menu(r))}
         searchPlaceholder="N° de chèque, tiers, banque…"
         emptyIcon={<FileStack size={18} />}
         emptyText="Aucun effet"
@@ -91,19 +92,9 @@ function EffectsList({ tab, tabs }: { tab: Exclude<Tab, "deposits">; tabs: React
           selected.size > 0 && (
             <div className="flex items-center gap-2">
               <span className="text-[12px] text-fg-muted">{selected.size} effet(s) · <span className="tnum font-medium text-fg">{formatAmount(sum)}</span></span>
-              {tab === "receivable" && <Button icon={<Landmark size={13} />} onClick={() => setDepositOpen(true)}>Remettre en banque</Button>}
-              {(tab === "receivable" || tab === "deposited" || tab === "payable") && (
-                <Button icon={<ShieldCheck size={13} />} loading={act.isPending} onClick={() => act.mutate({ action: "paid" })}>{tab === "payable" ? "Débités" : "Encaissés"}</Button>
-              )}
-              {tab !== "rejected" && (
-                <Button variant="ghost" icon={<XCircle size={13} />} onClick={async () => {
-                  const reason = await confirm({ title: `Déclarer ${selected.size} effet(s) impayé(s) ?`, message: "Les documents qu'ils réglaient redeviennent dus.", prompt: { label: "Motif", required: true }, danger: true, confirmLabel: "Impayé" });
-                  if (reason) act.mutate({ action: "rejected", reason });
-                }}>Impayé</Button>
-              )}
-              {(tab === "deposited" || tab === "rejected") && (
-                <Button variant="ghost" icon={<RotateCcw size={13} />} onClick={() => act.mutate({ action: "pending" })}>{tab === "rejected" ? "Représenter" : "Retirer du bordereau"}</Button>
-              )}
+              {bulk.map(({ id, label, icon: Icon, quiet, run }) => (
+                <Button key={id} variant={quiet ? "ghost" : undefined} icon={<Icon size={13} />} loading={id === "paid" && actions.busy} onClick={run}>{label}</Button>
+              ))}
             </div>
           )
         }
@@ -125,55 +116,8 @@ function EffectsList({ tab, tabs }: { tab: Exclude<Tab, "deposits">; tabs: React
           { key: "amount", header: "Montant", width: "130px", align: "right", cell: (r) => <span className="font-medium">{formatAmount(r.amount)}</span> },
         ]}
       />
-      {depositOpen && <DepositDialog ids={[...selected]} total={sum} onClose={() => { setDepositOpen(false); setSelected(new Set()); }} />}
+      {actions.dialog}
     </>
-  );
-}
-
-/** Creates a bordereau de remise for the chosen effects, then opens it for printing. */
-export function DepositDialog({ ids, total, onClose }: { ids: number[]; total: number; onClose: () => void }) {
-  const qc = useQueryClient();
-  const settings = usePaymentSettings();
-  const [bank, setBank] = useState("");
-  const [date, setDate] = useState(todayISO());
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  useEffect(() => {
-    if (settings.data?.banks[0] && !bank) setBank(settings.data.banks[0]);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settings.data]);
-  const save = useSave(() => api.post<{ depositId: number }>("/payments/instruments", { ids, action: "deposit", date, bank: bank || null }), {
-    form: { setErrors },
-    success: "Bordereau de remise créé",
-    onSuccess: (r) => {
-      invalidateMoney(qc);
-      window.open(`/payments/deposits/${r.depositId}/print`, "_blank");
-      onClose();
-    },
-  });
-  return (
-    <Dialog
-      open
-      onOpenChange={(o) => !o && onClose()}
-      title="Remise en banque"
-      description={`${ids.length} effet(s) pour ${formatAmount(total)} DT`}
-      onSubmit={() => save.mutate(undefined)}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>Annuler</Button>
-          <Button variant="primary" icon={<Printer size={14} />} loading={save.isPending} onClick={() => save.mutate(undefined)} shortcut="mod+enter">Créer et imprimer le bordereau</Button>
-        </>
-      }
-    >
-      <div className="grid grid-cols-[1fr_160px] gap-3">
-        <Field label="Banque (compte de remise)" error={errors.bank} required>
-          <Input autoFocus value={bank} onChange={(e) => setBank(e.target.value)} list="deposit-banks" placeholder="ex. BIAT — agence Lac" />
-          <datalist id="deposit-banks">{settings.data?.banks.map((b) => <option key={b} value={b} />)}</datalist>
-        </Field>
-        <Field label="Date de remise">
-          <input type="date" className={inputClass} value={date} onChange={(e) => setDate(e.target.value)} />
-        </Field>
-      </div>
-    </Dialog>
   );
 }
 
@@ -186,6 +130,12 @@ function DepositsList({ tabs }: { tabs: React.ReactNode }) {
       tabs={tabs}
       rowKey={(r) => r.id}
       onOpen={(r) => window.open(`/payments/deposits/${r.id}/print`, "_blank")}
+      menu={(r) => ({
+        groups: [
+          [{ id: "open", label: "Ouvrir le bordereau", icon: Printer, shortcut: "enter", run: () => void window.open(`/payments/deposits/${r.id}/print`, "_blank") }],
+          [{ id: "copy", label: "Copier le numéro", icon: Hash, run: () => void copyText(r.number) }],
+        ],
+      })}
       searchPlaceholder="N° de bordereau, banque…"
       emptyIcon={<Landmark size={18} />}
       emptyText="Aucun bordereau de remise"

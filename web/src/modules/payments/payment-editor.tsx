@@ -21,7 +21,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { Card, Badge, DescList, EmptyState, PageHeader } from "@/components/ui/misc";
 import { DOC_MODULE, invalidateMoney, KIND_SLUGS, kindFromSlug, payPerm, usePaymentSettings, viewPerms, type OpenDocument, type Payment } from "./api";
 import { AllocationTable, autoAllocate, InstrumentBadge, mapAllocErrors, MethodText, PartyPicker } from "./components";
-import { DepositDialog } from "./portfolio";
+import { paymentRights, usePaymentActions } from "./payment-actions";
 
 interface FormState {
   partyId: number | null;
@@ -365,21 +365,13 @@ function MethodPicker({ value, onChange }: { value: PaymentMethod; onChange: (m:
 export function PaymentView() {
   const { id: idParam } = useParams();
   const id = Number(idParam);
-  const qc = useQueryClient();
-  const confirm = useConfirm();
   const { can } = useAuth();
   const q = useQuery({ queryKey: ["/payments/payments", id], queryFn: () => api.get<Payment>(`/payments/payments/${id}`) });
   const back = useBack(q.data ? `/payments/t/${KIND_SLUGS[q.data.partyKind]}` : "/");
   const [relettre, setRelettre] = useState(false);
-  const [depositOpen, setDepositOpen] = useState(false);
   const [certificateOpen, setCertificateOpen] = useState(false);
 
-  const act = useSave(
-    async ({ path, body }: { path: string; body: unknown }) => api.post(path, body),
-    { onSuccess: () => invalidateMoney(qc), success: "Enregistré" },
-  );
-  const instrument = (action: "paid" | "rejected" | "pending", extra: Record<string, unknown> = {}) =>
-    act.mutate({ path: "/payments/instruments", body: { ids: [id], action, date: todayISO(), ...extra } });
+  const actions = usePaymentActions();
 
   useHotkey("escape", () => (relettre ? setRelettre(false) : back()));
   useHotkey("mod+p", () => window.open(`/payments/${id}/print`, "_blank"), { inInputs: true });
@@ -397,7 +389,7 @@ export function PaymentView() {
   const labels = PAYMENT_LABELS[p.partyKind][p.direction];
   const isInstrument = INSTRUMENT_METHODS.includes(p.method);
   const active = p.status === "validated";
-  const canInstr = active && isInstrument && can("payments.instruments.manage");
+  const may = paymentRights(p, can);
   const module = DOC_MODULE[p.partyKind];
 
   return (
@@ -415,27 +407,13 @@ export function PaymentView() {
         actions={
           <>
             <Button variant="ghost" icon={<Printer size={14} />} onClick={() => window.open(`/payments/${id}/print`, "_blank")} shortcut="mod+p">
-              {p.withholding && p.partyKind === "supplier" ? "Certificat de retenue" : "Reçu"}
+              {may.print}
             </Button>
-            {active && can("payments.cancel") && p.instrumentStatus !== "deposited" && (
-              <Button variant="ghost" icon={<Ban size={14} />} onClick={async () => {
-                const reason = await confirm({ title: "Annuler ce règlement ?", message: "Les documents qu'il réglait redeviennent dus. Le règlement reste dans l'historique.", prompt: { label: "Motif", required: true }, danger: true, confirmLabel: "Annuler le règlement" });
-                if (reason) act.mutate({ path: `/payments/payments/${id}/cancel`, body: { reason } });
-              }}>Annuler</Button>
-            )}
-            {canInstr && p.direction === "in" && p.instrumentStatus === "pending" && <Button icon={<Landmark size={14} />} onClick={() => setDepositOpen(true)}>Remettre en banque</Button>}
-            {canInstr && (p.instrumentStatus === "pending" || p.instrumentStatus === "deposited") && (
-              <Button icon={<ShieldCheck size={14} />} onClick={() => instrument("paid")}>{p.direction === "in" ? "Encaissé" : "Débité"}</Button>
-            )}
-            {canInstr && p.instrumentStatus !== "rejected" && (
-              <Button variant="ghost" icon={<XCircle size={14} />} onClick={async () => {
-                const reason = await confirm({ title: "Déclarer cet effet impayé ?", message: "Les documents qu'il réglait redeviennent dus.", prompt: { label: "Motif (ex. sans provision)", required: true }, danger: true, confirmLabel: "Impayé" });
-                if (reason) instrument("rejected", { reason });
-              }}>Impayé</Button>
-            )}
-            {canInstr && (p.instrumentStatus === "rejected" || p.instrumentStatus === "deposited") && (
-              <Button variant="ghost" icon={<RotateCcw size={14} />} onClick={() => instrument("pending")}>{p.instrumentStatus === "rejected" ? "Représenter" : "Retirer du bordereau"}</Button>
-            )}
+            {may.cancel && !may.atBank && <Button variant="ghost" icon={<Ban size={14} />} onClick={() => void actions.cancel(p)}>Annuler</Button>}
+            {may.deposit && <Button icon={<Landmark size={14} />} onClick={() => actions.deposit([p])}>Remettre en banque</Button>}
+            {may.paid && <Button icon={<ShieldCheck size={14} />} loading={actions.busy} onClick={() => actions.paid([p])}>{may.paid}</Button>}
+            {may.reject && <Button variant="ghost" icon={<XCircle size={14} />} onClick={() => void actions.reject([p])}>Impayé</Button>}
+            {may.pending && <Button variant="ghost" icon={<RotateCcw size={14} />} onClick={() => actions.pending([p])}>{may.pending}</Button>}
           </>
         }
       />
@@ -540,7 +518,7 @@ export function PaymentView() {
         </div>
       </div>
       {certificateOpen && <CertificateDialog payment={p} onClose={() => setCertificateOpen(false)} />}
-      {depositOpen && <DepositDialog ids={[id]} total={p.amount} onClose={() => setDepositOpen(false)} />}
+      {actions.dialog}
     </div>
   );
 }

@@ -6,6 +6,7 @@ import { formatDate } from "@/lib/utils";
 import { ListPage, useServerList } from "@/components/list-page";
 import { Badge, EmptyState, Tabs } from "@/components/ui/misc";
 import { KIND_SLUGS, kindFromSlug, payPerm, viewPerms, type PaymentRow } from "./api";
+import { usePaymentActions, usePaymentMenu } from "./payment-actions";
 import { InstrumentBadge, MethodText } from "./components";
 
 export function PaymentsPage() {
@@ -24,6 +25,8 @@ export function PaymentsPage() {
     direction: tab === "refunds" && kind ? (NORMAL_DIRECTION[kind] === "in" ? "out" : "in") : undefined,
   };
   const list = useServerList<PaymentRow>("/payments/payments", filters, 50, kind);
+  const actions = usePaymentActions();
+  const menu = usePaymentMenu(actions);
   const setTab = (s: string) => {
     const next = new URLSearchParams(params);
     if (s) next.set("tab", s);
@@ -35,8 +38,10 @@ export function PaymentsPage() {
   if (!viewPerms(kind).some(can)) return <EmptyState title="Accès refusé" />;
 
   return (
+    <>
     <ListPage
       key={kind}
+      menu={menu}
       title={kind === "customer" ? "Encaissements" : "Décaissements"}
       subtitle={partyId ? <>{kind === "customer" ? "Client" : "Fournisseur"} : {list.rows[0]?.partyName ?? "—"} · <Link className="hover:text-fg hover:underline" to={`/payments/t/${KIND_SLUGS[kind]}`}>Voir tous les règlements</Link></> : undefined}
       list={list}
@@ -92,5 +97,7 @@ export function PaymentsPage() {
         { key: "amount", header: "Montant", width: "130px", align: "right", cell: (r) => <span className={r.status === "cancelled" ? "text-fg-subtle line-through" : "font-medium"}>{formatAmount(r.amount)}</span> },
       ]}
     />
+    {actions.dialog}
+    </>
   );
 }

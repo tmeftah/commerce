@@ -8,6 +8,7 @@ import { useForm, useSave } from "@/lib/form";
 import { useBack } from "@/lib/history";
 import { Slot } from "@/modules/slots";
 import { LoadError, loadFailed } from "@/components/load-error";
+import { usePartyMenu } from "@/components/party-menu";
 import { ListPage, useServerList } from "@/components/list-page";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -32,6 +33,7 @@ export function SuppliersPage() {
   const { id } = useParams();
   const { can } = useAuth();
   const close = useBack("/suppliers");
+  const menu = usePartyMenu("supplier");
   return (
     <>
       <ListPage
@@ -39,6 +41,7 @@ export function SuppliersPage() {
         list={list}
         rowKey={(r) => r.id}
         onOpen={(r) => navigate(`/suppliers/${r.id}`)}
+        menu={(r) => menu(r, `/suppliers/${r.id}`)}
         onCreate={can("products.suppliers.manage") ? () => navigate("/suppliers/new") : undefined}
         createLabel="Nouveau fournisseur"
         emptyIcon={<Truck size={18} />}

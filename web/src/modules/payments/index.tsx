@@ -6,7 +6,7 @@ import { PaymentsPage } from "./payments";
 import { PortfolioPage } from "./portfolio";
 import { PrintDeposit, PrintPayment, PrintStatement } from "./print";
 import { PaymentSettingsPage } from "./settings";
-import { AccountLink, CustomerExposure, DocumentListPayment, DocumentPayments, paymentMenu } from "./slots";
+import { AccountLink, CustomerExposure, DocumentListPayment, DocumentPayments, partyMenu, paymentMenu } from "./slots";
 import { StatementPage } from "./statement";
 import { WithholdingsPage } from "./withholdings";
 
@@ -46,6 +46,7 @@ export const paymentsModule: WebModule = {
     { id: "payments-deposit", label: "Chèques à remettre en banque", group: "Aller à", icon: FileStack, perm: customer, to: "/payments/portfolio?tab=receivable", keywords: "portefeuille bordereau remise" },
   ],
   documentMenu: paymentMenu,
+  partyMenu,
   slots: {
     "documents.list.status": DocumentListPayment,
     "documents.editor.footer": DocumentPayments,

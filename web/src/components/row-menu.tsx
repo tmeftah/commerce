@@ -24,6 +24,22 @@ export interface RowMenuDef {
   groups: MenuEntry[][];
 }
 
+export const menuItemClass = ({ danger, disabled }: MenuEntry) =>
+  cn("flex min-h-8 cursor-default items-center gap-2.5 rounded-md px-2 py-1 text-[13px] outline-none data-[highlighted]:bg-hover", danger && !disabled && "text-danger", disabled && "text-fg-subtle");
+
+export function MenuItemContent({ entry: { icon: Icon, label, shortcut, danger, disabled } }: { entry: MenuEntry }) {
+  return (
+    <>
+      <Icon size={14} className={cn("shrink-0", (!danger || disabled) && "text-fg-subtle")} />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate">{label}</span>
+        {disabled && <span className="block text-[11.5px] leading-snug">{disabled}</span>}
+      </span>
+      {shortcut && !disabled && <Kbd>{shortcut}</Kbd>}
+    </>
+  );
+}
+
 /** Right-click menu around the rows of a table. `menu`: the one of the row last pointed at. */
 export function RowMenu({ menu, children }: { menu: RowMenuDef | null; children: ReactElement }) {
   const stop = useRef<(() => void) | null>(null);
@@ -42,8 +58,8 @@ export function RowMenu({ menu, children }: { menu: RowMenuDef | null; children:
             if (e.button !== 2) return;
             const { clientX, clientY } = e;
             setTimeout(() => {
-              const row = document.elementFromPoint(clientX, clientY)?.closest("tr[data-row]");
-              row?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX, clientY }));
+              if (stop.current) return; // still open: the press was on the menu itself
+              document.elementFromPoint(clientX, clientY)?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX, clientY }));
             }, 40);
           };
           document.addEventListener("contextmenu", elsewhere, true);
@@ -70,19 +86,9 @@ export function RowMenu({ menu, children }: { menu: RowMenuDef | null; children:
           {groups.map((g, i) => (
             <ContextMenu.Group key={g[0].id}>
               {i > 0 && <ContextMenu.Separator className="mx-1 my-1 h-px bg-border" />}
-              {g.map(({ id, icon: Icon, label, run, shortcut, danger, disabled }) => (
-                <ContextMenu.Item
-                  key={id}
-                  onSelect={() => void (chosen.current = run)}
-                  disabled={!!disabled}
-                  className={cn("flex min-h-8 cursor-default items-center gap-2.5 rounded-md px-2 py-1 text-[13px] outline-none data-[highlighted]:bg-hover", danger && !disabled && "text-danger", disabled && "text-fg-subtle")}
-                >
-                  <Icon size={14} className={cn("shrink-0", (!danger || disabled) && "text-fg-subtle")} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate">{label}</span>
-                    {disabled && <span className="block text-[11.5px] leading-snug">{disabled}</span>}
-                  </span>
-                  {shortcut && !disabled && <Kbd>{shortcut}</Kbd>}
+              {g.map((e) => (
+                <ContextMenu.Item key={e.id} onSelect={() => void (chosen.current = e.run)} disabled={!!e.disabled} className={menuItemClass(e)}>
+                  <MenuItemContent entry={e} />
                 </ContextMenu.Item>
               ))}
             </ContextMenu.Group>

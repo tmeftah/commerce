@@ -1,5 +1,5 @@
 import { ArrowLeftRight, Boxes, ClipboardCheck, ClipboardList, PackageSearch, Shuffle, SlidersHorizontal, Warehouse } from "lucide-react";
-import type { WebModule } from "../types";
+import type { ModuleMenuEntry, WebModule } from "../types";
 import { MovementsPage } from "./movements";
 import { OperationEditor } from "./operation-editor";
 import { OperationsPage } from "./operations";
@@ -34,6 +34,16 @@ export const stockModule: WebModule = {
     { id: "new-count", label: "Nouvel inventaire", group: "Créer", icon: ClipboardCheck, perm: "stock.counts.manage", to: "/stock/operations/new/count", keywords: "comptage stock" },
     { id: "stock-low", label: "Articles sous le seuil d'alerte", group: "Aller à", icon: PackageSearch, perm: "stock.levels.view", to: "/stock?filter=low", keywords: "rupture réapprovisionnement" },
   ],
+  articleMenu: ({ article: { variantId, name, stocked, warehouseId }, can }) => {
+    if (!stocked) return [];
+    const at = warehouseId ? `&warehouseId=${warehouseId}` : "";
+    const out: ModuleMenuEntry[] = [];
+    if (variantId && can("stock.movements.view")) out.push({ id: "movements", label: "Mouvements de stock", icon: ArrowLeftRight, shortcut: "m", to: `/stock/movements?variantId=${variantId}${at}` });
+    // several variants: each has its own stock
+    if (!variantId && can("stock.levels.view")) out.push({ id: "levels", label: "Stock des variantes", icon: Boxes, shortcut: "m", to: `/stock?q=${encodeURIComponent(name)}` });
+    if (variantId && can("stock.adjustments.manage") && can("stock.levels.view")) out.push({ id: "adjust", label: "Ajuster le stock", icon: SlidersHorizontal, to: `/stock/operations/new/adjustment?variantId=${variantId}${at}` });
+    return out;
+  },
   slots: {
     "sales.document.header": SalesDocumentStock,
     "purchases.document.header": PurchaseDocumentStock,

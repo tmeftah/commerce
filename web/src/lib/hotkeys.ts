@@ -16,7 +16,7 @@ export interface HotkeyOptions {
   global?: boolean;
 }
 
-const overlayOpen = () => !!document.querySelector('[role="dialog"][data-state="open"], [data-radix-popper-content-wrapper]');
+const overlayOpen = () => !!document.querySelector('[role="dialog"][data-state="open"], [data-radix-popper-content-wrapper], [data-app-menu]');
 const isInteractive = (e: KeyboardEvent) => {
   const t = e.target as HTMLElement | null;
   return !!t && (["BUTTON", "A", "SUMMARY"].includes(t.tagName) || t.getAttribute("role") === "option" || t.getAttribute("role") === "tab");

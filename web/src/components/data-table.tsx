@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent as RowMouseEvent, type Rea
 import { Ellipsis } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useHotkey } from "@/lib/hotkeys";
+import { openAppMenu, wantsTextMenu } from "./app-menu";
 import { RowHotkeys, RowMenu, type RowMenuDef } from "./row-menu";
 import { Spinner } from "./ui/button";
 
@@ -90,8 +91,12 @@ export function DataTable<T>({
     row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: at ? at.right : r.left + 40, clientY: at ? at.bottom : r.bottom - 4 }));
   };
   const onRowMenu = (e: RowMouseEvent, i: number) => {
-    // the browser's own menu: on request (Shift), or to copy the text selected
-    if (e.shiftKey || (hadSelection.current && window.getSelection()?.toString())) return e.stopPropagation();
+    if (e.shiftKey) return e.stopPropagation(); // the browser's own menu, on request
+    // a field in the row, or text that was selected to be copied
+    if (wantsTextMenu(e.target, e.clientX, e.clientY, hadSelection.current)) {
+      e.preventDefault(); // keeps the menu of the row closed
+      return openAppMenu(e.nativeEvent);
+    }
     if (i !== active) setActive(i);
     setMenuRow(rows[i]);
   };
@@ -124,6 +129,7 @@ export function DataTable<T>({
         <tr
           key={rowKey(row)}
           data-row
+          data-openable={(!menu && !!onOpen) || undefined}
           data-active={i === active || undefined}
           onMouseDown={() => void (hadSelection.current = !!window.getSelection()?.toString())}
           onContextMenu={menu && ((e) => onRowMenu(e, i))}

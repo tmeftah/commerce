@@ -3,6 +3,7 @@ import { Scale } from "lucide-react";
 import { AGING_BUCKETS, formatAmount } from "@app/shared";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
+import { usePartyMenu } from "@/components/party-menu";
 import { ListPage, useServerList } from "@/components/list-page";
 import { Badge, EmptyState, Tabs } from "@/components/ui/misc";
 import { KIND_SLUGS, kindFromSlug, viewPerms, type BalanceRow } from "./api";
@@ -21,6 +22,7 @@ export function BalancesPage() {
   const { can } = useAuth();
   const filter = params.get("filter") ?? "open";
   const list = useServerList<BalanceRow>(`/payments/balances/${kind}`, { filter }, 500, kind);
+  const menu = usePartyMenu(kind ?? "customer");
   const totals = (list.query.data as { totals?: Totals } | undefined)?.totals;
 
   if (!kind) return <EmptyState title="Page introuvable" />;
@@ -35,6 +37,7 @@ export function BalancesPage() {
       list={list}
       rowKey={(r) => r.id}
       onOpen={(r) => navigate(`/payments/statement/${KIND_SLUGS[kind]}/${r.id}`)}
+      menu={(r) => menu(r, `/payments/statement/${KIND_SLUGS[kind]}/${r.id}`)}
       searchPlaceholder={customer ? "Client, code, ville…" : "Fournisseur, code, ville…"}
       emptyIcon={<Scale size={18} />}
       emptyText={filter === "overdue" ? "Aucun retard de paiement" : "Aucun solde ouvert"}

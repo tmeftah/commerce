@@ -2,7 +2,7 @@ import { ClipboardList, FileMinus, FilePlus2, PackageCheck, Receipt, ShoppingCar
 import { PURCHASE_LABELS, type PurchaseType } from "@app/shared";
 import { PartyLink } from "@/components/party-link";
 import type { SlotProps } from "../slots";
-import type { CommandDef, NavItem, WebModule } from "../types";
+import type { CommandDef, DocumentMenuEntry, NavItem, WebModule } from "../types";
 import { PURCHASE_SLUGS, purchasePerm } from "./api";
 import { PurchaseEditor } from "./document-editor";
 import { PurchasesPage } from "./documents";
@@ -47,6 +47,15 @@ export const purchasesModule: WebModule = {
     to: `/purchases/new/${PURCHASE_SLUGS[n.type]}`,
     keywords: `${PURCHASE_LABELS[n.type].prefix} achat fournisseur`,
   })),
+  partyMenu: ({ kind, party, can }) => {
+    if (kind !== "supplier") return [];
+    const out: DocumentMenuEntry[] = NAV.filter((n) => (n.type === "order" || n.type === "invoice") && can(purchasePerm(n.type, "edit"))).map((n) => ({
+      id: `new-${n.type}`, group: "action", label: `Nouvelle ${PURCHASE_LABELS[n.type].short.toLowerCase()}`, icon: FilePlus2, to: `/purchases/new/${PURCHASE_SLUGS[n.type]}?supplierId=${party.id}`,
+      disabled: party.isActive === false ? "Fournisseur inactif : réactivez-le dans sa fiche." : undefined,
+    }));
+    if (can(purchasePerm("invoice", "view"))) out.push({ id: "invoices", group: "party", label: "Ses factures", icon: Receipt, to: `/purchases/t/${PURCHASE_SLUGS.invoice}?supplierId=${party.id}` });
+    return out;
+  },
   slots: {
     "stock.levels.actions": ReplenishButton,
     "party.links": SupplierInvoicesLink,

@@ -1,6 +1,8 @@
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
+import type { PartyKind } from "@app/shared";
 import type { MenuDocument } from "@/components/document-menu";
+import type { MenuParty } from "@/components/party-menu";
 import type { DocModule } from "@/lib/document-actions";
 import type { SlotComponents } from "./slots";
 
@@ -37,16 +39,31 @@ export interface RouteDef {
   bare?: boolean;
 }
 
-/** Entry a module adds to the menu of a row in the sales / purchase lists. */
-export interface DocumentMenuEntry {
+/** Entry a module adds to the right-click menu of a row in another module's list. */
+export interface ModuleMenuEntry {
   id: string;
-  /** With the actions on the document, or with the links to its customer / supplier. */
-  group: "action" | "party";
   label: string;
   icon: LucideIcon;
   shortcut?: string;
   to: string;
+  /** Why it can't be done now. */
+  disabled?: string;
 }
+/** In the menu of a document, customer or supplier: with the actions, or with the links about that customer / supplier. */
+export interface DocumentMenuEntry extends ModuleMenuEntry {
+  group: "action" | "party";
+}
+
+/** An article in the lists. `variantId`: null when it has several. */
+export interface MenuArticle {
+  productId: number;
+  name: string;
+  variantId: number | null;
+  /** Kept in stock (not a service or a consumable). */
+  stocked: boolean;
+  warehouseId?: number | null;
+}
+type Can = (permission: string | string[]) => boolean;
 
 /** A front-end module: mirrors an API module and contributes navigation, routes and commands. */
 export interface WebModule {
@@ -59,5 +76,7 @@ export interface WebModule {
   commands?: CommandDef[];
   /** UI contributed to other modules' screens (see slots.tsx). */
   slots?: SlotComponents;
-  documentMenu?: (x: { module: DocModule; doc: MenuDocument; can: (permission: string | string[]) => boolean }) => DocumentMenuEntry[];
+  documentMenu?: (x: { module: DocModule; doc: MenuDocument; can: Can }) => DocumentMenuEntry[];
+  partyMenu?: (x: { kind: PartyKind; party: MenuParty; can: Can }) => DocumentMenuEntry[];
+  articleMenu?: (x: { article: MenuArticle; can: Can }) => ModuleMenuEntry[];
 }

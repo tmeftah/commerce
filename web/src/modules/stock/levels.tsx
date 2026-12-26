@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { Boxes, ClipboardCheck, SlidersHorizontal } from "lucide-react";
+import { Boxes, ClipboardCheck, Hash, SlidersHorizontal } from "lucide-react";
 import { formatAmount, formatQty } from "@app/shared";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { copyText } from "@/lib/clipboard";
 import { useSave } from "@/lib/form";
 import { cn } from "@/lib/utils";
+import { useArticleEntries } from "@/components/article-menu";
+import type { RowMenuDef } from "@/components/row-menu";
 import { ListPage, useServerList } from "@/components/list-page";
 import { Button } from "@/components/ui/button";
 import { QtyInput, Select } from "@/components/ui/input";
@@ -28,6 +31,17 @@ export function StockPage() {
   const canCosts = can("products.costs.view");
   const canMin = can("stock.adjustments.manage") && !!warehouseId;
 
+  const articleEntries = useArticleEntries();
+  const menu = (r: LevelRow): RowMenuDef => {
+    const entries = articleEntries({ productId: r.productId, name: r.label, variantId: r.variantId, stocked: true, warehouseId });
+    return {
+      groups: [
+        entries.filter((e) => e.id !== "card").map((e) => (e.id === "movements" ? { ...e, shortcut: "enter" } : e)),
+        [...entries.filter((e) => e.id === "card"), { id: "copy", label: "Copier la référence", icon: Hash, run: () => void copyText(r.sku) }],
+      ],
+    };
+  };
+
   const setParam = (k: string, v: string | null) => {
     const next = new URLSearchParams(params);
     if (v) next.set(k, v);
@@ -42,6 +56,7 @@ export function StockPage() {
       list={list}
       rowKey={(r) => r.variantId}
       onOpen={(r) => navigate(`/stock/movements?variantId=${r.variantId}${warehouseId ? `&warehouseId=${warehouseId}` : ""}`)}
+      menu={menu}
       searchPlaceholder="Article, référence, code-barres…"
       emptyIcon={<Boxes size={18} />}
       emptyText="Aucun article"

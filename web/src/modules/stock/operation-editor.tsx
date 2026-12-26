@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, CheckCircle2, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { formatQty } from "@app/shared";
-import { api, type Paged } from "@/lib/api";
+import { api, errorMessage, type Paged } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useForm, useSave } from "@/lib/form";
 import { useBack, useFreshKey } from "@/lib/history";
@@ -55,12 +55,13 @@ function Editor() {
   const qc = useQueryClient();
   const confirm = useConfirm();
   const { can } = useAuth();
+  const [params] = useSearchParams();
   const warehouses = useWarehouses();
   const defaultWh = warehouses.data?.find((w) => w.isDefault)?.id ?? warehouses.data?.[0]?.id ?? null;
 
   const op = useQuery({ queryKey: ["/stock/operations", id], queryFn: () => api.get<StockOperation>(`/stock/operations/${id}`), enabled: !!id });
   const type: OperationType | null = id ? op.data?.type ?? null : OPERATION_TYPES.includes(typeParam as OperationType) ? (typeParam as OperationType) : null;
-  const form = useForm<OpForm>({ date: todayISO(), warehouseId: defaultWh, targetWarehouseId: null, reason: "", notes: "", fullCount: false, lines: [] });
+  const form = useForm<OpForm>({ date: todayISO(), warehouseId: (!idParam && Number(params.get("warehouseId"))) || defaultWh, targetWarehouseId: null, reason: "", notes: "", fullCount: false, lines: [] });
   const { values: v, set, errors } = form;
   const loadedFor = useRef<string | null>(null);
   /** `updatedAt` of what is on screen: the server refuses to overwrite a more recent save. */
@@ -200,6 +201,22 @@ function Editor() {
     form.setValues((f) => ({ ...f, lines: [...f.lines, line] }));
     setFocusKey(line.key);
   };
+  // started from an article: its line is there, only the quantity is missing
+  const variantId = (!idParam && Number(params.get("variantId"))) || null;
+  const started = useRef(false);
+  useEffect(() => {
+    if (!variantId || started.current) return;
+    started.current = true;
+    api.get<Paged<LevelRow>>("/stock/levels", { ids: variantId }).then(({ items: [r] }) => {
+      if (!r) return void toast.info("Cet article n'est plus géré en stock.");
+      const touched = form.unsaved();
+      const line: Line = { key: newKey(), variantId, sku: r.sku, label: r.label, unit: r.unit, quantity: 0, expectedQty: null, countedAt: Date.now() };
+      form.setValues((f) => (f.lines.some((l) => l.variantId === variantId) ? f : { ...f, lines: [...f.lines, line] }));
+      form.setDirty(touched); // nothing typed yet
+      setFocusKey(line.key);
+    }).catch((e) => toast.error(errorMessage(e)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [variantId]);
   const patchLine = (key: string, p: Partial<Line>) => form.setValues((f) => ({ ...f, lines: f.lines.map((l) => (l.key === key ? { ...l, ...p } : l)) }));
   const removeLine = (key: string) => {
     const i = v.lines.findIndex((l) => l.key === key);

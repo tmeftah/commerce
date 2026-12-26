@@ -178,11 +178,7 @@ export function ListPage<T>({
           )}
         </div>
       </div>
-      <div
-        className={cn("min-h-0 flex-1 overflow-auto", list.query.isPlaceholderData && "opacity-70")}
-        // around the rows: nothing, rather than the browser's menu
-        onContextMenu={menu && ((e) => !e.shiftKey && !(e.target as HTMLElement).closest("tbody") && e.preventDefault())}
-      >
+      <div className={cn("min-h-0 flex-1 overflow-auto", list.query.isPlaceholderData && "opacity-70")}>
         <DataTable
           rows={list.rows}
           columns={columns}

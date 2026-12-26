@@ -42,6 +42,7 @@ export function LineSearch({
   priceOf: customPrice,
   hintOf,
   placeholder = "Ajouter un article : nom, référence ou code-barres…   (3*ref pour la quantité)",
+  autoFocus,
 }: {
   priceListId?: number | null;
   /** Extra lookup parameters (e.g. warehouseId for stock levels). */
@@ -55,6 +56,7 @@ export function LineSearch({
   /** Small text before the stock/price columns (e.g. the supplier's reference). */
   hintOf?: (i: LookupItem) => string | null | undefined;
   placeholder?: string;
+  autoFocus?: boolean;
 }) {
   const priceOf = customPrice ?? ((i: LookupItem) => i.priceHt);
   const [q, setQ] = useState("");
@@ -85,6 +87,7 @@ export function LineSearch({
         <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-fg-subtle" />
         <input
           id="line-search"
+          autoFocus={autoFocus}
           value={q}
           autoComplete="off"
           onChange={(e) => { setQ(e.target.value); setOpen(true); }}

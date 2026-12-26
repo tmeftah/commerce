@@ -1,7 +1,7 @@
 import { Link, useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, HandCoins, Link2, Plus, ScrollText, X } from "lucide-react";
-import { formatAmount, INSTRUMENT_METHODS, NORMAL_DIRECTION, PAYMENT_METHOD_LABELS, type SettlementState } from "@app/shared";
+import { formatAmount, INSTRUMENT_METHODS, NORMAL_DIRECTION, PAYMENT_METHOD_LABELS, type PartyKind, type SettlementState } from "@app/shared";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useSave } from "@/lib/form";
@@ -41,13 +41,23 @@ function settlement(module: "sales" | "purchases", type: string, partyId: number
   };
 }
 
+const accountEntry = (kind: PartyKind, id: number): DocumentMenuEntry => ({ id: "account", group: "party", label: "Relevé de compte", icon: ScrollText, shortcut: "s", to: `/payments/statement/${KIND_SLUGS[kind]}/${id}` });
+
+/** Payment and account statement in the menu of a customer or supplier. */
+export const partyMenu: WebModule["partyMenu"] = ({ kind, party, can }) => {
+  const out: DocumentMenuEntry[] = [];
+  if (can(payPerm(kind, "edit"))) out.push({ id: "pay", group: "action", label: kind === "customer" ? "Encaisser" : "Régler", icon: HandCoins, shortcut: "e", to: `/payments/new/${KIND_SLUGS[kind]}?partyId=${party.id}` });
+  if (viewPerms(kind).some(can)) out.push(accountEntry(kind, party.id));
+  return out;
+};
+
 /** Payment and account statement in the menu of the sales / purchase lists. */
 export const paymentMenu: WebModule["documentMenu"] = ({ module, doc, can }) => {
   const kind = MODULE_KIND[module];
   const due = doc.payment as { remaining: number } | undefined;
   const out: DocumentMenuEntry[] = [];
   if (doc.status === "validated" && due && due.remaining > 0 && can(payPerm(kind, "edit"))) out.push({ id: "pay", group: "action", icon: HandCoins, shortcut: "e", ...settlement(module, doc.type, doc.partyId, doc.id) });
-  if (viewPerms(kind).some(can)) out.push({ id: "account", group: "party", label: "Relevé de compte", icon: ScrollText, shortcut: "s", to: `/payments/statement/${KIND_SLUGS[kind]}/${doc.partyId}` });
+  if (viewPerms(kind).some(can)) out.push(accountEntry(kind, doc.partyId));
   return out;
 };
 

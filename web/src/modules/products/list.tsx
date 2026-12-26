@@ -1,10 +1,16 @@
 import { useVisitState } from "@/lib/history";
 import { useNavigate } from "react-router";
-import { Box, FileUp } from "lucide-react";
+import { toast } from "sonner";
+import { Archive, ArchiveRestore, Box, Copy, ExternalLink, FileText, FileUp, Hash } from "lucide-react";
 import { formatAmount, formatQty, formatRate } from "@app/shared";
 import { formatDate } from "@/lib/utils";
+import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { copyText } from "@/lib/clipboard";
+import { useSave } from "@/lib/form";
+import { useArticleEntries } from "@/components/article-menu";
 import { ListPage, useServerList } from "@/components/list-page";
+import type { RowMenuDef } from "@/components/row-menu";
 import { Button } from "@/components/ui/button";
 import { Combobox } from "@/components/ui/combobox";
 import { Select } from "@/components/ui/input";
@@ -18,6 +24,7 @@ interface Row {
   type: string;
   isActive: boolean;
   hasVariants: boolean;
+  defaultVariantId: number | null;
   category: string | null;
   brand: string | null;
   unit: string | null;
@@ -42,6 +49,33 @@ export function ProductsPage() {
   const showCost = can("products.costs.view");
   const pl = opts.data?.priceLists.find((p) => p.id === priceListId) ?? opts.data?.priceLists[0];
 
+  const articleEntries = useArticleEntries();
+  const archive = useSave(({ id, active }: { id: number; active: boolean }) => api.post(`/products/items/${id}/archive`, { active }), {
+    invalidate: [["/products/items"], ["/products/lookup"], ["/stock/levels"]],
+  });
+  const setArchived = async (r: Row, archived: boolean) => {
+    const ok = await archive.mutateAsync({ id: r.id, active: !archived }).catch(() => null);
+    if (!ok) return;
+    if (archived) toast.success(`${r.name} archivé`, { action: { label: "Annuler", onClick: () => void setArchived(r, false) } });
+    else toast.success(`${r.name} restauré`);
+  };
+  const menu = (r: Row): RowMenuDef => ({
+    groups: [
+      [
+        { id: "open", label: "Ouvrir", icon: FileText, shortcut: "enter", run: () => navigate(`/products/${r.id}`) },
+        { id: "tab", label: "Ouvrir dans un nouvel onglet", icon: ExternalLink, run: () => void window.open(`/products/${r.id}`, "_blank") },
+      ],
+      articleEntries({ productId: r.id, name: r.name, variantId: r.hasVariants ? null : r.defaultVariantId, stocked: r.type === "stock" }).filter((e) => e.id !== "card"),
+      [
+        ...(can("products.items.create") ? [{ id: "duplicate", label: "Dupliquer", icon: Copy, run: () => navigate("/products/new", { state: { copyFrom: r.id } }) }] : []),
+        { id: "copy", label: "Copier la référence", icon: Hash, run: () => void copyText(r.sku) },
+      ],
+      can("products.items.archive")
+        ? [r.isActive ? { id: "archive", label: "Archiver", icon: Archive, run: () => void setArchived(r, true) } : { id: "restore", label: "Restaurer", icon: ArchiveRestore, run: () => void setArchived(r, false) }]
+        : [],
+    ],
+  });
+
   const promoTitle = (p: NonNullable<Row["promo"]>) =>
     [
       `En promotion jusqu'au ${formatDate(p.until)}`,
@@ -57,6 +91,7 @@ export function ProductsPage() {
       list={list}
       rowKey={(r) => r.id}
       onOpen={(r) => navigate(`/products/${r.id}`)}
+      menu={menu}
       onCreate={can("products.items.create") ? () => navigate("/products/new") : undefined}
       createLabel="Nouveau produit"
       actions={(can("products.items.create") || can("products.items.edit")) && <Button variant="ghost" icon={<FileUp size={14} />} onClick={() => navigate("/products/import")}>Importer</Button>}

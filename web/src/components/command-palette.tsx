@@ -24,6 +24,9 @@ interface Hit {
 const HIT_ICONS: Record<string, LucideIcon> = { product: Box, supplier: Truck, customer: Users, user: User };
 const HIT_GROUPS: Record<string, string> = { product: "Produits", supplier: "Fournisseurs", customer: "Clients", user: "Utilisateurs" };
 
+const OPEN = "command-palette:open";
+export const openCommandPalette = () => void window.dispatchEvent(new Event(OPEN));
+
 /** ⌘K / Ctrl+K: navigate, create and search across every enabled module. */
 export function CommandPalette() {
   const [open, setOpen] = useState(false);
@@ -33,6 +36,11 @@ export function CommandPalette() {
   const { can, me } = useAuth();
 
   useHotkey("mod+k", () => setOpen((o) => !o), { inInputs: true, global: true });
+  useEffect(() => {
+    const show = () => setOpen(true);
+    window.addEventListener(OPEN, show);
+    return () => window.removeEventListener(OPEN, show);
+  }, []);
   useEffect(() => {
     if (!open) setQ("");
   }, [open]);

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { DropdownMenu } from "radix-ui";
@@ -76,12 +76,13 @@ function Editor() {
   const qc = useQueryClient();
   const confirm = useConfirm();
   const { can } = useAuth();
+  const [params] = useSearchParams(); // a new document may be started from its customer
   const settings = useSalesSettings();
   const catalog = useCatalogOptions();
 
   const doc = useQuery({ queryKey: ["/sales/documents", id], queryFn: () => api.get<SalesDocument>(`/sales/documents/${id}`), enabled: !!id });
   const type: DocumentType | null = id ? doc.data?.type ?? null : typeFromSlug(typeSlug);
-  const form = useForm<Header>({ customerId: null, date: todayISO(), dueDate: null, reference: "", priceListId: null, notes: "", internalNotes: "", lines: [], ext: {} });
+  const form = useForm<Header>({ customerId: (!idParam && Number(params.get("customerId"))) || null, date: todayISO(), dueDate: null, reference: "", priceListId: null, notes: "", internalNotes: "", lines: [], ext: {} });
   const { values: v, set, errors } = form;
   const loadedFor = useRef<string | null>(null);
   /** `updatedAt` of what is on screen: the server refuses to overwrite a more recent save. */
@@ -634,7 +635,7 @@ function Editor() {
                 label={d?.customer && d.customerId === v.customerId ? d.customer.name : cust?.name}
                 invalid={!!errors.customerId}
                 onChange={(cid) => void changeCustomer(cid)}
-                autoFocus={!id}
+                autoFocus={!id && !v.customerId}
               />
               {errors.customerId && <div className="mt-1 text-[11.5px] text-danger">{errors.customerId}</div>}
               {(d?.customer || cust) && (
@@ -807,7 +808,7 @@ function Editor() {
               </tbody>
             </table>
             {goodsLocked ? null : editable ? (
-              <LineSearch priceListId={effectivePriceList} params={{ date: v.date, warehouseId: (v.ext.stock as { warehouseId?: number } | undefined)?.warehouseId }} onPick={addItem} onFree={addFree} />
+              <LineSearch autoFocus={!id && !!v.customerId} priceListId={effectivePriceList} params={{ date: v.date, warehouseId: (v.ext.stock as { warehouseId?: number } | undefined)?.warehouseId }} onPick={addItem} onFree={addFree} />
             ) : !v.lines.length ? (
               <div className="py-8 text-center text-fg-subtle">Aucune ligne</div>
             ) : null}

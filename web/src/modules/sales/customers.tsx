@@ -10,6 +10,7 @@ import { useBack } from "@/lib/history";
 import { Slot } from "@/modules/slots";
 import { useCatalogOptions } from "@/modules/products/api";
 import { LoadError, loadFailed } from "@/components/load-error";
+import { usePartyMenu } from "@/components/party-menu";
 import { ListPage, useServerList } from "@/components/list-page";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -23,6 +24,7 @@ export function CustomersPage() {
   const { id } = useParams();
   const { can } = useAuth();
   const close = useBack("/customers");
+  const menu = usePartyMenu("customer");
   return (
     <>
       <ListPage
@@ -30,6 +32,7 @@ export function CustomersPage() {
         list={list}
         rowKey={(r) => r.id}
         onOpen={(r) => navigate(`/customers/${r.id}`)}
+        menu={(r) => menu(r, `/customers/${r.id}`)}
         onCreate={can("sales.customers.manage") ? () => navigate("/customers/new") : undefined}
         createLabel="Nouveau client"
         emptyIcon={<Users size={18} />}
