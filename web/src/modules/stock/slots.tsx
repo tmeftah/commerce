@@ -4,6 +4,7 @@ import { formatQty } from "@app/shared";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
+import { LoadError, loadFailed } from "@/components/load-error";
 import { Checkbox, Field, Select } from "@/components/ui/input";
 import { Card } from "@/components/ui/misc";
 import type { SlotProps } from "@/modules/slots";
@@ -86,6 +87,7 @@ export function ProductStockCard({ productId, productType }: SlotProps["products
   const { can } = useAuth();
   const enabled = productType === "stock" && can("stock.levels.view");
   const q = useQuery({ queryKey: ["/stock/levels", "product", productId], queryFn: () => api.get<ProductStock>(`/stock/levels/product/${productId}`), enabled });
+  if (enabled && loadFailed(q)) return <Card title="Stock"><LoadError query={q} compact /></Card>;
   if (!enabled || !q.data) return null;
   const { warehouses, variants } = q.data;
   const total = variants.reduce((s, v) => s + v.onHand, 0);

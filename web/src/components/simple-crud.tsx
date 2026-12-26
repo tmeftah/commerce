@@ -5,6 +5,7 @@ import { api, type Paged } from "@/lib/api";
 import { useForm, useSave } from "@/lib/form";
 import { useHotkey } from "@/lib/hotkeys";
 import { DataTable, type Column } from "./data-table";
+import { LoadError, loadFailed } from "./load-error";
 import { Button } from "./ui/button";
 import { Dialog, useConfirm } from "./ui/dialog";
 import { AmountInput, Checkbox, Field, Input, IntInput, RateInput, Select } from "./ui/input";
@@ -64,7 +65,7 @@ export function SimpleCrud<T extends { id: number }>({
   return (
     <>
       <div className="flex items-center justify-between px-6 py-3">
-        <span className="text-[12px] text-fg-muted">{list.data?.total ?? 0} élément(s)</span>
+        <span className="text-[12px] text-fg-muted">{list.data && `${list.data.total} élément(s)`}</span>
         <Button size="sm" variant="primary" onClick={() => setEditing("new")} shortcut="n">Ajouter</Button>
       </div>
       <DataTable
@@ -75,7 +76,7 @@ export function SimpleCrud<T extends { id: number }>({
         onOpen={(r) => setEditing(r)}
         hotkeysEnabled={hotkeysEnabled && !editing}
         dense
-        empty={<EmptyState title="Aucun élément">Appuyez sur n pour en ajouter.</EmptyState>}
+        empty={loadFailed(list) ? <LoadError query={list} /> : <EmptyState title="Aucun élément">Appuyez sur n pour en ajouter.</EmptyState>}
       />
       {editing && (
         <Dialog

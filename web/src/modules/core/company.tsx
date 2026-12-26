@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useForm, useSave } from "@/lib/form";
 import { useHotkey } from "@/lib/hotkeys";
+import { LoadError, loadFailed } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
 import { formatDate } from "@/lib/utils";
 import { Field, Input, inputClass } from "@/components/ui/input";
@@ -37,6 +38,7 @@ function ClosingCard() {
     form, invalidate: [["/core/settings/closing"]], onSuccess: form.reset,
     success: (r) => (r.closedUntil ? `Période clôturée jusqu'au ${formatDate(r.closedUntil)}` : "Aucune période clôturée"),
   });
+  if (loadFailed(q)) return <Card className="mx-auto mt-4 max-w-[760px]" title="Clôture de période"><LoadError query={q} compact /></Card>;
   return (
     <Card
       className="mx-auto mt-4 max-w-[760px]"
@@ -64,7 +66,9 @@ export function CompanyPage() {
     success: "Informations enregistrées",
     onSuccess: refresh,
   });
-  useHotkey(["mod+s", "mod+enter"], () => save.mutate(form.values), { inInputs: true });
+  useHotkey(["mod+s", "mod+enter"], () => save.mutate(form.values), { inInputs: true, enabled: !!q.data });
+
+  if (loadFailed(q)) return <LoadError query={q} />;
 
   return (
     <div className="flex h-full flex-col">

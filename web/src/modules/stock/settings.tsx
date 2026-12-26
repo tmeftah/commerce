@@ -4,6 +4,7 @@ import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useForm, useSave } from "@/lib/form";
 import { useHotkey } from "@/lib/hotkeys";
+import { LoadError, loadFailed } from "@/components/load-error";
 import { SimpleCrud } from "@/components/simple-crud";
 import { Button } from "@/components/ui/button";
 import { Checkbox, Field, Select } from "@/components/ui/input";
@@ -75,7 +76,9 @@ function OptionsForm() {
     success: "Paramètres enregistrés",
     onSuccess: (s) => form.reset(s),
   });
-  useHotkey(["mod+s", "mod+enter"], () => save.mutate(form.values), { inInputs: true });
+  useHotkey(["mod+s", "mod+enter"], () => save.mutate(form.values), { inInputs: true, enabled: !!settings.data });
+
+  if (loadFailed(settings)) return <LoadError query={settings} />;
 
   return (
     <div className="mx-auto max-w-[720px] px-6 py-6">

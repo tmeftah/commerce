@@ -6,6 +6,7 @@ import { DOCUMENT_LABELS, formatAmount, formatQty, type DocumentType } from "@ap
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
+import { LoadError, loadFailed } from "@/components/load-error";
 import { Card, EmptyState, PageHeader } from "@/components/ui/misc";
 import { Kbd } from "@/components/ui/kbd";
 import { TYPE_SLUGS } from "../sales/api";
@@ -31,6 +32,7 @@ export function Dashboard() {
       <PageHeader title={`${hour < 18 ? "Bonjour" : "Bonsoir"}, ${me?.user.name.split(" ")[0]}`} subtitle={new Intl.DateTimeFormat("fr-FR", { dateStyle: "full" }).format(new Date())} />
       <div className="min-h-0 flex-1 overflow-auto px-6 py-5">
         <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
+          {loadFailed(stats) && <LoadError query={stats} />}
           {s?.month && (
             <div className="grid grid-cols-3 gap-4">
               <Kpi label="Chiffre d'affaires HT du mois" value={formatAmount(s.month.net)} unit="DT" />
@@ -38,10 +40,10 @@ export function Dashboard() {
               <Kpi label="Factures validées ce mois" value={String(s.month.n)} />
             </div>
           )}
-          <div className="grid grid-cols-[1fr_340px] gap-4">
-            {s?.series ? <RevenueChart series={s.series} /> : <div />}
+          {s && <div className="grid grid-cols-[1fr_340px] gap-4">
+            {s.series ? <RevenueChart series={s.series} /> : <div />}
             <Card title="Brouillons en cours">
-              {s?.drafts?.length ? (
+              {s.drafts?.length ? (
                 <div className="flex flex-col">
                   {s.drafts.map((d) => (
                     <Link key={d.type} to={`/sales/t/${TYPE_SLUGS[d.type]}?status=draft`} className="flex h-9 items-center justify-between border-b border-border/70 text-[12.5px] last:border-0 hover:text-fg">
@@ -54,7 +56,7 @@ export function Dashboard() {
                 <p className="text-[12.5px] text-fg-subtle">Aucun brouillon.</p>
               )}
             </Card>
-          </div>
+          </div>}
           {s?.topProducts && s.topProducts.length > 0 && (
             <Card title="Meilleures ventes du mois (HT)" bodyClassName="p-0">
               <table className="w-full text-[12.5px]">

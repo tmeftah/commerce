@@ -57,7 +57,7 @@
   --border-strong: #d4d4d8;
   --fg: #18181b;
   --fg-muted: #5c5c66;
-  --fg-subtle: #9a9aa3;
+  --fg-subtle: #6b6b75;
   --accent: #18181b;
   --accent-fg: #ffffff;
   --ring: #18181b;
@@ -78,7 +78,7 @@
   --border-strong: #35353d;
   --fg: #ededf0;
   --fg-muted: #a1a1aa;
-  --fg-subtle: #6b6b75;
+  --fg-subtle: #8b8b95;
   --accent: #ededf0;
   --accent-fg: #0c0c0e;
   --ring: #ededf0;
@@ -123,6 +123,13 @@
 @layer utilities {
   .tnum {
     font-variant-numeric: tabular-nums;
+  }
+  /* here rather than as Tailwind classes: a class name can't hold the spaces of the SVG */
+  .select-arrow {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237b7b85' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 10 5 5 5-5'/%3E%3C/svg%3E");
+    background-position: right 8px center;
+    background-size: 14px;
+    background-repeat: no-repeat;
   }
 }
 

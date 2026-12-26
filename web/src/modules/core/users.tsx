@@ -7,6 +7,7 @@ import { useAuth } from "@/lib/auth";
 import { useForm, useSave } from "@/lib/form";
 import { useBack } from "@/lib/history";
 import { formatDateTime } from "@/lib/utils";
+import { LoadError, loadFailed } from "@/components/load-error";
 import { ListPage, useServerList } from "@/components/list-page";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -78,6 +79,15 @@ function UserDialog({ id, onClose }: { id: number | null; onClose: () => void })
     onSuccess: onClose,
   });
 
+  const failed = [user, roles].find(loadFailed);
+  if (failed) {
+    // never an empty form over a record that exists
+    return (
+      <Dialog open onOpenChange={(o) => !o && onClose()} title="Utilisateur" footer={<Button variant="ghost" onClick={onClose}>Fermer</Button>}>
+        <LoadError query={failed} notFound={failed === user ? "Utilisateur introuvable" : undefined} />
+      </Dialog>
+    );
+  }
   return (
     <Dialog
       open

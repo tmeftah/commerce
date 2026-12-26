@@ -2,11 +2,12 @@ import { Link, useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Link2, Plus, X } from "lucide-react";
 import { formatAmount, INSTRUMENT_METHODS, NORMAL_DIRECTION, PAYMENT_METHOD_LABELS, type SettlementState } from "@app/shared";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useSave } from "@/lib/form";
 import { useHotkey } from "@/lib/hotkeys";
 import { cn, formatDate } from "@/lib/utils";
+import { LoadError, loadFailed } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/dialog";
 import { Card } from "@/components/ui/misc";
@@ -63,6 +64,7 @@ export function DocumentPayments({ module, documentId, type, status }: SlotProps
   );
   const undo = useSave((allocationId: number) => api.del(`/payments/imputations/${allocationId}`), { success: "Imputation retirée", onSuccess: () => invalidateMoney(qc) });
   useHotkey("i", () => usable[0] && !impute.isPending && impute.mutate(usable[0]), { enabled: usable.length > 0 });
+  if (relevant && loadFailed(q)) return <Card title={refund ? "Remboursement / imputation" : "Règlements"}><LoadError query={q} compact /></Card>;
   if (!relevant || !s) return null;
 
   const actionLabel = refund ? "Rembourser" : kind === "customer" ? "Encaisser" : "Régler";
@@ -142,6 +144,7 @@ export function CustomerExposure({ customerId, total, editable }: SlotProps["sal
     retry: false,
   });
   const s = q.data;
+  if (loadFailed(q) && !(q.error instanceof ApiError && q.error.status === 403)) return <div className="mt-3"><LoadError query={q} compact /></div>;
   if (!s || (!s.balance && !s.pending && !s.unbilled && s.creditLimit == null)) return null;
   const after = s.exposure + (editable ? total : 0);
   const over = s.creditLimit != null && s.creditLimitMode !== "off" && after > s.creditLimit;

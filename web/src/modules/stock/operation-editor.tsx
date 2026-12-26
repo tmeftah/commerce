@@ -11,6 +11,7 @@ import { useBack, useFreshKey } from "@/lib/history";
 import { useHotkey } from "@/lib/hotkeys";
 import { cn, formatDateTime, todayISO } from "@/lib/utils";
 import { LineSearch, type LookupItem } from "@/modules/products/line-search";
+import { LoadError, loadFailed } from "@/components/load-error";
 import { Button, Spinner } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/dialog";
 import { Checkbox, Field, Input, QtyInput, Select, Textarea, inputClass } from "@/components/ui/input";
@@ -214,8 +215,10 @@ function Editor() {
 
   /* ─────────── render ─────────── */
 
+  const failed = [op, warehouses].find(loadFailed);
+  if (failed) return <LoadError query={failed} notFound={failed === op ? "Opération introuvable" : undefined} />;
   if ((id && op.isLoading) || !warehouses.data) return <div className="flex h-full items-center justify-center text-fg-subtle"><Spinner /></div>;
-  if (!type || (id && op.isError)) return <EmptyState title="Opération introuvable" />;
+  if (!type) return <EmptyState title="Opération introuvable" />;
 
   const d = op.data;
   const labels = OPERATION_LABELS[type];

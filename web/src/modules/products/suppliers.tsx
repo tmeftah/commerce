@@ -7,6 +7,7 @@ import { useAuth } from "@/lib/auth";
 import { useForm, useSave } from "@/lib/form";
 import { useBack } from "@/lib/history";
 import { Slot } from "@/modules/slots";
+import { LoadError, loadFailed } from "@/components/load-error";
 import { ListPage, useServerList } from "@/components/list-page";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -95,6 +96,14 @@ export function SupplierDialog({ id, onClose, readOnly, initialName = "", onSave
       <Input autoFocus={props.autoFocus} className={props.mono ? "font-mono" : undefined} value={String(v[k] ?? "")} onChange={(e) => set(k, e.target.value as never)} invalid={!!errors[k]} />
     </Field>
   );
+  if (loadFailed(q)) {
+    // never an empty form over a record that exists
+    return (
+      <Dialog open onOpenChange={(o) => !o && onClose()} title="Fournisseur" footer={<Button variant="ghost" onClick={onClose}>Fermer</Button>}>
+        <LoadError query={q} notFound="Fournisseur introuvable" />
+      </Dialog>
+    );
+  }
   return (
     <Dialog
       open

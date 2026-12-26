@@ -3,6 +3,7 @@ import { DOCUMENT_LABELS, DOCUMENT_TYPES } from "@app/shared";
 import { api } from "@/lib/api";
 import { useForm, useSave } from "@/lib/form";
 import { useHotkey } from "@/lib/hotkeys";
+import { LoadError, loadFailed } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
 import { AmountInput, Field, Input, IntInput, RateInput, Select, Textarea } from "@/components/ui/input";
 import { Card, PageHeader } from "@/components/ui/misc";
@@ -23,7 +24,7 @@ export function SalesSettingsPage() {
   const save = useSave((b: SalesSettings) => api.put("/sales/settings", b), { form, invalidate: [["/sales/settings"]], success: "Paramètres enregistrés" });
   useHotkey(["mod+s", "mod+enter"], () => form.values && save.mutate(form.values), { inInputs: true });
   const v = form.values;
-  if (!v) return null;
+  if (!v) return loadFailed(q) ? <LoadError query={q} /> : null;
   const set = <K extends keyof SalesSettings>(k: K, x: SalesSettings[K]) => form.setValues((f) => ({ ...f!, [k]: x }));
 
   return (

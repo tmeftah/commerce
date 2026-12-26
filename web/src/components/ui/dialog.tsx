@@ -36,7 +36,8 @@ export function Dialog({
             className,
           )}
           onKeyDown={(e) => {
-            if (onSubmit && e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+            // not with Shift: the Ctrl+Shift+Enter that asked to validate must not also answer
+            if (onSubmit && e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.shiftKey) {
               e.preventDefault();
               onSubmit();
             }
@@ -74,6 +75,7 @@ interface ConfirmOptions {
   title: string;
   message?: ReactNode;
   confirmLabel?: string;
+  /** Risky: Enter cancels, Ctrl/⌘+Enter confirms (unless a reason has to be typed). */
   danger?: boolean;
   /** Information only: a single "Fermer" button. */
   alert?: boolean;
@@ -105,6 +107,8 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
     close(state?.prompt ? text.trim() || "" : "ok");
   };
 
+  const careful = !!state?.danger && !state.prompt;
+
   return (
     <ConfirmCtx.Provider value={confirm}>
       {children}
@@ -118,12 +122,12 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
           footer={
             <>
               {!state.alert && (
-                <Button variant="ghost" onClick={() => close(false)} shortcut="escape">
+                <Button variant={careful ? "secondary" : "ghost"} autoFocus={careful} onClick={() => close(false)} shortcut="escape">
                   Annuler
                 </Button>
               )}
               {state.other && <Button variant="secondary" onClick={() => close("other")}>{state.other.label}</Button>}
-              <Button variant={state.danger ? "danger" : "primary"} type="submit" onClick={ok} shortcut="enter">
+              <Button variant={state.danger ? "danger" : "primary"} type="submit" onClick={ok} shortcut={careful ? "mod+enter" : "enter"}>
                 {state.alert ? "Fermer" : state.confirmLabel ?? "Confirmer"}
               </Button>
             </>
@@ -135,7 +139,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
               <Input autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder={state.prompt.placeholder} />
             </Field>
           )}
-          {!state.prompt && <button autoFocus className="sr-only" type="submit" />}
+          {!state.prompt && !careful && <button autoFocus className="sr-only" type="submit" />}
         </Dialog>
       )}
     </ConfirmCtx.Provider>

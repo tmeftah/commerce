@@ -3,6 +3,7 @@ import { Plus, X } from "lucide-react";
 import { api } from "@/lib/api";
 import { useForm, useSave } from "@/lib/form";
 import { useHotkey } from "@/lib/hotkeys";
+import { LoadError, loadFailed } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
 import { AmountInput, Checkbox, Field, Input, RateInput, Select } from "@/components/ui/input";
 import { Card, PageHeader } from "@/components/ui/misc";
@@ -31,7 +32,7 @@ export function PaymentSettingsPage() {
   const save = useSave((b: PaymentSettings) => api.put("/payments/settings", b), { form, invalidate: [["/payments/settings"]], success: "Paramètres enregistrés" });
   useHotkey(["mod+s", "mod+enter"], () => form.values && save.mutate(form.values), { inInputs: true });
   const v = form.values;
-  if (!v) return null;
+  if (!v) return loadFailed(q) ? <LoadError query={q} /> : null;
   const set = <K extends keyof PaymentSettings>(k: K, x: PaymentSettings[K]) => form.setValues((f) => ({ ...f!, [k]: x }));
   const e = form.errors;
 

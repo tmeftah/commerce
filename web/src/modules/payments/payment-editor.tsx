@@ -6,13 +6,14 @@ import {
   BP, formatAmount, formatRate, INSTRUMENT_METHODS, NORMAL_DIRECTION, PAYMENT_LABELS, PAYMENT_METHOD_LABELS, PAYMENT_METHODS, roundHalfUp, withholdingBase,
   type PartyKind, type PaymentDirection, type PaymentMethod,
 } from "@app/shared";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, FormError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useForm, useSave } from "@/lib/form";
 import { useBack } from "@/lib/history";
 import { useHotkey } from "@/lib/hotkeys";
 import { Slot } from "@/modules/slots";
 import { cn, formatDate, formatDateTime, todayISO } from "@/lib/utils";
+import { LoadError, loadFailed } from "@/components/load-error";
 import { Button, Spinner } from "@/components/ui/button";
 import { Dialog, useConfirm } from "@/components/ui/dialog";
 import { AmountInput, Checkbox, Field, Input, Select, Textarea, inputClass } from "@/components/ui/input";
@@ -108,8 +109,7 @@ function NewPayment() {
   const save = useSave(
     async (_: void) => {
       if (!v.partyId) {
-        form.setErrors({ partyId: kind === "customer" ? "Choisissez un client." : "Choisissez un fournisseur." });
-        throw new Error("party");
+        throw new FormError({ partyId: kind === "customer" ? "Choisissez un client." : "Choisissez un fournisseur." });
       }
       const allocations = docs.filter((d) => (alloc[d.id] ?? 0) > 0).map((d) => ({ documentId: d.id, amount: alloc[d.id] }));
       const typedBase = normal && v.withholding && v.withholdingBase != null; // sent even when 0, to be refused
@@ -145,6 +145,7 @@ function NewPayment() {
 
   if (!kind) return <EmptyState title="Page introuvable" />;
   if (!can(payPerm(kind, "edit"))) return <EmptyState title="Accès refusé" />;
+  if (loadFailed(settings)) return <LoadError query={settings} />;
   if (!settings.data) return <div className="flex h-full items-center justify-center text-fg-subtle"><Spinner /></div>;
 
   const labels = PAYMENT_LABELS[kind][v.direction];
@@ -300,6 +301,8 @@ function NewPayment() {
           >
             {!v.partyId ? (
               <div className="px-4 py-6 text-center text-[12.5px] text-fg-subtle">Choisissez d'abord le {kind === "customer" ? "client" : "fournisseur"}.</div>
+            ) : loadFailed(open) ? (
+              <div className="px-4 py-4"><LoadError query={open} compact /></div>
             ) : open.isLoading ? (
               <div className="flex justify-center py-6"><Spinner /></div>
             ) : (
@@ -385,6 +388,7 @@ export function PaymentView() {
   const canCertify = !!q.data && q.data.status === "validated" && q.data.withholding > 0 && can(payPerm(q.data.partyKind, "edit"));
   useHotkey("r", () => setCertificateOpen(true), { enabled: canCertify });
 
+  if (loadFailed(q)) return <LoadError query={q} notFound="Règlement introuvable" />;
   if (q.isLoading) return <div className="flex h-full items-center justify-center text-fg-subtle"><Spinner /></div>;
   const p = q.data;
   if (!p) return <EmptyState title="Règlement introuvable" />;
@@ -600,7 +604,7 @@ function Relettrage({ payment: p, onDone }: { payment: Payment; onDone: () => vo
         </>
       }
     >
-      {open.isLoading ? <div className="flex justify-center py-6"><Spinner /></div> : <AllocationTable kind={p.partyKind} docs={docs} value={value} alloc={alloc} onChange={setAlloc} errors={errors} />}
+      {loadFailed(open) ? <div className="px-4 py-4"><LoadError query={open} compact /></div> : open.isLoading ? <div className="flex justify-center py-6"><Spinner /></div> : <AllocationTable kind={p.partyKind} docs={docs} value={value} alloc={alloc} onChange={setAlloc} errors={errors} />}
       {errors.allocations && <div className="px-4 pb-3 text-[11.5px] text-danger">{errors.allocations}</div>}
     </Card>
   );

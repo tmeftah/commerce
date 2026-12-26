@@ -25,8 +25,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSel
       aria-invalid={invalid || undefined}
       className={cn(
         inputClass,
-        "appearance-none bg-[length:14px] bg-[right_8px_center] bg-no-repeat pr-7",
-        "bg-[url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239a9aa3' stroke-width='2'%3E%3Cpath d='m7 10 5 5 5-5'/%3E%3C/svg%3E\")]",
+        "select-arrow appearance-none pr-7",
         className,
       )}
       {...props}

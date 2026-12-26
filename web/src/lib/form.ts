@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { ApiError } from "./api";
+import { ApiError, errorMessage } from "./api";
 import { clearUnsaved, isUnsaved, markUnsaved } from "./unsaved";
 
 export function useForm<T extends object | null>(initial: T) {
@@ -88,9 +88,9 @@ export function useSave<TInput, TOut>(
           return;
         }
         // field errors on rows (e.g. lines.3.quantity) may not have a visible label: name the first one
-        toast.error(e.message, fieldMessages.length ? { description: fieldMessages[0] } : undefined);
+        toast.error(e.message, fieldMessages.length && fieldMessages[0] !== e.message ? { description: fieldMessages[0] } : undefined);
       } else {
-        toast.error("Erreur réseau — vérifiez la connexion au serveur.");
+        toast.error(errorMessage(e));
       }
     },
   });

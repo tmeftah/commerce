@@ -5,6 +5,7 @@ import { DEFAULT_FODEC_BP, formatAmount, formatQty, formatRate, PURCHASE_FLOW, P
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { formatDate } from "@/lib/utils";
+import { LoadError, loadFailed } from "@/components/load-error";
 import { Spinner } from "@/components/ui/button";
 import { usePurchaseSettings, type PurchaseDocument } from "./api";
 
@@ -23,6 +24,8 @@ export function PrintPurchase() {
     }
   }, [doc.data, settings.data]);
 
+  const failed = [doc, settings].find(loadFailed);
+  if (failed) return <LoadError query={failed} notFound={failed === doc ? "Document introuvable" : undefined} />;
   if (!doc.data || !settings.data || !me) return <div className="flex h-full items-center justify-center"><Spinner /></div>;
   const d = doc.data;
   const c = me.company;

@@ -12,6 +12,7 @@ import { useSave } from "@/lib/form";
 import { useBack } from "@/lib/history";
 import { useHotkey } from "@/lib/hotkeys";
 import { cn } from "@/lib/utils";
+import { LoadError, loadFailed } from "@/components/load-error";
 import { DataTable } from "@/components/data-table";
 import { Button, Spinner } from "@/components/ui/button";
 import { Checkbox, Select, inputClass } from "@/components/ui/input";
@@ -189,6 +190,7 @@ export function ProductImportPage() {
   useHotkey("escape", () => (step === 2 || step === 3 ? setStep((step - 1) as Step) : back()), { enabled: !runImport.isPending });
 
   if (!can("products.items.create") && !can("products.items.edit")) return <EmptyState title="Accès refusé" />;
+  if (loadFailed(opts)) return <LoadError query={opts} />;
   if (!opts.data) return <div className="flex h-full items-center justify-center text-fg-subtle"><Spinner /></div>;
 
   return (

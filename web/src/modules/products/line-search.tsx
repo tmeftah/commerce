@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CornerDownLeft, Search } from "lucide-react";
 import { formatAmount, formatQty } from "@app/shared";
-import { api } from "@/lib/api";
+import { api, errorMessage } from "@/lib/api";
 import { cn, useDebounced } from "@/lib/utils";
 import { Kbd } from "@/components/ui/kbd";
 import { Badge } from "@/components/ui/misc";
@@ -123,7 +123,8 @@ export function LineSearch({
       {open && term && (
         <div className="absolute left-2 right-2 top-[calc(100%-4px)] z-30 overflow-hidden rounded-lg border border-border bg-panel shadow-pop animate-pop">
           {res.isLoading && <div className="px-3 py-3 text-[12.5px] text-fg-subtle">Recherche…</div>}
-          {!res.isLoading && !items.length && (
+          {res.isError && <div role="alert" className="px-3 py-3 text-[12.5px] text-danger">Recherche impossible. {errorMessage(res.error)}</div>}
+          {!res.isLoading && !res.isError && !items.length && (
             <div className="flex items-center gap-2 px-3 py-3 text-[12.5px] text-fg-subtle">
               Aucun article.{onFree && <> <Kbd>shift+enter</Kbd> pour ajouter « {q.trim()} » en ligne libre.</>}
             </div>

@@ -9,6 +9,7 @@ import { useForm, useSave } from "@/lib/form";
 import { useBack } from "@/lib/history";
 import { Slot } from "@/modules/slots";
 import { useCatalogOptions } from "@/modules/products/api";
+import { LoadError, loadFailed } from "@/components/load-error";
 import { ListPage, useServerList } from "@/components/list-page";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -101,6 +102,14 @@ export function CustomerDialog({ id, onClose, readOnly, initialName = "", onSave
     </Field>
   );
 
+  if (loadFailed(q)) {
+    // never an empty form over a record that exists
+    return (
+      <Dialog open onOpenChange={(o) => !o && onClose()} title="Client" footer={<Button variant="ghost" onClick={onClose}>Fermer</Button>}>
+        <LoadError query={q} notFound="Client introuvable" />
+      </Dialog>
+    );
+  }
   return (
     <Dialog
       open

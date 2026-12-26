@@ -88,7 +88,7 @@ export function CommandPalette() {
               <Kbd>escape</Kbd>
             </div>
             <Command.List className="max-h-[min(420px,60vh)] overflow-y-auto p-1.5">
-              <Command.Empty className="py-10 text-center text-[12.5px] text-fg-subtle">{search.isFetching ? "Recherche…" : "Aucun résultat"}</Command.Empty>
+              <Command.Empty className="py-10 text-center text-[12.5px] text-fg-subtle">{search.isFetching ? "Recherche…" : search.isError ? "Recherche impossible : le serveur ne répond pas." : "Aucun résultat"}</Command.Empty>
               {[...groups.entries()].map(([g, hits]) => (
                 <Command.Group key={g} heading={g} className={groupClass}>
                   {hits.map((h) => {

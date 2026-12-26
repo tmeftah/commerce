@@ -9,6 +9,16 @@ export class ApiError extends Error {
   }
 }
 
+/** Refused before being sent (e.g. no customer chosen): shown like the server's own refusals. */
+export class FormError extends ApiError {
+  constructor(fields: Record<string, string>) {
+    super(0, "invalid", Object.values(fields)[0], fields);
+  }
+}
+
+/** What to tell the user about any failed request. */
+export const errorMessage = (e: unknown) => (e instanceof ApiError ? e.message : "Erreur réseau — vérifiez la connexion au serveur.");
+
 type Query = Record<string, string | number | boolean | null | undefined>;
 
 function url(path: string, query?: Query) {

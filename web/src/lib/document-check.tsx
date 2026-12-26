@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import { toast } from "sonner";
-import { api, ApiError } from "./api";
+import { api, errorMessage } from "./api";
 import { useConfirm } from "@/components/ui/dialog";
 
 interface Issue {
@@ -21,7 +21,7 @@ export function useValidationConfirm() {
       try {
         issues = (await (opts.body ? api.post<{ issues: Issue[] }>(`${path}/check`, opts.body) : api.get<{ issues: Issue[] }>(`${path}/check`))).issues;
       } catch (e) {
-        toast.error(e instanceof ApiError ? e.message : "Erreur réseau — vérifiez la connexion au serveur.");
+        toast.error(errorMessage(e));
         return false;
       }
       const blocks = issues.filter((i) => i.level === "block");

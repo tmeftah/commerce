@@ -43,7 +43,7 @@ export function PartyPicker({ kind, value, label, onChange, invalid, autoFocus, 
       invalid={invalid}
       allowClear={false}
       placeholder={kind === "customer" ? "Rechercher un client (nom, code, ville…)" : "Rechercher un fournisseur (nom, code, ville…)"}
-      emptyLabel={kind === "customer" ? "Aucun client" : "Aucun fournisseur"}
+      emptyLabel={res.isError ? "Recherche impossible : le serveur ne répond pas." : kind === "customer" ? "Aucun client" : "Aucun fournisseur"}
       onSelect={(o) => {
         const row = o && rows.find((r) => r.id === Number(o.value));
         if (!row) return;

@@ -5,6 +5,7 @@ import { amountToWords, formatAmount, formatRate, PAYMENT_LABELS, PAYMENT_METHOD
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { formatDate } from "@/lib/utils";
+import { LoadError, loadFailed } from "@/components/load-error";
 import { Spinner } from "@/components/ui/button";
 import { kindFromSlug, usePaymentSettings, type Payment } from "./api";
 import { StatementTable, useStatement } from "./statement";
@@ -81,6 +82,8 @@ export function PrintPayment() {
   const p = q.data;
   const certificate = !!p && p.withholding > 0 && p.partyKind === "supplier";
   useAutoPrint(!!p && !!settings.data && !!me, p ? `${certificate ? "Certificat de retenue" : "Reçu"} ${p.number}` : "");
+  const failed = [q, settings].find(loadFailed);
+  if (failed) return <LoadError query={failed} notFound={failed === q ? "Règlement introuvable" : undefined} />;
   if (!p || !settings.data) return <div className="flex h-full items-center justify-center"><Spinner /></div>;
   const c = me?.company ?? {};
 
@@ -188,6 +191,7 @@ export function PrintDeposit() {
   const q = useQuery({ queryKey: ["/payments/deposits", Number(id)], queryFn: () => api.get<DepositDetail>(`/payments/deposits/${id}`) });
   const d = q.data;
   useAutoPrint(!!d && !!me, d ? `Bordereau ${d.number}` : "");
+  if (loadFailed(q)) return <LoadError query={q} notFound="Bordereau introuvable" />;
   if (!d) return <div className="flex h-full items-center justify-center"><Spinner /></div>;
   const c = me?.company ?? {};
   return (
@@ -244,6 +248,7 @@ export function PrintStatement() {
   const q = useStatement(kind, Number(id), from, to);
   const st = q.data;
   useAutoPrint(!!st && !!me, st ? `Relevé ${st.party.name}` : "");
+  if (loadFailed(q)) return <LoadError query={q} notFound="Compte introuvable" />;
   if (!st) return <div className="flex h-full items-center justify-center"><Spinner /></div>;
   return (
     <Sheet title="Relevé de compte" date={new Date().toISOString().slice(0, 10)}>

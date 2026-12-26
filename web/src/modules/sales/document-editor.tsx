@@ -8,10 +8,11 @@ import {
   computeDocument, describeCost, DOCUMENT_FLOW, DOCUMENT_LABELS, formatAmount, formatQty, formatRate, lossBelowCost, STATUS_LABELS,
   type DocumentType, type UnitCost,
 } from "@app/shared";
-import { api, type Paged } from "@/lib/api";
+import { api, FormError, type Paged } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useValidationConfirm } from "@/lib/document-check";
 import { useForm, useSave } from "@/lib/form";
+import { LoadError, loadFailed } from "@/components/load-error";
 import { LinkBanner } from "@/components/link-banner";
 import { useBack, useFreshKey } from "@/lib/history";
 import { useHotkey } from "@/lib/hotkeys";
@@ -277,8 +278,7 @@ function Editor() {
   const save = useSave(
     async (_: void) => {
       if (!v.customerId) {
-        form.setErrors({ customerId: "Choisissez un client." });
-        throw new Error("Client requis");
+        throw new FormError({ customerId: "Choisissez un client." });
       }
       // saving right after typing a quantity: apply its price break first
       const prices = await breakPrices(v.lines);
@@ -514,15 +514,10 @@ function Editor() {
 
   /* ─────────── render ─────────── */
 
-  if (catalog.isError && !catalog.data) {
-    return (
-      <EmptyState title="Chargement impossible" action={<Button onClick={() => catalog.refetch()}>Réessayer</Button>}>
-        {catalog.error.message}
-      </EmptyState>
-    );
-  }
+  const failed = [doc, catalog, settings].find(loadFailed);
+  if (failed) return <LoadError query={failed} notFound={failed === doc ? "Document introuvable" : undefined} />;
   if ((id && doc.isLoading) || !catalog.data || !settings.data) return <div className="flex h-full items-center justify-center text-fg-subtle"><Spinner /></div>;
-  if (!type || (id && doc.isError)) return <EmptyState title="Document introuvable" />;
+  if (!type) return <EmptyState title="Document introuvable" />;
   if (!can(docPerm(type, "view"))) return <EmptyState title="Accès refusé" />;
 
   const d = doc.data;
@@ -948,12 +943,12 @@ function CustomerPicker({ value, label, onChange, invalid, autoFocus, disabled }
       invalid={invalid}
       allowClear={false}
       placeholder="Rechercher un client (nom, code, ville, matricule…)"
-      emptyLabel="Aucun client"
+      emptyLabel={res.isError ? "Recherche impossible : le serveur ne répond pas." : "Aucun client"}
       onSelect={(o) => {
         if (o) pick(Number(o.value));
       }}
       // only once the search has answered, so that a fast Enter can't create an existing customer
-      onCreate={can("sales.customers.manage") && !stale && !res.isFetching ? setCreating : undefined}
+      onCreate={can("sales.customers.manage") && !stale && !res.isFetching && !res.isError ? setCreating : undefined}
       createLabel="Créer le client"
       renderItem={(o) => (
         <>

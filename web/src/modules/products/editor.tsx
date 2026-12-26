@@ -9,6 +9,7 @@ import { useForm, useSave } from "@/lib/form";
 import { useBack } from "@/lib/history";
 import { useHotkey } from "@/lib/hotkeys";
 import { cn, formatDateTime } from "@/lib/utils";
+import { LoadError, loadFailed } from "@/components/load-error";
 import { Button, Spinner } from "@/components/ui/button";
 import { Combobox } from "@/components/ui/combobox";
 import { useConfirm } from "@/components/ui/dialog";
@@ -171,11 +172,10 @@ export function ProductEditor() {
     }
   };
 
+  const failed = [detail, opts].find(loadFailed);
+  if (failed) return <LoadError query={failed} notFound={failed === detail ? "Produit introuvable" : undefined} />;
   if (!o || (sourceId && detail.isLoading)) {
     return <div className="flex h-full items-center justify-center text-fg-subtle"><Spinner /></div>;
-  }
-  if (sourceId && detail.isError) {
-    return <div className="p-10 text-center text-fg-muted">Produit introuvable.</div>;
   }
 
   const tax = o.taxRates.find((t) => t.id === v.taxRateId);

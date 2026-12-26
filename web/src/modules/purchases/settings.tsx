@@ -3,6 +3,7 @@ import { PURCHASE_LABELS, PURCHASE_TYPES } from "@app/shared";
 import { api } from "@/lib/api";
 import { useForm, useSave } from "@/lib/form";
 import { useHotkey } from "@/lib/hotkeys";
+import { LoadError, loadFailed } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
 import { Checkbox, Field, Input, Textarea } from "@/components/ui/input";
 import { Card, PageHeader } from "@/components/ui/misc";
@@ -23,7 +24,7 @@ export function PurchaseSettingsPage() {
   const save = useSave((b: PurchaseSettings) => api.put("/purchases/settings", b), { form, invalidate: [["/purchases/settings"]], success: "Paramètres enregistrés" });
   useHotkey(["mod+s", "mod+enter"], () => form.values && save.mutate(form.values), { inInputs: true });
   const v = form.values;
-  if (!v) return null;
+  if (!v) return loadFailed(q) ? <LoadError query={q} /> : null;
   const set = <K extends keyof PurchaseSettings>(k: K, x: PurchaseSettings[K]) => form.setValues((f) => ({ ...f!, [k]: x }));
 
   return (

@@ -8,6 +8,7 @@ import { useBack, useVisitState } from "@/lib/history";
 import { useHotkey } from "@/lib/hotkeys";
 import { Slot } from "@/modules/slots";
 import { cn, formatDate } from "@/lib/utils";
+import { LoadError, loadFailed } from "@/components/load-error";
 import { Button, Spinner } from "@/components/ui/button";
 import { inputClass } from "@/components/ui/input";
 import { Card, EmptyState, PageHeader } from "@/components/ui/misc";
@@ -45,6 +46,7 @@ export function StatementPage() {
 
   if (!kind) return <EmptyState title="Page introuvable" />;
   if (!viewPerms(kind).some(can)) return <EmptyState title="Accès refusé" />;
+  if (loadFailed(st)) return <LoadError query={st} notFound="Compte introuvable" />;
   if (st.isLoading) return <div className="flex h-full items-center justify-center text-fg-subtle"><Spinner /></div>;
   const d = st.data;
   if (!d) return <EmptyState title="Compte introuvable" />;

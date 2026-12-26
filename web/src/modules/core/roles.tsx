@@ -8,6 +8,7 @@ import { useAuth } from "@/lib/auth";
 import { useForm, useSave } from "@/lib/form";
 import { useBack } from "@/lib/history";
 import { useHotkey } from "@/lib/hotkeys";
+import { LoadError, loadFailed } from "@/components/load-error";
 import { DataTable } from "@/components/data-table";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/dialog";
@@ -45,7 +46,7 @@ export function RolesPage() {
           loading={q.isLoading}
           rowKey={(r) => r.id}
           onOpen={(r) => navigate(`/admin/roles/${r.id}`)}
-          empty={<EmptyState icon={<ShieldCheck size={18} />} title="Aucun rôle" />}
+          empty={loadFailed(q) ? <LoadError query={q} /> : <EmptyState icon={<ShieldCheck size={18} />} title="Aucun rôle" />}
           columns={[
             { key: "name", header: "Rôle", cell: (r) => <span className="font-medium">{r.name}</span> },
             { key: "desc", header: "Description", cell: (r) => <span className="text-fg-muted">{r.description}</span> },
@@ -96,6 +97,9 @@ export function RoleEditor() {
   const locked = (k: string) => !has(k) && !grantable(k);
   const toggleMany = (keys: string[], on: boolean) =>
     set("permissions", on ? [...new Set([...v.permissions, ...keys.filter(grantable)])] : v.permissions.filter((p) => !keys.includes(p)));
+
+  const failed = [role, catalog].find(loadFailed);
+  if (failed) return <LoadError query={failed} notFound={failed === role ? "Rôle introuvable" : undefined} />;
 
   return (
     <div className="flex h-full flex-col">

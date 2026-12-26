@@ -69,6 +69,25 @@ describe("products", () => {
     expect(g.data.items[0].variantName).toBe("Bleu / XL");
   });
 
+  it("puts articles whose name or reference starts with the text before those that only contain it", async () => {
+    const ids: number[] = [];
+    for (const [sku, name] of [["VIS-TEST-440", "Zinguée 4 × 40"], ["ZZ-TEST", "Vis à bois"], ["AA-TEST", "Tournevis"], ["AB-TEST", "Boîte de vis"]]) {
+      const p = await admin.post("/products/items", { sku, name, type: "stock", variants: [{ sku }] });
+      expect(p.status, JSON.stringify(p.data)).toBe(201);
+      ids.push(p.data.id);
+    }
+    const skus = async (q: string) => (await admin.get(`/products/lookup?limit=50&q=${encodeURIComponent(q)}`)).data.items.map((i: any) => i.sku as string);
+    const vis = await skus("vis");
+    // starting with it, then holding a word that does, then the rest ("haute visibilité" holds such a word, "tournevis" doesn't)
+    expect(vis.slice(0, 2)).toEqual(["ZZ-TEST", "VIS-TEST-440"]);
+    expect(vis[2]).toBe("AB-TEST");
+    expect(vis.at(-1)).toBe("AA-TEST");
+    expect((await skus("vis-test"))[0]).toBe("VIS-TEST-440");
+    expect((await skus("440 test"))[0]).toBe("VIS-TEST-440");
+    expect((await admin.get("/products/lookup?q=%25")).status).toBe(200);
+    for (const id of ids) expect((await admin.del(`/products/items/${id}`)).status).toBe(200);
+  });
+
   it("resolves an exact SKU or barcode first (scanner input)", async () => {
     const r = await admin.get("/products/lookup?q=3165140371711");
     expect(r.data.exact).toBe(true);

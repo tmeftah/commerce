@@ -185,16 +185,23 @@ const lookupRoutes = new Hono<AppEnv>().get("/", requirePerm(PP.view, "sales.doc
     : [];
   const exact = rows.length > 0;
   if (!exact) {
-    const words = normalizeSearch(q).split(" ").filter(Boolean);
+    const text = normalizeSearch(q).replace(/[%_]/g, "").trim();
+    const words = text.split(" ").filter(Boolean);
+    // "vis": the screws (name or reference starting with it) before the "haute visibilité" vests
+    const spaced = sql`' ' || replace(${variants.search}, '-', ' ')`;
+    const rank = sql`case
+      when ${variants.sku} like ${text + "%"} or ${products.name} like ${text + "%"} or ${products.name} like ${q.replace(/[%_]/g, "") + "%"} then 0
+      when ${words.length ? and(...words.map((w) => sql`${spaced} like ${"% " + w.replace(/-/g, " ") + "%"}`)) : sql`1`} then 1
+      else 2 end`;
     rows = base
       .where(
         and(
           eq(products.isActive, true),
           eq(variants.isActive, true),
-          ...words.map((w) => sql`${variants.search} like ${"%" + w.replace(/[%_]/g, "") + "%"}`),
+          ...words.map((w) => sql`${variants.search} like ${"%" + w + "%"}`),
         ),
       )
-      .orderBy(asc(products.name), asc(variants.position))
+      .orderBy(rank, asc(products.name), asc(variants.position))
       .limit(limit)
       .all();
   }

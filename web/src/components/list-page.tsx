@@ -6,6 +6,7 @@ import { api, type Paged } from "@/lib/api";
 import { useHotkey } from "@/lib/hotkeys";
 import { cn, useDebounced } from "@/lib/utils";
 import { DataTable, type Column } from "./data-table";
+import { LoadError, loadFailed } from "./load-error";
 import { Button } from "./ui/button";
 import { Kbd } from "./ui/kbd";
 import { EmptyState, PageHeader } from "./ui/misc";
@@ -97,6 +98,7 @@ export function ListPage<T>({
 }) {
   const search = useRef<HTMLInputElement>(null);
   const { active, setActive } = list;
+  const failed = loadFailed(list.query);
   const pages = Math.max(1, Math.ceil(list.total / list.pageSize));
 
   useHotkey("/", () => search.current?.focus());
@@ -151,7 +153,13 @@ export function ListPage<T>({
         {filters}
         <div className="ml-auto flex items-center gap-1 text-[12px] text-fg-muted tnum">
           {list.query.isFetching && <span className="mr-2 size-1.5 animate-pulse rounded-full bg-fg-subtle" />}
-          {list.total} élément{list.total > 1 ? "s" : ""}
+          {list.query.isError && !failed && (
+            <span role="alert" className="mr-2 flex items-center gap-2">
+              Actualisation impossible
+              <Button size="sm" loading={list.query.isFetching} onClick={() => void list.query.refetch()}>Réessayer</Button>
+            </span>
+          )}
+          {!failed && <>{list.total} élément{list.total > 1 ? "s" : ""}</>}
           {pages > 1 && (
             <>
               <span className="mx-2 text-fg-subtle">·</span>
@@ -177,11 +185,11 @@ export function ListPage<T>({
           onActiveChange={setActive}
           selected={selected}
           onToggleSelect={onToggleSelect}
-          empty={
+          empty={failed ? <LoadError query={list.query} /> : (
             <EmptyState icon={emptyIcon} title={list.q ? "Aucun résultat" : emptyText ?? "Rien pour l'instant"}>
               {list.q ? `Aucun élément ne correspond à « ${list.q} ».` : onCreate ? <>Appuyez sur <Kbd>n</Kbd> pour créer le premier.</> : null}
             </EmptyState>
-          }
+          )}
         />
       </div>
       {footer}
