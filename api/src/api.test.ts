@@ -140,6 +140,94 @@ describe("price lists", () => {
     await admin.put(`/products/items/${hammer.productId}`, product);
   });
 
+  it("marks the lines sold at a promotional price, from the quote to the invoice", async () => {
+    const hammer = await variantId("MART-500");
+    const product = (await admin.get(`/products/items/${hammer.productId}`)).data;
+    const list = (await admin.post("/products/price-lists", { name: "Vitrine promo", code: "VPROMO", basis: "manual" })).data.id;
+    const row = { priceListId: list, variantSku: null, minQty: 0, validFrom: null, validTo: null };
+    const saved = await admin.put(`/products/items/${hammer.productId}`, {
+      ...product, prices: [...product.prices, { ...row, price: 529_000 }, { ...row, price: 479_000, validFrom: "2026-06-01", validTo: "2026-06-30" }],
+    });
+    expect(saved.status, JSON.stringify(saved.data)).toBe(200);
+    const day = "2026-06-15";
+    const lookup = async (date: string) => (await admin.get(`/products/lookup?q=MART-500&priceListId=${list}&date=${date}`)).data.items[0];
+    expect(await lookup(day)).toMatchObject({ priceHt: 479_000, regularHt: 529_000 });
+    const customer = (await admin.post("/sales/customers", { name: "Client promotion", code: "CPROMO", discountBp: 0 })).data.id;
+    const line = (o = {}) => ({ variantId: hammer.variantId, quantity: 1000, unitPrice: 479_000, discountBp: 0, taxBp: 1900, fodec: true, ...o });
+    const quote = (o = {}, lines = [line()], who = admin) => who.post("/sales/documents", { type: "quote", customerId: customer, priceListId: list, date: day, lines, ...o });
+
+    const res = await quote({}, [line(), line({ unitPrice: 470_000 }), line({ unitPrice: 529_000 })]);
+    expect(res.status, JSON.stringify(res.data)).toBe(201);
+    expect(res.data.lines.map((l: any) => l.regularPrice)).toEqual([529_000, null, null]); // the others were typed by hand
+    // the date of the document counts, not today
+    expect((await quote({ date: "2026-01-15" })).data.lines[0].regularPrice).toBeNull();
+    expect(await lookup("2026-01-15")).toMatchObject({ priceHt: 529_000, regularHt: null });
+    // price set by the server for a user who can't change prices
+    const roles = (await admin.get("/core/roles")).data;
+    const role = (roles.items ?? roles).find((r: any) => r.name === "Commercial");
+    expect((await admin.post("/core/users", { username: "vendeur", name: "Vendeur", roleIds: [role.id], password: "vendeur-pass-1" })).status).toBe(201);
+    const commercial = await session("vendeur", "vendeur-pass-1");
+    expect((await quote({}, [line({ unitPrice: 1 })], commercial)).data.lines[0]).toMatchObject({ unitPrice: 479_000, regularPrice: 529_000 });
+
+    // the mark follows the document, even when the promotion is over at its date
+    const convert = async (id: number, type: string) => {
+      expect((await admin.post(`/sales/documents/${id}/validate`)).status).toBe(200);
+      return (await admin.post("/sales/documents/convert", { type, sourceIds: [id], date: "2030-01-15" })).data;
+    };
+    const order = await convert(res.data.id, "order");
+    expect(order.lines.map((l: any) => l.regularPrice)).toEqual([529_000, null, null]);
+    const [first] = order.lines;
+    const put = await admin.put(`/sales/documents/${order.id}`, { ...order, lines: [{ ...first, unitPrice: 460_000 }] });
+    expect(put.status, JSON.stringify(put.data)).toBe(200);
+    expect(put.data.lines[0].regularPrice).toBeNull();
+    await admin.put(`/products/items/${hammer.productId}`, product);
+  });
+
+  it("does not call a new tariff, a higher price or a quantity price a promotion", async () => {
+    const hammer = await variantId("MART-500");
+    const product = (await admin.get(`/products/items/${hammer.productId}`)).data;
+    const list = (await admin.post("/products/price-lists", { name: "Tarif", code: "TARIF", basis: "manual" })).data.id;
+    const derived = (await admin.post("/products/price-lists", { name: "Tarif -10 %", code: "TARIF10", basis: "list", baseListId: list, adjustmentBp: -1_000, floorAtCost: false })).data.id;
+    const at = async (date: string, qty = 1000, priceListId = list) => {
+      const { ht, regularHt } = (await admin.post("/products/prices/resolve", { priceListId, date, items: [{ variantId: hammer.variantId, qty }] })).data[0];
+      return [ht, regularHt];
+    };
+    const row = (o: object) => ({ priceListId: list, variantSku: null, minQty: 0, validFrom: null, validTo: null, ...o });
+    const res = await admin.put(`/products/items/${hammer.productId}`, {
+      ...product,
+      prices: [
+        ...product.prices, row({ price: 100_000 }), row({ price: 60_000, minQty: 10_000 }),
+        row({ price: 80_000, validFrom: "2026-06-01", validTo: "2026-06-30" }),
+        row({ price: 120_000, validFrom: "2026-08-01", validTo: "2026-08-31" }),
+        row({ price: 90_000, validFrom: "2026-10-01" }),
+      ],
+    });
+    expect(res.status, JSON.stringify(res.data)).toBe(200);
+    expect(await at("2026-06-15")).toEqual([80_000, 100_000]);
+    expect(await at("2026-06-15", 1000, derived)).toEqual([72_000, 90_000]); // through the base list
+    expect(await at("2026-06-15", 10_000)).toEqual([60_000, null]);
+    expect(await at("2026-08-15")).toEqual([120_000, null]);
+    expect(await at("2026-10-15")).toEqual([90_000, null]);
+
+    // the product list: promotions running today, in the list on screen
+    const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+    const promoted = async (priceListId: number) => (await admin.get(`/products/items?promo=true&priceListId=${priceListId}`)).data;
+    const save = (...prices: object[]) => admin.put(`/products/items/${hammer.productId}`, { ...product, prices: [...product.prices, row({ price: 100_000 }), ...prices] });
+    expect((await save(row({ price: 80_000, validFrom: day(-3), validTo: day(3) }))).status).toBe(200);
+    for (const [id, regularHt] of [[list, 100_000], [derived, 90_000]]) {
+      const found = await promoted(id);
+      expect(found.total).toBe(1);
+      expect(found.items[0]).toMatchObject({ id: hammer.productId, promo: { regularHt, until: day(3), minQty: 0, someVariants: false } });
+    }
+    const all = (await admin.get(`/products/items?priceListId=${list}&pageSize=100`)).data.items;
+    expect(all.filter((r: any) => r.promo).map((r: any) => r.id)).toEqual([hammer.productId]);
+    await save(row({ price: 80_000, minQty: 10_000, validFrom: day(-3), validTo: day(3) }));
+    expect((await promoted(list)).items[0].promo.minQty).toBe(10_000);
+    await save(row({ price: 80_000, validFrom: day(-9), validTo: day(-3) }), row({ price: 70_000, validFrom: day(3), validTo: day(9) }));
+    expect((await promoted(list)).total).toBe(0); // over, or not started
+    await admin.put(`/products/items/${hammer.productId}`, product);
+  });
+
   it("leaves prices typed by hand alone, even below the floor", async () => {
     const list = await admin.post("/products/price-lists", { name: "Négocié", code: "NEGO", basis: "list", baseListId: await detail(), adjustmentBp: 0 });
     const hammer = await variantId("MART-500");
@@ -265,8 +353,8 @@ describe("permissions", () => {
     expect(res.status).toBe(200);
     const one = async (v: number, q: number) => (await admin.get(`/products/variants/${v}/price?priceListId=${gros}&qty=${q}`)).data.ht;
     expect(res.data).toEqual([
-      { variantId: drill.variantId, qty: 1_000, ht: await one(drill.variantId, 1_000) },
-      { variantId: hammer.variantId, qty: 5_000, ht: await one(hammer.variantId, 5_000) },
+      { variantId: drill.variantId, qty: 1_000, regularHt: null, ht: await one(drill.variantId, 1_000) },
+      { variantId: hammer.variantId, qty: 5_000, regularHt: null, ht: await one(hammer.variantId, 5_000) },
     ]);
     // the wholesale list (cost + 25 %) differs from the retail one
     expect(res.data[0].ht).not.toBe((await admin.get(`/products/variants/${drill.variantId}/price?qty=1000`)).data.ht);

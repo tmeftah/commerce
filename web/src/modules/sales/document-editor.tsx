@@ -223,6 +223,33 @@ function Editor() {
   const lossCount = belowCost.filter(Boolean).length;
   const lossTotal = belowCost.reduce((s, b) => s + (b?.loss ?? 0), 0);
 
+  /* ─────────── promotions ─────────── */
+
+  // Same rule as the server when saving: the line has the promotional price of the list, at its quantity and date.
+  const promoItems = useMemo(
+    () => v.lines.filter((l) => l.variantId && !l.sourceLineId && l.quantity > 0).map((l) => ({ variantId: l.variantId!, qty: l.quantity })),
+    [v.lines],
+  );
+  const promoKey = (variantId: number, qty: number) => `${variantId}:${qty}`;
+  const promos = useQuery({
+    queryKey: ["/products/prices/resolve", effectivePriceList, v.date, promoItems.map((i) => promoKey(i.variantId, i.qty)).join(",")],
+    queryFn: async () => {
+      const r = await api.post<{ variantId: number; qty: number; ht: number | null; regularHt: number | null }[]>("/products/prices/resolve", {
+        priceListId: effectivePriceList, date: v.date, items: promoItems,
+      });
+      return new Map(r.map((p) => [promoKey(p.variantId, p.qty), p]));
+    },
+    enabled: editable && !!effectivePriceList && !!v.date && promoItems.length > 0,
+    placeholderData: (prev) => prev,
+    staleTime: 60_000,
+  });
+  /** The usual price of a line sold at a promotional price, or null. */
+  const regularPriceOf = (l: Line): number | null => {
+    if (!editable || l.sourceLineId || !l.variantId) return l.regularPrice ?? null;
+    const p = promos.data?.get(promoKey(l.variantId, l.quantity));
+    return p && p.ht === l.unitPrice ? p.regularHt : null;
+  };
+
   /* ─────────── persistence ─────────── */
 
   const payload = (lines: Line[]) => ({
@@ -567,6 +594,12 @@ function Editor() {
                   const ro = !editable;
                   const priceRo = ro || (!canOverride && !!l.variantId);
                   const bc = belowCost[i];
+                  const regular = regularPriceOf(l);
+                  const promo = regular != null && (
+                    <span className="shrink-0" title={`Prix en promotion · prix habituel ${formatAmount(regular)} HT`}>
+                      <Badge tone="promo">Promo</Badge>
+                    </span>
+                  );
                   const warn = bc && (
                     <span
                       className="shrink-0 text-warn"
@@ -596,7 +629,7 @@ function Editor() {
                       <td className="px-2 py-1.5">
                         {ro ? (
                           <div>
-                            {l.description}
+                            <div className="flex items-center gap-2">{l.description}{promo}</div>
                             {transformedInto(l).length > 0 && (
                               <div className="mt-0.5 text-[11px] text-fg-subtle">
                                 {transformedInto(l).map(([tt, q]) => `${formatQty(q)} en ${DOCUMENT_LABELS[tt as DocumentType].one.toLowerCase()}`).join(" · ")}
@@ -604,7 +637,10 @@ function Editor() {
                             )}
                           </div>
                         ) : (
-                          <input className="h-7 w-full rounded border border-transparent bg-transparent px-1.5 outline-none hover:border-border focus:border-fg/50 focus:bg-panel" value={l.description} onChange={(e) => patchLine(l.key, { description: e.target.value })} />
+                          <div className="flex items-center gap-2">
+                            <input className="h-7 w-full min-w-0 flex-1 rounded border border-transparent bg-transparent px-1.5 outline-none hover:border-border focus:border-fg/50 focus:bg-panel" value={l.description} onChange={(e) => patchLine(l.key, { description: e.target.value })} />
+                            {promo}
+                          </div>
                         )}
                       </td>
                       <td className="px-1 py-1.5">
@@ -627,7 +663,7 @@ function Editor() {
                         {priceRo ? (
                           <div className="flex items-center justify-end gap-1 px-1.5 tnum">{warn}{formatAmount(l.unitPrice)}</div>
                         ) : (
-                          <div className="flex items-center gap-1">{warn}<AmountInput className="h-7 min-w-0 flex-1" value={l.unitPrice} onValue={(n) => patchLine(l.key, { unitPrice: n ?? 0 })} /></div>
+                          <div className="flex items-center gap-1">{warn}<AmountInput className="h-7 min-w-0 flex-1" value={l.unitPrice} onValue={(n) => patchLine(l.key, { unitPrice: n ?? 0, ...((n ?? 0) !== l.unitPrice ? { regularPrice: null } : {}) })} /></div>
                         )}
                       </td>
                       <td className="px-1 py-1.5">
@@ -654,7 +690,7 @@ function Editor() {
               </tbody>
             </table>
             {editable ? (
-              <LineSearch priceListId={effectivePriceList} params={{ warehouseId: (v.ext.stock as { warehouseId?: number } | undefined)?.warehouseId }} onPick={addItem} onFree={addFree} />
+              <LineSearch priceListId={effectivePriceList} params={{ date: v.date, warehouseId: (v.ext.stock as { warehouseId?: number } | undefined)?.warehouseId }} onPick={addItem} onFree={addFree} />
             ) : !v.lines.length ? (
               <div className="py-8 text-center text-fg-subtle">Aucune ligne</div>
             ) : null}

@@ -1,13 +1,14 @@
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
-export function Badge({ children, tone = "neutral", className }: { children: ReactNode; tone?: "neutral" | "ok" | "warn" | "danger" | "solid"; className?: string }) {
+export function Badge({ children, tone = "neutral", className }: { children: ReactNode; tone?: "neutral" | "ok" | "warn" | "danger" | "solid" | "promo"; className?: string }) {
   const tones = {
     neutral: "bg-subtle text-fg-muted border-border",
     ok: "bg-ok/8 text-ok border-ok/20",
     warn: "bg-warn/10 text-warn border-warn/25",
     danger: "bg-danger/8 text-danger border-danger/20",
     solid: "bg-accent text-accent-fg border-transparent",
+    promo: "bg-promo/8 text-promo border-promo/30",
   };
   return <span className={cn("inline-flex h-[20px] items-center gap-1 whitespace-nowrap rounded-[5px] border px-1.5 text-[11px] font-medium", tones[tone], className)}>{children}</span>;
 }

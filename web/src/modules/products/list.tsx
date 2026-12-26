@@ -1,7 +1,8 @@
 import { useVisitState } from "@/lib/history";
 import { useNavigate } from "react-router";
 import { Box, FileUp } from "lucide-react";
-import { formatAmount, formatRate } from "@app/shared";
+import { formatAmount, formatQty, formatRate } from "@app/shared";
+import { formatDate } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import { ListPage, useServerList } from "@/components/list-page";
 import { Button } from "@/components/ui/button";
@@ -25,6 +26,8 @@ interface Row {
   supplierCount: number;
   priceHt: number | null;
   priceTtc: number | null;
+  /** On promotion today in the list shown: the usual price, the last day, and what it is limited to. */
+  promo: { regularHt: number; regularTtc: number; until: string; minQty: number; someVariants: boolean } | null;
   cost?: number | null;
 }
 
@@ -35,9 +38,17 @@ export function ProductsPage() {
   const [categoryId, setCategoryId] = useVisitState<number | null>("category", null);
   const [active, setActive] = useVisitState("active", "true");
   const [priceListId, setPriceListId] = useVisitState<number | null>("priceList", null);
-  const list = useServerList<Row>("/products/items", { categoryId, active, priceListId });
+  const list = useServerList<Row>("/products/items", { categoryId, active: active === "promo" ? "true" : active, promo: active === "promo" ? "true" : undefined, priceListId });
   const showCost = can("products.costs.view");
   const pl = opts.data?.priceLists.find((p) => p.id === priceListId) ?? opts.data?.priceLists[0];
+
+  const promoTitle = (p: NonNullable<Row["promo"]>) =>
+    [
+      `En promotion jusqu'au ${formatDate(p.until)}`,
+      `prix habituel ${pl?.pricesIncludeTax ? `${formatAmount(p.regularTtc)} TTC` : `${formatAmount(p.regularHt)} HT`}`,
+      p.minQty > 0 && `à partir de ${formatQty(p.minQty)}`,
+      p.someVariants && "certaines variantes seulement",
+    ].filter(Boolean).join(" · ");
 
   return (
     <ListPage
@@ -61,8 +72,9 @@ export function ProductsPage() {
             placeholder="Toutes catégories"
             options={(opts.data?.categories ?? []).map((c) => ({ value: c.id, label: categoryPath(opts.data!.categories, c.id) }))}
           />
-          <Select className="w-[130px]" value={active} onChange={(e) => setActive(e.target.value)}>
+          <Select className="w-[140px]" value={active} onChange={(e) => setActive(e.target.value)}>
             <option value="true">Actifs</option>
+            <option value="promo">En promotion</option>
             <option value="false">Archivés</option>
             <option value="all">Tous</option>
           </Select>
@@ -79,6 +91,7 @@ export function ProductsPage() {
           cell: (r) => (
             <span className="flex items-center gap-2">
               <span className="font-medium">{r.name}</span>
+              {r.promo && <span className="shrink-0" title={promoTitle(r.promo)}><Badge tone="promo">Promo</Badge></span>}
               {r.hasVariants && <Badge>{r.variantCount} variantes</Badge>}
               {r.type === "service" && <Badge>Service</Badge>}
               {!r.isActive && <Badge tone="warn">Archivé</Badge>}

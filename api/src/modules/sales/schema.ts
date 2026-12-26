@@ -97,6 +97,8 @@ export const salesDocumentLines = sqliteTable(
     unit: text("unit"),
     quantity: integer("quantity").notNull(), // thousandths
     unitPrice: integer("unit_price").notNull(), // millimes HT
+    /** Set when the unit price is a promotion: the usual price it replaces (millimes HT). */
+    regularPrice: integer("regular_price"),
     discountBp: integer("discount_bp").notNull().default(0),
     taxBp: integer("tax_bp").notNull().default(0),
     fodec: bool("fodec").notNull().default(false),

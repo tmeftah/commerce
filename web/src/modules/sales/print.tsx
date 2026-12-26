@@ -95,7 +95,10 @@ export function PrintDocument() {
             {d.lines.map((l) => (
               <tr key={l.id} className="border-b border-neutral-200 align-top">
                 <td className="py-1.5 pr-2 font-mono text-[9.5px]">{l.sku}</td>
-                <td className="py-1.5 pr-2">{l.description}</td>
+                <td className="py-1.5 pr-2">
+                  {l.description}
+                  {l.regularPrice != null && <div className="text-[9px] text-neutral-600">Promotion : au lieu de {formatAmount(l.regularPrice)} HT</div>}
+                </td>
                 <td className="py-1.5 pr-2 text-right tnum whitespace-nowrap">{formatQty(l.quantity)} {l.unit}</td>
                 <td className="py-1.5 pr-2 text-right tnum">{formatAmount(l.unitPrice)}</td>
                 <td className="py-1.5 pr-2 text-right tnum">{l.discountBp ? formatRate(l.discountBp) : ""}</td>

@@ -8,12 +8,12 @@ import { db } from "../../db/client";
 import { nextCode } from "../../lib/codes";
 import { crud } from "../../lib/crud";
 import { conflict, fromSqliteError, notFound } from "../../lib/errors";
-import { body, idParam, pageQuery, paged, zInt, zOptId, zOptStr, zStr } from "../../lib/http";
+import { body, idParam, pageQuery, paged, zDate, zInt, zOptId, zOptStr, zStr } from "../../lib/http";
 import type { ApiModule, AppEnv } from "../types";
 import {
   attributeValues, attributes, barcodes, brands, categories, priceLists, products, suppliers, taxRates, units, variants,
 } from "./schema";
-import { bestCost, defaultPriceListId, loadProduct, resolvePrice, saveProduct, searchWords, unitCosts, variantUsage } from "./service";
+import { bestCost, currentPromotions, defaultPriceListId, loadProduct, resolvePrice, saveProduct, searchWords, unitCosts, variantUsage } from "./service";
 import { importInput, productInput, resolvePricesInput, unitCostsInput } from "./validation";
 import { getImportJob, jobView, startImportJob } from "./import";
 import { seedProducts, seedProductsDemo } from "./seed";
@@ -39,7 +39,10 @@ const itemsRoutes = new Hono<AppEnv>()
     const p = pageQuery(c);
     const qs = c.req.query();
     const categoryId = Number(qs.categoryId) || null;
+    const listId = Number(qs.priceListId) || defaultPriceListId();
+    const onPromo = qs.promo === "true" ? [...(listId ? currentPromotions(listId) : new Map<number, unknown>()).keys()] : null;
     const where = and(
+      onPromo ? sql`${products.id} in (select value from json_each(${JSON.stringify(onPromo)}))` : undefined,
       searchWords(products.search, p.q),
       qs.active === "all" ? undefined : eq(products.isActive, qs.active !== "false"),
       categoryId
@@ -72,14 +75,15 @@ const itemsRoutes = new Hono<AppEnv>()
       .offset(p.offset)
       .all();
     const total = db.select({ n: count() }).from(products).where(where).get()!.n;
-    const listId = Number(qs.priceListId) || defaultPriceListId();
     const costs = can(user, PP.costs);
+    const promos = listId ? currentPromotions(listId, rows.map((r) => r.id)) : null;
     const items = rows.map((r) => {
       const price = listId && r.defaultVariantId ? resolvePrice(r.defaultVariantId, listId) : null;
       return {
         ...r,
         priceHt: price?.ht ?? null,
         priceTtc: price?.ttc ?? null,
+        promo: promos?.get(r.id) ?? null,
         cost: costs && r.defaultVariantId ? bestCost(r.defaultVariantId, r.id) : undefined,
       };
     });
@@ -155,6 +159,7 @@ const lookupRoutes = new Hono<AppEnv>().get("/", requirePerm(PP.view, "sales.doc
   const limit = Math.min(50, Number(c.req.query("limit")) || 15);
   const priceListId = Number(c.req.query("priceListId")) || defaultPriceListId();
   const qty = Number(c.req.query("qty")) || 1000;
+  const date = zDate.safeParse(c.req.query("date")).data; // the document's date; default today
   const base = db
     .select({
       variantId: variants.id, productId: products.id, sku: variants.sku, productName: products.name, variantName: variants.name,
@@ -196,7 +201,7 @@ const lookupRoutes = new Hono<AppEnv>().get("/", requirePerm(PP.view, "sales.doc
   // other modules may add fields per variant (e.g. stock levels)
   const extra = runHook("products.lookup", rows.map((r) => r.variantId), { query: c.req.query(), user: c.get("user") });
   const items = rows.map((r) => {
-    const price = priceListId ? resolvePrice(r.variantId, priceListId, qty) : null;
+    const price = priceListId ? resolvePrice(r.variantId, priceListId, qty, date) : null;
     return {
       ...Object.assign({}, ...extra.map((m) => m.get(r.variantId) ?? {})),
       ...r,
@@ -204,6 +209,7 @@ const lookupRoutes = new Hono<AppEnv>().get("/", requirePerm(PP.view, "sales.doc
       taxBp: r.taxBp ?? 0,
       priceHt: price?.ht ?? null,
       priceTtc: price?.ttc ?? null,
+      regularHt: price?.regularHt ?? null,
     };
   });
   return c.json({ items, exact, priceListId });
@@ -435,7 +441,10 @@ export const productsModule: ApiModule = {
       /** Prices of several lines at once, e.g. to re-price a document when its price list changes. */
       .post("/prices/resolve", requirePerm(PP.view, "sales.documents.create"), async (c) => {
         const input = await body(c, resolvePricesInput);
-        return c.json(input.items.map((it) => ({ ...it, ht: resolvePrice(it.variantId, input.priceListId, it.qty, input.date ?? undefined)?.ht ?? null })));
+        return c.json(input.items.map((it) => {
+          const p = resolvePrice(it.variantId, input.priceListId, it.qty, input.date ?? undefined);
+          return { ...it, ht: p?.ht ?? null, regularHt: p?.regularHt ?? null };
+        }));
       })
       /** Cost price of several articles (CMP, else supplier price), e.g. to flag sales lines sold below cost. */
       .post("/costs", requirePerm(PP.costs), async (c) => {

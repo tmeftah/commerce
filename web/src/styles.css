@@ -27,6 +27,7 @@
   --color-ok: var(--ok);
   --color-warn: var(--warn);
   --color-danger: var(--danger);
+  --color-promo: var(--promo);
 
   --radius-sm: 4px;
   --radius-md: 6px;
@@ -63,6 +64,7 @@
   --ok: #2f8a5b;
   --warn: #b7791f;
   --danger: #c2410c;
+  --promo: #6d4fc4;
   color-scheme: light;
 }
 
@@ -83,6 +85,7 @@
   --ok: #4ade80;
   --warn: #fbbf24;
   --danger: #fb7c4c;
+  --promo: #b3a0f5;
   color-scheme: dark;
 }
 

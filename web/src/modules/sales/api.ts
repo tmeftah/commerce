@@ -39,6 +39,8 @@ export interface DocLine {
   unit: string | null;
   quantity: number;
   unitPrice: number;
+  /** The unit price is a promotion: the usual price it replaces (set by the server). */
+  regularPrice?: number | null;
   discountBp: number;
   taxBp: number;
   fodec: boolean;

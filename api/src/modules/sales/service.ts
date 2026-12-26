@@ -86,6 +86,7 @@ export function writeDocument(tx: Tx, input: DocumentInput, userId: number, opts
   const lines = input.lines.map((l, i) => {
     let { description, sku, unit, taxBp, fodec, unitPrice, discountBp } = l;
     let productId: number | null = null;
+    let regularPrice: number | null = null;
     const src = l.sourceLineId
       ? tx.select().from(salesDocumentLines).where(eq(salesDocumentLines.id, l.sourceLineId)).get()
       : undefined;
@@ -120,19 +121,23 @@ export function writeDocument(tx: Tx, input: DocumentInput, userId: number, opts
       sku = v.sku;
       unit = v.unit ?? unit;
       description ||= v.hasVariants && v.variantName ? `${v.name} — ${v.variantName}` : v.name;
+      const p = priceListId ? resolvePrice(l.variantId, priceListId, l.quantity, input.date, tx) : null;
       if (!opts.canOverridePrices) {
         // price & tax come from the catalogue, discount from the customer's terms
-        const p = priceListId ? resolvePrice(l.variantId, priceListId, l.quantity, input.date, tx) : null;
         unitPrice = p?.ht ?? 0;
         taxBp = v.taxBp ?? 0;
         fodec = v.fodec;
         discountBp = customer.discountBp;
       }
+      // a price typed by hand is no longer the promotion
+      if (p && unitPrice === p.ht) regularPrice = p.regularHt ?? null;
     }
+    // a transformed line stays marked as on its source, even once the promotion is over
+    if (src) regularPrice = unitPrice === src.unitPrice ? src.regularPrice : null;
     if (customer.vatExempt) taxBp = 0;
     return {
       position: i, sourceLineId: l.sourceLineId ?? null, productId, variantId: (src && !opts.canOverridePrices ? src.variantId : l.variantId) ?? null, sku: sku ?? null, description: description || "—", unit: unit ?? null,
-      quantity: l.quantity, unitPrice, discountBp, taxBp, fodec,
+      quantity: l.quantity, unitPrice, regularPrice, discountBp, taxBp, fodec,
     };
   });
 

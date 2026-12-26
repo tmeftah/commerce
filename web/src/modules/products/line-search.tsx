@@ -5,6 +5,7 @@ import { formatAmount, formatQty } from "@app/shared";
 import { api } from "@/lib/api";
 import { cn, useDebounced } from "@/lib/utils";
 import { Kbd } from "@/components/ui/kbd";
+import { Badge } from "@/components/ui/misc";
 
 export interface LookupItem {
   variantId: number;
@@ -16,6 +17,8 @@ export interface LookupItem {
   taxBp: number;
   fodec: boolean;
   priceHt: number | null;
+  /** The sale price is a promotion: the usual price it replaces. */
+  regularHt?: number | null;
   type: string;
   /** Added by the stock module when enabled (null for services). */
   stock?: { warehouseId: number; onHand: number; available: number } | null;
@@ -36,7 +39,7 @@ export function LineSearch({
   onPick,
   onFree,
   showPrice = true,
-  priceOf = (i) => i.priceHt,
+  priceOf: customPrice,
   hintOf,
   placeholder = "Ajouter un article : nom, référence ou code-barres…   (3*ref pour la quantité)",
 }: {
@@ -53,6 +56,7 @@ export function LineSearch({
   hintOf?: (i: LookupItem) => string | null | undefined;
   placeholder?: string;
 }) {
+  const priceOf = customPrice ?? ((i: LookupItem) => i.priceHt);
   const [q, setQ] = useState("");
   const [active, setActive] = useState(0);
   const [open, setOpen] = useState(false);
@@ -137,6 +141,7 @@ export function LineSearch({
               <span className="ml-auto flex shrink-0 items-center gap-4">
                 {hintOf && <span className="max-w-[140px] truncate font-mono text-[11px] text-fg-subtle">{hintOf(i)}</span>}
                 {i.stock !== undefined && <StockHint stock={i.stock} unit={i.unit} />}
+                {showPrice && !customPrice && i.regularHt != null && <Badge tone="promo">Promo</Badge>}
                 {showPrice && <span className="w-[110px] text-right tnum">{priceOf(i) != null ? `${formatAmount(priceOf(i)!)} HT` : <span className="text-fg-subtle">sans prix</span>}</span>}
               </span>
               <CornerDownLeft size={13} className={cn("shrink-0 text-fg-subtle", k !== active && "invisible")} />

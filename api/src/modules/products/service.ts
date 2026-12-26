@@ -25,6 +25,11 @@ export interface ResolvedPrice {
   source: "explicit" | "list" | "cost";
   /** The calculated price was raised to the list's floor (cost price + minimum margin). */
   floored?: boolean;
+  /** The price is a promotion: the usual HT price it replaces. */
+  regularHt?: number;
+  regularTtc?: number;
+  /** Last day of the promotion. */
+  promoUntil?: string;
 }
 
 /** TVA rate of a product and its effective HT → TTC multiplier (see effectiveTaxBp). */
@@ -77,15 +82,64 @@ export function unitCosts(variantIds: number[], tx: Tx = db): Map<number, UnitCo
  * Resolves the unit price of a variant in a price list for a quantity at a date.
  * Explicit prices win (variant-specific over product-wide, highest qty break that applies, promotion over usual price);
  * otherwise falls back to the list's basis (another list or the purchase cost) with its adjustment.
+ *
+ * A promotion is a price with an end date that is lower than the usual one, directly or through the
+ * base list; `regularHt` then gives the usual price. A price with only a start date is a new tariff.
  */
-export function resolvePrice(
+export function resolvePrice(variantId: number, priceListId: number, qty = 1000, date = today(), tx: Tx = db): ResolvedPrice | null {
+  const found = findPrice(variantId, priceListId, qty, date, tx, true);
+  if (!found) return null;
+  const { until, ...price } = found;
+  const regular = until ? findPrice(variantId, priceListId, qty, date, tx, false) : null;
+  return regular && regular.ht > price.ht ? { ...price, regularHt: regular.ht, regularTtc: regular.ttc, promoUntil: until! } : price;
+}
+
+export interface Promotion {
+  regularHt: number;
+  regularTtc: number;
+  until: string;
+  /** The promotion starts at this quantity (thousandths); 0 = from the first unit. */
+  minQty: number;
+  /** Only some variants are on promotion. */
+  someVariants: boolean;
+}
+
+/** Products on promotion today in a price list, among `productIds` or all of them. */
+export function currentPromotions(priceListId: number, productIds?: number[], tx: Tx = db): Map<number, Promotion> {
+  const date = today();
+  const candidates = tx
+    .selectDistinct({ productId: productPrices.productId, minQty: productPrices.minQty })
+    .from(productPrices)
+    .where(
+      and(
+        gte(productPrices.validTo, date),
+        or(isNull(productPrices.validFrom), lte(productPrices.validFrom, date)),
+        productIds ? inArray(productPrices.productId, productIds) : undefined,
+      ),
+    )
+    .orderBy(asc(productPrices.minQty))
+    .all();
+  const out = new Map<number, Promotion>();
+  for (const { productId, minQty } of candidates) {
+    if (out.has(productId)) continue; // the lowest quantity is enough
+    const ids = tx.select({ id: variants.id }).from(variants).where(and(eq(variants.productId, productId), eq(variants.isActive, true))).orderBy(desc(variants.isDefault), asc(variants.position)).all();
+    const promos = ids.map((v) => resolvePrice(v.id, priceListId, Math.max(minQty, 1000), date, tx)).filter((p) => p?.regularHt != null);
+    const p = promos[0];
+    if (p) out.set(productId, { regularHt: p.regularHt!, regularTtc: p.regularTtc!, until: p.promoUntil!, minQty: minQty > 1000 ? minQty : 0, someVariants: promos.length < ids.length });
+  }
+  return out;
+}
+
+/** `until` (in the result): the end date of the price used, if it has one. `withTemporary` = false ignores those. */
+function findPrice(
   variantId: number,
   priceListId: number,
-  qty = 1000,
-  date = today(),
-  tx: Tx = db,
+  qty: number,
+  date: string,
+  tx: Tx,
+  withTemporary: boolean,
   depth = 0,
-): ResolvedPrice | null {
+): (ResolvedPrice & { until?: string | null }) | null {
   const v = tx.select({ productId: variants.productId }).from(variants).where(eq(variants.id, variantId)).get();
   const list = tx.select().from(priceLists).where(eq(priceLists.id, priceListId)).get();
   if (!v || !list || depth > 5) return null;
@@ -97,7 +151,7 @@ export function resolvePrice(
   };
 
   const explicit = tx
-    .select({ price: productPrices.price })
+    .select({ price: productPrices.price, validTo: productPrices.validTo })
     .from(productPrices)
     .where(
       and(
@@ -106,7 +160,7 @@ export function resolvePrice(
         or(eq(productPrices.variantId, variantId), isNull(productPrices.variantId)),
         lte(productPrices.minQty, qty),
         or(isNull(productPrices.validFrom), lte(productPrices.validFrom, date)),
-        or(isNull(productPrices.validTo), gte(productPrices.validTo, date)),
+        withTemporary ? or(isNull(productPrices.validTo), gte(productPrices.validTo, date)) : isNull(productPrices.validTo),
       ),
     )
     .orderBy(
@@ -116,14 +170,14 @@ export function resolvePrice(
     )
     .limit(1)
     .get();
-  if (explicit) return make(explicit.price, list.pricesIncludeTax, "explicit");
+  if (explicit) return { ...make(explicit.price, list.pricesIncludeTax, "explicit"), until: explicit.validTo };
 
   const factor = (n: number) => roundHalfUp((n * (BP + list.adjustmentBp)) / BP);
-  let calculated: ResolvedPrice | null = null;
+  let calculated: ReturnType<typeof findPrice> = null;
   if (list.basis === "list" && list.baseListId) {
-    const base = resolvePrice(variantId, list.baseListId, qty, date, tx, depth + 1);
+    const base = findPrice(variantId, list.baseListId, qty, date, tx, withTemporary, depth + 1);
     if (!base) return null;
-    calculated = make(factor(list.pricesIncludeTax ? base.ttc : base.ht), list.pricesIncludeTax, "list");
+    calculated = { ...make(factor(list.pricesIncludeTax ? base.ttc : base.ht), list.pricesIncludeTax, "list"), until: base.until };
   } else if (list.basis === "cost") {
     const cost = bestCost(variantId, v.productId, tx);
     if (cost == null) return null;

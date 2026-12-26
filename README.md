@@ -173,6 +173,17 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
     below cost price × (1 + minimum margin) is raised to that floor (`floored: true` in the
     resolved price). Prices typed by hand are never changed. New lists have the floor on; lists
     that existed before migration `0005` keep it off, so their prices did not change.
+- **Promotions.** A price with an **end date** that is lower than the usual one is a promotion, also
+  through a list based on another. A price with only a start date is a new tariff. `resolvePrice`
+  gives the usual price as `regularHt`.
+  - On every sales document, the line shows a **Promo** badge (the usual price is in its tooltip)
+    and the print adds « Promotion : au lieu de … HT ». The article search shows the badge too.
+  - The product list shows it for promotions running today in the price list on screen, and the
+    « En promotion » filter keeps only those (`currentPromotions`).
+  - The document's date decides, not today's. A price typed by hand removes the mark.
+  - The usual price is stored on the line (`regular_price`, set by the server), so the mark stays
+    after the promotion ends and follows devis → commande → BL → facture → avoir. Lines saved
+    before migration `0007` have no mark.
 - Purchase costs and suppliers are only returned to users with `products.costs.view`.
 - **Cost price (coût de revient)** is the CMP when the stock module knows it, else the preferred
   supplier's net price (`unitCosts`, `POST /api/products/costs`). Selling prices are compared
