@@ -672,6 +672,66 @@ describe("payments", () => {
     expect(bal.paid).toBeGreaterThanOrEqual(total);
   });
 
+  it("takes the timbre out of the withholding base once per invoice, and keeps the base of a customer's certificate", async () => {
+    const s = (await admin.get("/payments/settings")).data;
+    expect(s.withholdingOnStamp).toBe(true);
+    expect((await admin.put("/payments/settings", { ...s, withholdingOnStamp: false })).data.withholdingOnStamp).toBe(false);
+    await admin.put("/payments/settings", s);
+
+    const inv = await invoice(ali, 20);
+    const stamp = async () => (await admin.get(`/payments/open/customer/${ali}`)).data.items.find((d: any) => d.id === inv.id).stamp;
+    expect(await stamp()).toBe(1_000);
+    await pay({ partyId: ali, amount: 100_000, allocations: [{ documentId: inv.id, amount: 100_000 }] });
+    expect(await stamp()).toBe(1_000); // no retenue on that one
+    // settles 1 000.000: base without the timbre 999.000, retenue 9.990
+    const body = { partyId: ali, amount: 990_010, withholdingBase: 999_000, withholdingBp: 100, allocations: [{ documentId: inv.id, amount: 1_000_000 }] };
+    expect((await pay({ ...body, withholdingBase: 0 })).data.error.fields).toHaveProperty("withholdingBase");
+    const p = await pay(body);
+    expect(p.data, JSON.stringify(p.data)).toMatchObject({ withholdingBase: 999_000, withholding: 9_990, unallocated: 0 });
+    expect(await stamp()).toBe(0);
+    await admin.post(`/payments/payments/${p.data.id}/cancel`, { reason: "erreur" });
+    expect(await stamp()).toBe(1_000);
+  });
+
+  it("lists withholdings one by one or grouped, without cancelled payments and bounced cheques", async () => {
+    const f1 = (await admin.get("/payments/parties/supplier?q=F001")).data.items[0].id;
+    const f2 = (await admin.get("/payments/parties/supplier?q=F002")).data.items[0].id;
+    const rs = async (partyId: number, date: string, base: number, bp: number, more = {}) => {
+      const r = await admin.post("/payments/payments", {
+        partyKind: "supplier", direction: "out", partyId, date, method: "transfer", amount: base - (base * bp) / 10_000, withholdingBase: base, withholdingBp: bp, ...more,
+      });
+      expect(r.status, JSON.stringify(r.data)).toBe(201);
+      return r.data.id as number;
+    };
+    await rs(f1, "2025-11-30", 2_000_000, 100);
+    await rs(f1, "2025-12-01", 1_000_000, 1000);
+    await rs(f2, "2025-12-31", 3_000_000, 100, { withholdingRef: "RS-DEC-2" });
+    const cancelled = await rs(f2, "2025-12-15", 5_000_000, 100);
+    expect((await admin.post(`/payments/payments/${cancelled}/cancel`, { reason: "erreur" })).status).toBe(200);
+    const bounced = await rs(f2, "2025-12-16", 7_000_000, 100, { method: "check", instrumentNumber: "990011", bank: "BIAT" });
+    const reject = await admin.post("/payments/instruments", { ids: [bounced], action: "rejected", date: "2025-12-20", reason: "Sans provision" });
+    expect(reject.status, JSON.stringify(reject.data)).toBe(200);
+
+    const list = async (qs: string, kind = "supplier") => (await admin.get(`/payments/withholdings/${kind}?${qs}`)).data;
+    const y2025 = "from=2025-01-01&to=2025-12-31";
+    const all = await list(y2025);
+    expect(all.items.map((i: any) => [i.date, i.withholding])).toEqual([["2025-12-31", 30_000], ["2025-12-01", 100_000], ["2025-11-30", 20_000]]);
+    expect(all.totals).toEqual({ count: 3, base: 6_000_000, withholding: 150_000, net: 5_850_000 });
+    expect(all.years).toEqual(["2026", "2025"]);
+    const groups = async (by: string) => (await list(`${y2025}&groupBy=${by}`)).items.map((g: any) => [g.key, g.count, g.withholding]);
+    expect(await groups("month")).toEqual([["2025-12", 2, 130_000], ["2025-11", 1, 20_000]]);
+    expect(await groups("year")).toEqual([["2025", 3, 150_000]]);
+    expect(await groups("party")).toEqual([[String(f1), 2, 120_000], [String(f2), 1, 30_000]]);
+    expect(await groups("rate")).toEqual([["100", 2, 50_000], ["1000", 1, 100_000]]);
+    // totals cover every page and follow the filters
+    expect(await list(`${y2025}&pageSize=1&page=2`)).toMatchObject({ total: 3, items: [{ date: "2025-12-01" }], totals: { withholding: 150_000 } });
+    expect((await list(`${y2025}&partyId=${f1}&rate=1000`))).toMatchObject({ total: 1, party: { id: f1 }, totals: { withholding: 100_000 } });
+    expect((await list(`${y2025}&q=rs-dec`)).total).toBe(1);
+    // the invoices settled come with the payment
+    expect((await list("from=2026-06-20&to=2026-06-20")).items[0].documents).toMatch(/^\S+$/);
+    expect((await list(y2025, "customer")).total).toBe(0);
+  });
+
   it("blocks sales beyond the credit limit unless allowed", async () => {
     const cust = (await admin.get(`/sales/customers/${ali}`)).data;
     expect((await admin.put(`/sales/customers/${ali}`, { ...cust, creditLimit: 50_000 })).status).toBe(200);

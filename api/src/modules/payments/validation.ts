@@ -51,6 +51,7 @@ export const paymentSettingsInput = z.object({
   prefixes: z.object({ customer_in: prefix, customer_out: prefix, supplier_out: prefix, supplier_in: prefix, deposit: prefix }),
   withholdingThreshold: zInt(),
   withholdingRates: z.array(z.object({ label: z.string().trim().min(1, "Libellé requis.").max(100), bp: zInt().min(1).max(10000) })).max(20),
+  withholdingOnStamp: z.boolean().default(true),
   creditLimitMode: z.enum(["off", "warn", "block"]),
   banks: z.array(z.string().trim().min(1).max(100)).max(20),
 });

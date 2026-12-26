@@ -4,7 +4,7 @@ import { api } from "@/lib/api";
 import { useForm, useSave } from "@/lib/form";
 import { useHotkey } from "@/lib/hotkeys";
 import { Button } from "@/components/ui/button";
-import { AmountInput, Field, Input, RateInput, Select } from "@/components/ui/input";
+import { AmountInput, Checkbox, Field, Input, RateInput, Select } from "@/components/ui/input";
 import { Card, PageHeader } from "@/components/ui/misc";
 import { usePaymentSettings, type PaymentSettings } from "./api";
 
@@ -57,6 +57,14 @@ export function PaymentSettingsPage() {
             <Field label="Proposée sur les règlements fournisseurs à partir de (TTC)" hint="Seuil légal habituel : 1 000 DT. Vérifiez les taux avec votre expert-comptable.">
               <div className="w-[180px]"><AmountInput value={v.withholdingThreshold} onValue={(n) => set("withholdingThreshold", n ?? 0)} suffix="DT" /></div>
             </Field>
+            <div className="mt-4">
+              <Checkbox
+                checked={v.withholdingOnStamp}
+                onChange={(b) => set("withholdingOnStamp", b)}
+                label="Inclure le timbre fiscal dans la base de la retenue"
+                hint="Vaut aussi pour le seuil. Les règlements déjà enregistrés ne changent pas. À décider avec votre expert-comptable."
+              />
+            </div>
             <div className="mt-4 flex flex-col gap-2">
               <span className="text-[12px] font-medium text-fg-muted">Taux proposés (le premier est utilisé par défaut)</span>
               {v.withholdingRates.map((r, i) => (

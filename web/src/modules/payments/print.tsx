@@ -115,6 +115,9 @@ export function PrintPayment() {
             </tr>
           </tbody>
         </table>
+        {p.amount + p.withholding > p.withholdingBase && (
+          <p className="mt-2 text-[9.5px] text-neutral-600">Net servi, y compris {formatAmount(p.amount + p.withholding - p.withholdingBase)} DT de timbre fiscal, non soumis à la retenue.</p>
+        )}
         <p className="mt-4">
           Montant retenu : <span className="font-semibold">{amountToWords(p.withholding)}</span>.
         </p>

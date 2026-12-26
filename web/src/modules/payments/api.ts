@@ -17,6 +17,7 @@ export interface PaymentSettings {
   prefixes: Record<"customer_in" | "customer_out" | "supplier_out" | "supplier_in" | "deposit", string>;
   withholdingThreshold: number;
   withholdingRates: { label: string; bp: number }[];
+  withholdingOnStamp: boolean;
   creditLimitMode: "off" | "warn" | "block";
   banks: string[];
 }
@@ -90,6 +91,8 @@ export interface OpenDocument {
   total: number;
   settled: number;
   remaining: number;
+  /** Timbre fiscal not yet taken out of the base of a retenue. */
+  stamp: number;
 }
 
 export interface BalanceRow {

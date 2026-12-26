@@ -1,4 +1,4 @@
-import { and, count, desc, eq, gte, inArray, like, lte, or, sql, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, gt, gte, inArray, like, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { DOCUMENT_TYPES, NORMAL_DIRECTION, normalizeSearch, PAYMENT_LABELS, type PartyKind } from "@app/shared";
@@ -67,6 +67,67 @@ function listWhere(user: AuthUser, qs: Record<string, string | undefined>, q: st
     qs.unallocated === "1" ? sql`${payments.amount} + ${payments.withholding} > ${allocatedSql}` : undefined,
     ...words.map((w) => or(like(payments.number, `%${w.toUpperCase()}%`), like(payments.instrumentNumber, `%${w}%`), like(payments.reference, `%${w}%`), like(customers.search, `%${w}%`), like(suppliers.search, `%${w}%`))),
   );
+}
+
+/* ───────────────────────────── retenue à la source ───────────────────────────── */
+
+const WITHHOLDING_GROUPS = {
+  month: sql<string>`substr(${payments.date}, 1, 7)`,
+  year: sql<string>`substr(${payments.date}, 1, 4)`,
+  party: sql<number>`coalesce(${payments.customerId}, ${payments.supplierId})`,
+  rate: sql<number>`${payments.withholdingBp}`,
+};
+
+/** Withholdings made (suppliers) or undergone (customers), one by one or summed per month, year, party or rate. */
+function listWithholdings(kind: PartyKind, qs: Record<string, string | undefined>, p: ReturnType<typeof pageQuery>) {
+  const groupBy = qs.groupBy && qs.groupBy in WITHHOLDING_GROUPS ? (qs.groupBy as keyof typeof WITHHOLDING_GROUPS) : null;
+  const partyId = Number(qs.partyId) || null;
+  const partyCol = kind === "customer" ? payments.customerId : payments.supplierId;
+  // a cancelled payment or a bounced cheque withheld nothing
+  const active = and(eq(payments.partyKind, kind), gt(payments.withholding, 0), eq(payments.status, "validated"), ne(payments.instrumentStatus, "rejected"));
+  const where = and(
+    active,
+    qs.from ? gte(payments.date, qs.from) : undefined,
+    qs.to ? lte(payments.date, qs.to) : undefined,
+    partyId ? eq(partyCol, partyId) : undefined,
+    Number(qs.rate) ? eq(payments.withholdingBp, Number(qs.rate)) : undefined,
+    ...normalizeSearch(p.q).split(" ").filter(Boolean).map((w) =>
+      or(like(payments.number, `%${w.toUpperCase()}%`), like(payments.withholdingRef, `%${w}%`), like(customers.search, `%${w}%`), like(suppliers.search, `%${w}%`))),
+  );
+  const sums = {
+    count: count(),
+    base: sql<number>`coalesce(sum(${payments.withholdingBase}), 0)`,
+    withholding: sql<number>`coalesce(sum(${payments.withholding}), 0)`,
+    net: sql<number>`coalesce(sum(${payments.amount}), 0)`,
+  };
+  const party = { partyName, partyCode, matriculeFiscal: sql<string | null>`coalesce(${customers.matriculeFiscal}, ${suppliers.matriculeFiscal})` };
+  const onCustomer = eq(customers.id, payments.customerId);
+  const onSupplier = eq(suppliers.id, payments.supplierId);
+
+  const totals = db.select(sums).from(payments).leftJoin(customers, onCustomer).leftJoin(suppliers, onSupplier).where(where).get()!;
+  const years = db.select({ y: WITHHOLDING_GROUPS.year }).from(payments).where(active).groupBy(WITHHOLDING_GROUPS.year).orderBy(desc(WITHHOLDING_GROUPS.year)).all().map((r) => r.y);
+  const t = kind === "customer" ? customers : suppliers;
+  const selected = partyId ? db.select({ id: t.id, name: t.name }).from(t).where(eq(t.id, partyId)).get() ?? null : null;
+  const common = { groupBy, totals, years, party: selected };
+
+  if (groupBy) {
+    const key = WITHHOLDING_GROUPS[groupBy];
+    const order = groupBy === "party" ? [desc(sums.withholding), partyName] : groupBy === "rate" ? [key] : [desc(key)];
+    const groups = db
+      .select({ key: sql<string>`cast(${key} as text)`, ...sums, ...(groupBy === "party" ? party : {}) })
+      .from(payments).leftJoin(customers, onCustomer).leftJoin(suppliers, onSupplier)
+      .where(where).groupBy(key).orderBy(...order).all();
+    return { ...paged(groups.slice(p.offset, p.offset + p.pageSize), groups.length, p), ...common };
+  }
+  const documents = sql.raw(kind === "customer" ? "sales_documents" : "purchase_documents");
+  const items = db.select({
+    id: payments.id, number: payments.number, date: payments.date, amount: payments.amount, withholdingBase: payments.withholdingBase,
+    withholdingBp: payments.withholdingBp, withholding: payments.withholding, withholdingRef: payments.withholdingRef, ...party,
+    documents: sql<string | null>`(select group_concat(d.number, ', ') from payment_allocations a join ${documents} d on d.id = a.document_id where a.payment_id = ${payments.id})`,
+  })
+    .from(payments).leftJoin(customers, onCustomer).leftJoin(suppliers, onSupplier)
+    .where(where).orderBy(desc(payments.date), desc(payments.id)).limit(p.pageSize).offset(p.offset).all();
+  return { ...paged(items, totals.count, p), ...common };
 }
 
 /* ───────────────────────────── payments ───────────────────────────── */
@@ -253,6 +314,11 @@ export const paymentsModule: ApiModule = {
           { balance: 0, pending: 0, overdue: 0, aging: { current: 0, d30: 0, d60: 0, d90: 0, older: 0 } },
         );
         return c.json({ items: rows, total: rows.length, totals });
+      })
+      .get("/withholdings/:kind", (c) => {
+        const kind = kindParam(c.req.param("kind"));
+        assertKind(c.get("user"), kind, "view");
+        return c.json(listWithholdings(kind, c.req.query(), pageQuery(c)));
       })
       .get("/statement/:kind/:id", (c) => {
         const kind = kindParam(c.req.param("kind"));

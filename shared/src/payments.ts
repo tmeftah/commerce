@@ -86,3 +86,13 @@ export function agingBucket(dueDate: string | null, today: string): AgingKey {
   const days = Math.round((Date.parse(today) - Date.parse(dueDate)) / 86_400_000);
   return AGING_BUCKETS.find((b) => days >= b.min && days <= b.max)!.key;
 }
+
+/**
+ * Base of the retenue à la source proposed for a payment: what it settles, without the timbre
+ * fiscal of the invoices it pays when the company leaves it out. `stamp` is the timbre not yet
+ * taken out by an earlier withholding on that invoice.
+ */
+export function withholdingBase(value: number, docs: { id: number; stamp: number }[], allocated: Record<number, number>, includeStamp: boolean): number {
+  if (includeStamp) return value;
+  return Math.max(0, value - docs.reduce((s, d) => s + ((allocated[d.id] ?? 0) > 0 ? d.stamp : 0), 0));
+}

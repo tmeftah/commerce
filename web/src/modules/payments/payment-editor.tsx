@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Ban, Landmark, Link2, Printer, RotateCcw, ShieldCheck, XCircle } from "lucide-react";
 import {
-  BP, formatAmount, formatRate, INSTRUMENT_METHODS, NORMAL_DIRECTION, PAYMENT_LABELS, PAYMENT_METHOD_LABELS, PAYMENT_METHODS, roundHalfUp,
+  BP, formatAmount, formatRate, INSTRUMENT_METHODS, NORMAL_DIRECTION, PAYMENT_LABELS, PAYMENT_METHOD_LABELS, PAYMENT_METHODS, roundHalfUp, withholdingBase,
   type PartyKind, type PaymentDirection, type PaymentMethod,
 } from "@app/shared";
 import { api, ApiError } from "@/lib/api";
@@ -38,6 +38,8 @@ interface FormState {
   withholding: boolean;
   withholdingBp: number;
   withholdingRef: string;
+  /** Base typed from the customer's certificate; null = calculated. */
+  withholdingBase: number | null;
 }
 
 /* ───────────────────────────── new payment ───────────────────────────── */
@@ -60,7 +62,7 @@ function NewPayment() {
   const form = useForm<FormState>({
     partyId: Number(params.get("partyId")) || null, partyName: "", direction: kind ? (params.get("refund") ? (NORMAL_DIRECTION[kind] === "in" ? "out" : "in") : NORMAL_DIRECTION[kind]) : "in",
     date: todayISO(), method: "cash", value: 0, instrumentNumber: "", bank: "", drawer: "", dueDate: "", reference: "", notes: "",
-    withholding: false, withholdingBp: 0, withholdingRef: "",
+    withholding: false, withholdingBp: 0, withholdingRef: "", withholdingBase: null,
   });
   const { values: v, set, errors } = form;
   const [alloc, setAlloc] = useState<Record<number, number>>({});
@@ -79,7 +81,10 @@ function NewPayment() {
   });
   const docs = useMemo(() => open.data?.items ?? [], [open.data]);
   const normal = !!kind && v.direction === NORMAL_DIRECTION[kind];
-  const withholding = normal && v.withholding ? roundHalfUp((v.value * v.withholdingBp) / BP) : 0;
+  const withStamp = settings.data?.withholdingOnStamp ?? true;
+  const proposedBase = withholdingBase(v.value, docs, alloc, withStamp);
+  const base = v.withholdingBase ?? proposedBase;
+  const withholding = normal && v.withholding ? roundHalfUp((base * v.withholdingBp) / BP) : 0;
   const amount = v.value - withholding;
 
   // coming from an invoice: settle what is left on it, with the retenue when it applies
@@ -89,7 +94,7 @@ function NewPayment() {
     const doc = documentId ? docs.find((d) => d.id === documentId) : null;
     if (!doc) return;
     form.setValues((f) => {
-      const rs = kind === "supplier" && normal && doc.remaining >= settings.data!.withholdingThreshold && settings.data!.withholdingRates.length > 0;
+      const rs = kind === "supplier" && normal && doc.remaining - (settings.data!.withholdingOnStamp ? 0 : doc.stamp) >= settings.data!.withholdingThreshold && settings.data!.withholdingRates.length > 0;
       return { ...f, value: doc.remaining, withholding: rs, withholdingBp: rs ? settings.data!.withholdingRates[0].bp : f.withholdingBp };
     });
     form.setDirty(false);
@@ -107,9 +112,10 @@ function NewPayment() {
         throw new Error("party");
       }
       const allocations = docs.filter((d) => (alloc[d.id] ?? 0) > 0).map((d) => ({ documentId: d.id, amount: alloc[d.id] }));
+      const typedBase = normal && v.withholding && v.withholdingBase != null; // sent even when 0, to be refused
       const body = {
         partyKind: kind, direction: v.direction, partyId: v.partyId, date: v.date, method: v.method, amount,
-        withholdingBase: withholding ? v.value : 0, withholdingBp: withholding ? v.withholdingBp : 0, withholdingRef: v.withholdingRef || null,
+        withholdingBase: withholding ? base : 0, withholdingBp: withholding || typedBase ? v.withholdingBp : 0, withholdingRef: v.withholdingRef || null,
         instrumentNumber: v.instrumentNumber || null, bank: v.bank || null, drawer: v.drawer || null, dueDate: v.dueDate || null,
         reference: v.reference || null, notes: v.notes || null, allocations,
       };
@@ -176,7 +182,7 @@ function NewPayment() {
                 label={v.partyName || party.data?.name}
                 invalid={!!errors.partyId}
                 autoFocus={!v.partyId}
-                onChange={(p) => { form.setValues((f) => ({ ...f, partyId: p.id, partyName: p.name })); setManual(false); }}
+                onChange={(p) => { form.setValues((f) => ({ ...f, partyId: p.id, partyName: p.name, withholdingBase: null })); setManual(false); }}
                 onPicked={() => setTimeout(() => document.getElementById("pay-value")?.focus(), 30)}
               />
               {errors.partyId && <div className="mt-1 text-[11.5px] text-danger">{errors.partyId}</div>}
@@ -240,10 +246,10 @@ function NewPayment() {
                 <div className="flex flex-col gap-3">
                   <Checkbox
                     checked={v.withholding}
-                    onChange={(b) => form.setValues((f) => ({ ...f, withholding: b, withholdingBp: b && !f.withholdingBp ? settings.data!.withholdingRates[0]?.bp ?? 100 : f.withholdingBp }))}
+                    onChange={(b) => form.setValues((f) => ({ ...f, withholding: b, withholdingBase: null, withholdingBp: b && !f.withholdingBp ? settings.data!.withholdingRates[0]?.bp ?? 100 : f.withholdingBp }))}
                     label={kind === "supplier" ? "Retenir à la source" : "Retenue subie (client)"}
                     hint={kind === "supplier"
-                      ? `Proposée à partir de ${formatAmount(settings.data.withholdingThreshold)} DT TTC.`
+                      ? `Proposée à partir de ${formatAmount(settings.data.withholdingThreshold)} DT TTC${withStamp ? "" : ", hors timbre"}.`
                       : "Le client a retenu une part du montant et remis un certificat."}
                   />
                   {v.withholding && (
@@ -256,8 +262,20 @@ function NewPayment() {
                       <Field label="N° certificat">
                         <Input value={v.withholdingRef} onChange={(e) => set("withholdingRef", e.target.value)} />
                       </Field>
+                      {kind === "customer" && (
+                        <div className="col-span-2">
+                          <Field label="Base de la retenue" error={errors.withholdingBase} hint={v.withholdingBase == null ? "Corrigez-la si le certificat du client indique une autre base." : undefined}>
+                            <AmountInput value={base} onValue={(n) => set("withholdingBase", n ?? 0)} invalid={!!errors.withholdingBase} suffix="DT" />
+                          </Field>
+                          {v.withholdingBase != null && v.withholdingBase !== proposedBase && (
+                            <button type="button" className="mt-1 text-[11.5px] text-fg-muted underline-offset-2 hover:text-fg hover:underline" onClick={() => set("withholdingBase", null)}>
+                              Reprendre la base calculée ({formatAmount(proposedBase)})
+                            </button>
+                          )}
+                        </div>
+                      )}
                       <div className="col-span-2 flex flex-col gap-1 rounded-md bg-subtle px-3 py-2 text-[12.5px]">
-                        <div className="flex justify-between text-fg-muted"><span>Base (TTC)</span><span className="tnum">{formatAmount(v.value)}</span></div>
+                        <div className="flex justify-between text-fg-muted"><span>{base === v.value ? "Base (TTC)" : v.withholdingBase == null ? "Base (TTC, hors timbre)" : "Base (certificat)"}</span><span className="tnum">{formatAmount(base)}</span></div>
                         <div className="flex justify-between text-fg-muted"><span>Retenue {formatRate(v.withholdingBp)}</span><span className="tnum">− {formatAmount(withholding)}</span></div>
                         <div className="flex justify-between font-medium"><span>{kind === "supplier" ? "Net à payer" : "Net reçu"}</span><span className="tnum">{formatAmount(amount)}</span></div>
                       </div>

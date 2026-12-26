@@ -18,7 +18,8 @@ import { Checkbox, Select, inputClass } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
 import { Badge, Card, EmptyState, PageHeader, Tabs } from "@/components/ui/misc";
 import { useCatalogOptions } from "./api";
-import { download, FileFormatError, isEmptyRow, readImportFile, toCsv, type Cell, type Sheet } from "./import-file";
+import { download, toCsv } from "@/lib/csv";
+import { FileFormatError, isEmptyRow, readImportFile, type Cell, type Sheet } from "./import-file";
 
 type Step = 1 | 2 | 3 | 4;
 const STEPS = ["Fichier", "Correspondance", "Vérification", "Import"];

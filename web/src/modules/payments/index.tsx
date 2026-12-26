@@ -1,4 +1,4 @@
-import { ArrowDownToLine, ArrowUpFromLine, BadgeDollarSign, FileStack, HandCoins, Scale, ScrollText } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, BadgeDollarSign, FileStack, HandCoins, Percent, Scale, ScrollText } from "lucide-react";
 import type { WebModule } from "../types";
 import { BalancesPage } from "./balances";
 import { PaymentNew, PaymentView } from "./payment-editor";
@@ -8,6 +8,7 @@ import { PrintDeposit, PrintPayment, PrintStatement } from "./print";
 import { PaymentSettingsPage } from "./settings";
 import { AccountLink, CustomerExposure, DocumentListPayment, DocumentPayments } from "./slots";
 import { StatementPage } from "./statement";
+import { WithholdingsPage } from "./withholdings";
 
 const customer = ["payments.customer.view", "payments.customer.edit"];
 const supplier = ["payments.supplier.view", "payments.supplier.edit"];
@@ -22,6 +23,7 @@ export const paymentsModule: WebModule = {
     { to: "/payments/portfolio", label: "Effets", paletteLabel: "Effets — chèques et traites", icon: FileStack, shortcut: "g t", perm: any },
     { to: "/payments/balances/clients", label: "Soldes clients", icon: Scale, shortcut: "g b", perm: customer },
     { to: "/payments/balances/fournisseurs", label: "Soldes fournisseurs", icon: Scale, perm: supplier },
+    { to: "/payments/withholdings", label: "Retenues à la source", icon: Percent, shortcut: "g w", perm: any },
   ],
   settings: [{ to: "/payments/settings", label: "Règlements", icon: BadgeDollarSign, perm: "payments.settings.manage" }],
   routes: [
@@ -29,6 +31,7 @@ export const paymentsModule: WebModule = {
     { path: "/payments/new/:kind", element: <PaymentNew />, perm: ["payments.customer.edit", "payments.supplier.edit"] },
     { path: "/payments/portfolio", element: <PortfolioPage />, perm: any },
     { path: "/payments/balances/:kind", element: <BalancesPage />, perm: any },
+    { path: "/payments/withholdings", element: <WithholdingsPage />, perm: any },
     { path: "/payments/statement/:kind/:id", element: <StatementPage />, perm: any },
     { path: "/payments/statement/:kind/:id/print", element: <PrintStatement />, perm: any, bare: true },
     { path: "/payments/deposits/:id/print", element: <PrintDeposit />, perm: customer, bare: true },

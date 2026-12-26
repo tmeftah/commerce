@@ -34,6 +34,8 @@ export interface PaymentSettings {
   /** Retenue à la source is proposed on supplier payments from this amount (TTC, millimes). */
   withholdingThreshold: number;
   withholdingRates: { label: string; bp: number }[];
+  /** Whether the timbre fiscal counts in the base (and the threshold) of the retenue: companies differ. */
+  withholdingOnStamp: boolean;
   /** What happens when a sales document takes a customer over their credit limit. */
   creditLimitMode: "off" | "warn" | "block";
   /** Company bank accounts, offered on deposit slips. */
@@ -50,6 +52,7 @@ export const DEFAULT_PAYMENT_SETTINGS: PaymentSettings = {
     { label: "Honoraires, commissions, loyers", bp: 1000 },
     { label: "Autres revenus", bp: 1500 },
   ],
+  withholdingOnStamp: true,
   creditLimitMode: "warn",
   banks: [],
 };
@@ -94,6 +97,8 @@ export interface OpenDocument {
   total: number;
   settled: number;
   remaining: number;
+  /** Timbre fiscal, 0 once a payment with a retenue was made on the document: it leaves the base only once. */
+  stamp: number;
 }
 
 /** Validated invoices (or credit notes) with something left to settle, oldest first. */
@@ -109,7 +114,11 @@ export function openDocuments(
   const include = opts.includeIds?.length ? sql` or d.id in (${sql.join(opts.includeIds.map((i) => sql`${i}`), sql`, `)})` : sql``;
   const rows = tx.all<OpenDocument>(sql`
     select * from (
-      select d.id, d.${t.party} as partyId, d.type, d.number, d.date, d.due_date as dueDate, d.total, ${settled} as settled
+      select d.id, d.${t.party} as partyId, d.type, d.number, d.date, d.due_date as dueDate, d.total, ${settled} as settled,
+        case when exists (
+          select 1 from payment_allocations a join payments p on p.id = a.payment_id
+          where a.module = ${module} and a.document_id = d.id and p.withholding > 0 and ${ACTIVE_PAYMENT}
+        ) then 0 else d.stamp end as stamp
       from ${t.table} d
       where d.status = 'validated' and d.type = ${type}
         ${opts.partyId ? sql`and d.${t.party} = ${opts.partyId}` : sql``}

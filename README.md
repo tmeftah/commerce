@@ -352,6 +352,14 @@ Rules:
   form proposes the first configured rate. The settled amount is net paid + retenue, and the
   payment prints the *certificat de retenue*. A retenue made by a customer is recorded with its
   certificate number. Rates are editable in *Paramètres → Règlements*.
+  - *Inclure le timbre fiscal dans la base* (same page, on by default): when off, the timbre of each
+    invoice is taken out of the base, once per invoice, and out of the threshold
+  - on a customer payment the base can be corrected to match the customer's certificate
+- **Retenues à la source** (`g w`): withholdings made on suppliers or undergone from customers.
+  - filter by year, month, supplier or client, and rate; the dates are payment dates
+  - ungrouped, or summed by month, year, supplier/client or rate; `Enter` on a group lists its payments
+  - totals (base, retenue, net) cover the whole selection; cancelled payments and bounced cheques are left out
+  - *Exporter* writes what is shown, every page included, to a CSV file for Excel
 - **Balances and statements:**
   - balance = invoices − credit notes − payments + refunds; effects not yet cashed are shown apart
   - overdue amounts by age (1–30, 31–60, 61–90, > 90 days)
@@ -417,7 +425,7 @@ Press `?` in the app for the full list.
 | `g` then `d k l f v` | Go to devis, commandes, livraisons, factures, avoirs |
 | `g` then `s m i` | Go to stock, movements, stock operations |
 | `g` then `a r x y` | Go to purchase orders, receipts, supplier invoices, supplier avoirs |
-| `g` then `e t b` | Go to encaissements, effets (cheques and traites), customer balances |
+| `g` then `e t b w` | Go to encaissements, effets (cheques and traites), customer balances, retenues à la source |
 | `c` then `d k l f v`, `a r x y` | Create that document, from any screen (same second letter as `g`) |
 | `c` then `c o p e` | Create a client, supplier, product, encaissement |
 | `Ctrl Shift Enter` | Validate the document (a new one is saved first; the confirmation stays) |
