@@ -14,10 +14,10 @@ import { useHotkey } from "@/lib/hotkeys";
 import { Slot } from "@/modules/slots";
 import { cn, formatDate, formatDateTime, todayISO } from "@/lib/utils";
 import { Button, Spinner } from "@/components/ui/button";
-import { useConfirm } from "@/components/ui/dialog";
+import { Dialog, useConfirm } from "@/components/ui/dialog";
 import { AmountInput, Checkbox, Field, Input, Select, Textarea, inputClass } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
-import { Card, DescList, EmptyState, PageHeader } from "@/components/ui/misc";
+import { Card, Badge, DescList, EmptyState, PageHeader } from "@/components/ui/misc";
 import { DOC_MODULE, invalidateMoney, KIND_SLUGS, kindFromSlug, payPerm, usePaymentSettings, viewPerms, type OpenDocument, type Payment } from "./api";
 import { AllocationTable, autoAllocate, InstrumentBadge, mapAllocErrors, MethodText, PartyPicker } from "./components";
 import { DepositDialog } from "./portfolio";
@@ -250,7 +250,7 @@ function NewPayment() {
                     label={kind === "supplier" ? "Retenir à la source" : "Retenue subie (client)"}
                     hint={kind === "supplier"
                       ? `Proposée à partir de ${formatAmount(settings.data.withholdingThreshold)} DT TTC${withStamp ? "" : ", hors timbre"}.`
-                      : "Le client a retenu une part du montant et remis un certificat."}
+                      : "Le client a retenu une part du montant et vous remet un certificat."}
                   />
                   {v.withholding && (
                     <div className="grid grid-cols-2 gap-3">
@@ -259,7 +259,7 @@ function NewPayment() {
                           {settings.data.withholdingRates.map((r) => <option key={r.bp + r.label} value={r.bp}>{formatRate(r.bp)} — {r.label}</option>)}
                         </Select>
                       </Field>
-                      <Field label="N° certificat">
+                      <Field label="N° certificat" hint={kind === "customer" ? "Peut être ajouté plus tard." : undefined}>
                         <Input value={v.withholdingRef} onChange={(e) => set("withholdingRef", e.target.value)} />
                       </Field>
                       {kind === "customer" && (
@@ -369,6 +369,7 @@ export function PaymentView() {
   const back = useBack(q.data ? `/payments/t/${KIND_SLUGS[q.data.partyKind]}` : "/");
   const [relettre, setRelettre] = useState(false);
   const [depositOpen, setDepositOpen] = useState(false);
+  const [certificateOpen, setCertificateOpen] = useState(false);
 
   const act = useSave(
     async ({ path, body }: { path: string; body: unknown }) => api.post(path, body),
@@ -380,6 +381,9 @@ export function PaymentView() {
   useHotkey("escape", () => (relettre ? setRelettre(false) : back()));
   useHotkey("mod+p", () => window.open(`/payments/${id}/print`, "_blank"), { inInputs: true });
   useHotkey("l", () => setRelettre(true), { enabled: !!q.data && q.data.status === "validated" && q.data.instrumentStatus !== "rejected" && can(payPerm(q.data.partyKind, "edit")) });
+
+  const canCertify = !!q.data && q.data.status === "validated" && q.data.withholding > 0 && can(payPerm(q.data.partyKind, "edit"));
+  useHotkey("r", () => setCertificateOpen(true), { enabled: canCertify });
 
   if (q.isLoading) return <div className="flex h-full items-center justify-center text-fg-subtle"><Spinner /></div>;
   const p = q.data;
@@ -462,6 +466,13 @@ export function PaymentView() {
                 <div className="flex flex-col gap-1 border-t border-border px-4 py-2.5 text-[12.5px] text-fg-muted">
                   <div className="flex justify-between"><span>Retenue à la source {formatRate(p.withholdingBp)} sur {formatAmount(p.withholdingBase)}</span><span className="tnum">{formatAmount(p.withholding)}</span></div>
                   <div className="flex justify-between font-medium text-fg"><span>Total réglé</span><span className="tnum">{formatAmount(p.amount + p.withholding)}</span></div>
+                  <div className="mt-1 flex min-h-7 items-center justify-between gap-2">
+                    <span className="flex items-center gap-2">
+                      Certificat
+                      {p.withholdingRef ? <span className="font-mono text-fg">{p.withholdingRef}</span> : p.partyKind === "customer" && active ? <Badge tone="warn">Manquant</Badge> : "—"}
+                    </span>
+                    {canCertify && <Button variant="ghost" onClick={() => setCertificateOpen(true)} shortcut="r">{p.withholdingRef ? "Modifier" : "Ajouter le n°"}</Button>}
+                  </div>
                 </div>
               )}
             </Card>
@@ -477,7 +488,6 @@ export function PaymentView() {
                 { label: "Tireur", value: p.drawer, hidden: !p.drawer },
                 { label: "Bordereau", value: p.deposit ? <Link className="font-mono hover:underline" to={`/payments/deposits/${p.deposit.id}/print`} target="_blank">{p.deposit.number}</Link> : null, hidden: !p.deposit },
                 { label: p.direction === "in" ? "Encaissé le" : "Débité le", value: formatDate(p.paidAt), hidden: !p.paidAt || !isInstrument },
-                { label: "N° certificat de retenue", value: p.withholdingRef, hidden: !p.withholdingRef },
                 { label: "Référence", value: p.reference, hidden: !p.reference },
                 { label: "Note", value: p.notes, hidden: !p.notes },
               ]}
@@ -519,8 +529,40 @@ export function PaymentView() {
           )}
         </div>
       </div>
+      {certificateOpen && <CertificateDialog payment={p} onClose={() => setCertificateOpen(false)} />}
       {depositOpen && <DepositDialog ids={[id]} total={p.amount} onClose={() => setDepositOpen(false)} />}
     </div>
+  );
+}
+
+/** Number of the certificat de retenue, often received (or issued) after the payment. */
+function CertificateDialog({ payment: p, onClose }: { payment: Payment; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [ref, setRef] = useState(p.withholdingRef ?? "");
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const save = useSave(() => api.put<Payment>(`/payments/payments/${p.id}/certificate`, { withholdingRef: ref || null }), {
+    form: { setErrors },
+    success: "Certificat enregistré",
+    onSuccess: () => { invalidateMoney(qc); onClose(); },
+  });
+  return (
+    <Dialog
+      open
+      onOpenChange={(o) => !o && onClose()}
+      title="Certificat de retenue"
+      description={`${p.number} — retenue de ${formatAmount(p.withholding)} DT`}
+      onSubmit={() => save.mutate(undefined)}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>Annuler</Button>
+          <Button variant="primary" loading={save.isPending} onClick={() => save.mutate(undefined)} shortcut="mod+enter">Enregistrer</Button>
+        </>
+      }
+    >
+      <Field label="N° certificat" error={errors.withholdingRef}>
+        <Input autoFocus className="font-mono" value={ref} onChange={(e) => setRef(e.target.value)} />
+      </Field>
+    </Dialog>
   );
 }
 

@@ -18,7 +18,7 @@ import {
   MODULE_OF, onDocumentCancelled, openDocuments, partyBalances, partyStatement, partySummary, paymentSettings, setAllocations, targetType, writePayment,
   type DocModule,
 } from "./service";
-import { allocationsInput, imputationInput, instrumentActionInput, paymentInput, paymentSettingsInput } from "./validation";
+import { allocationsInput, certificateInput, imputationInput, instrumentActionInput, paymentInput, paymentSettingsInput } from "./validation";
 
 export const PAY = {
   customerView: "payments.customer.view",
@@ -91,6 +91,7 @@ function listWithholdings(kind: PartyKind, qs: Record<string, string | undefined
     qs.to ? lte(payments.date, qs.to) : undefined,
     partyId ? eq(partyCol, partyId) : undefined,
     Number(qs.rate) ? eq(payments.withholdingBp, Number(qs.rate)) : undefined,
+    qs.missing === "1" ? sql`coalesce(${payments.withholdingRef}, '') = ''` : undefined,
     ...normalizeSearch(p.q).split(" ").filter(Boolean).map((w) =>
       or(like(payments.number, `%${w.toUpperCase()}%`), like(payments.withholdingRef, `%${w}%`), like(customers.search, `%${w}%`), like(suppliers.search, `%${w}%`))),
   );
@@ -190,6 +191,20 @@ const paymentRoutes = new Hono<AppEnv>()
     db.transaction((tx) => {
       setAllocations(tx, p.id, allocations);
       audit(user, "allocate", "payments.payment", p.id, payLabel(p), { allocations }, tx);
+    });
+    return c.json(loadPayment(p.id));
+  })
+  .put("/:id/certificate", async (c) => {
+    const user = c.get("user");
+    const p = loadPayment(idParam(c));
+    if (!p) throw notFound("Règlement introuvable.");
+    assertKind(user, p.partyKind, "edit");
+    const { withholdingRef } = await body(c, certificateInput);
+    if (p.status !== "validated") throw conflict("Ce règlement est annulé.");
+    if (!p.withholding) throw conflict("Ce règlement n'a pas de retenue à la source.");
+    db.transaction((tx) => {
+      tx.update(payments).set({ withholdingRef }).where(eq(payments.id, p.id)).run();
+      audit(user, "update", "payments.payment", p.id, `${payLabel(p)} : certificat de retenue`, { before: p.withholdingRef, after: withholdingRef }, tx);
     });
     return c.json(loadPayment(p.id));
   })

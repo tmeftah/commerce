@@ -33,6 +33,7 @@ const DOCUMENT: [string, string][] = [
   ["mod+p", "Imprimer"],
   ["e", "Encaisser / régler la facture"],
   ["i", "Utiliser un avoir sur la facture"],
+  ["r", "N° du certificat de retenue (sur un règlement)"],
   ["f", "Fiche du client / fournisseur"],
   ["s", "Son relevé de compte (solde)"],
 ];

@@ -689,6 +689,18 @@ describe("payments", () => {
     const p = await pay(body);
     expect(p.data, JSON.stringify(p.data)).toMatchObject({ withholdingBase: 999_000, withholding: 9_990, unallocated: 0 });
     expect(await stamp()).toBe(0);
+
+    // the certificate comes later
+    const missing = async (by = "") => (await admin.get(`/payments/withholdings/customer?missing=1&groupBy=${by}`)).data;
+    expect((await missing()).items.map((i: any) => i.id)).toContain(p.data.id);
+    expect((await missing("party")).items.map((g: any) => g.key)).toContain(String(ali));
+    const certify = (id: number, withholdingRef: string | null) => admin.put(`/payments/payments/${id}/certificate`, { withholdingRef });
+    expect((await certify(p.data.id, " CERT-9 ")).data).toMatchObject({ withholdingRef: "CERT-9", withholding: 9_990, unallocated: 0 });
+    expect((await missing()).items.map((i: any) => i.id)).not.toContain(p.data.id);
+    expect((await certify(p.data.id, "")).data.withholdingRef).toBeNull();
+    const plain = await pay({ partyId: ali, amount: 1_000 });
+    expect((await certify(plain.data.id, "X")).status).toBe(409);
+    await admin.post(`/payments/payments/${plain.data.id}/cancel`, { reason: "erreur" });
     await admin.post(`/payments/payments/${p.data.id}/cancel`, { reason: "erreur" });
     expect(await stamp()).toBe(1_000);
   });

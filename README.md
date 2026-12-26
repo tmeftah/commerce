@@ -355,9 +355,12 @@ Rules:
   - *Inclure le timbre fiscal dans la base* (same page, on by default): when off, the timbre of each
     invoice is taken out of the base, once per invoice, and out of the threshold
   - on a customer payment the base can be corrected to match the customer's certificate
+  - the certificate number can be added or corrected later on the payment (`r`)
 - **Retenues à la source** (`g w`): withholdings made on suppliers or undergone from customers.
   - filter by year, month, supplier or client, and rate; the dates are payment dates
   - ungrouped, or summed by month, year, supplier/client or rate; `Enter` on a group lists its payments
+  - *Certificat manquant* keeps the customer withholdings without a certificate number; grouped by
+    client, it tells whom to chase
   - totals (base, retenue, net) cover the whole selection; cancelled payments and bounced cheques are left out
   - *Exporter* writes what is shown, every page included, to a CSV file for Excel
 - **Balances and statements:**
@@ -431,7 +434,7 @@ Press `?` in the app for the full list.
 | `Ctrl Shift Enter` | Validate the document (a new one is saved first; the confirmation stays) |
 | `t` | On a validated document: "Transformer en…" |
 | `f` / `s` | On a document: client or supplier card / account statement |
-| `e` | On a validated invoice or a statement: record a payment. `l` on a payment: change its lettrage |
+| `e` | On a validated invoice or a statement: record a payment. `l` on a payment: change its lettrage, `r`: its withholding certificate number |
 | `i` | On a validated invoice: use an available credit note |
 | `/` | Search the current list |
 | `n` | New item |

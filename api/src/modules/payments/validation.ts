@@ -28,6 +28,9 @@ export type PaymentInput = Omit<z.infer<typeof paymentInput>, "allowDuplicate"> 
 
 export const allocationsInput = z.object({ allocations: z.array(allocation).max(500) });
 
+/** The certificate often comes after the payment. */
+export const certificateInput = z.object({ withholdingRef: zOptStr(60) });
+
 export const imputationInput = z.object({
   kind: z.enum(["customer", "supplier"]),
   creditNoteId: zId,

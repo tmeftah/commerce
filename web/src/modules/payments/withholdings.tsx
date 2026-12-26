@@ -11,7 +11,7 @@ import type { Column } from "@/components/data-table";
 import { ListPage, useServerList } from "@/components/list-page";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/input";
-import { Tabs } from "@/components/ui/misc";
+import { Badge, Tabs } from "@/components/ui/misc";
 import { kindFromSlug, KIND_SLUGS, usePaymentSettings, viewPerms } from "./api";
 
 type GroupBy = "month" | "year" | "party" | "rate";
@@ -62,11 +62,13 @@ export function WithholdingsPage() {
   const group = params.get("group") ?? "";
   const partyId = params.get("partyId");
   const rate = params.get("rate");
+  const missing = kind === "customer" && params.get("missing") === "1";
   const filters = {
     from: year === "all" ? undefined : `${year}-${month || "01"}-01`,
     to: year === "all" ? undefined : `${year}-${month || "12"}-31`, // compared as text: fine for shorter months
     partyId,
     rate,
+    missing: missing ? "1" : undefined,
     groupBy: group,
   };
   const list = useServerList<Row>(`${PATH}/${kind}`, filters, 100, kind);
@@ -115,7 +117,7 @@ export function WithholdingsPage() {
             ["Total", "", "", "", "", "", "", a(t.base), a(t.withholding), a(t.net)],
           ];
       const period = year === "all" ? "toutes" : month ? `${year}-${month}` : year;
-      download(`retenues-${KIND_SLUGS[kind]}-${period}.csv`, toCsv(lines));
+      download(`retenues-${KIND_SLUGS[kind]}-${missing ? "sans-certificat-" : ""}${period}.csv`, toCsv(lines));
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -144,7 +146,7 @@ export function WithholdingsPage() {
         { key: "number", header: "Règlement", width: "120px", cell: (r) => <span className="font-mono text-[12px]">{r.number}</span> },
         { key: "party", header: party, cell: (r) => <div className="whitespace-nowrap py-1 leading-tight"><div className="font-medium">{r.partyName}</div><div className="font-mono text-[11px] text-fg-subtle">{r.matriculeFiscal}</div></div> },
         { key: "documents", header: "Factures", width: "150px", cell: (r) => <span className="font-mono text-[12px] text-fg-muted">{r.documents ?? "—"}</span> },
-        { key: "ref", header: "N° certificat", width: "130px", cell: (r) => <span className="font-mono text-[12px] text-fg-muted">{r.withholdingRef ?? "—"}</span> },
+        { key: "ref", header: "N° certificat", width: "130px", cell: (r) => r.withholdingRef ? <span className="font-mono text-[12px] text-fg-muted">{r.withholdingRef}</span> : kind === "customer" ? <Badge tone="warn">Manquant</Badge> : "—" },
         { key: "rate", header: "Taux", width: "70px", align: "right", cell: (r) => <span className="text-fg-muted">{formatRate(r.withholdingBp)}</span> },
         ...amounts,
       ];
@@ -159,13 +161,13 @@ export function WithholdingsPage() {
       onOpen={open}
       searchPlaceholder={`${party}, n° de règlement ou de certificat…`}
       emptyIcon={<Percent size={18} />}
-      emptyText="Aucune retenue sur la période"
+      emptyText={missing ? "Aucun certificat manquant" : "Aucune retenue sur la période"}
       actions={<Button icon={<Download size={14} />} onClick={exportCsv} disabled={exporting || !list.rows.length}>Exporter</Button>}
       tabs={
         kinds.length > 1 && (
           <Tabs
             value={kind}
-            onChange={(k) => change({ kind: k === "supplier" ? "" : KIND_SLUGS[k], partyId: "", rate: "" })}
+            onChange={(k) => change({ kind: k === "supplier" ? "" : KIND_SLUGS[k], partyId: "", rate: "", missing: "" })}
             tabs={[{ value: "supplier", label: "Fournisseurs" }, { value: "customer", label: "Clients" }]}
           />
         )
@@ -187,6 +189,12 @@ export function WithholdingsPage() {
             <option value="party">Par {party.toLowerCase()}</option>
             <option value="rate">Par taux</option>
           </Select>
+          {kind === "customer" && (
+            <label className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap text-[12.5px] text-fg-muted">
+              <input type="checkbox" className="accent-[var(--accent)]" checked={missing} onChange={(e) => change({ missing: e.target.checked ? "1" : "" })} />
+              Certificat manquant
+            </label>
+          )}
           {partyId && <FilterChip label={data?.party?.name ?? party} onRemove={() => change({ partyId: "" })} />}
           {rate && <FilterChip label={`Taux ${formatRate(Number(rate))}`} onRemove={() => change({ rate: "" })} />}
         </>
