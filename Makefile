@@ -4,7 +4,7 @@ DEV  := docker compose -f docker-compose.dev.yml
 PROD := docker compose -f docker-compose.yml
 
 .DEFAULT_GOAL := help
-.PHONY: help dev dev-up dev-down dev-logs dev-shell dev-backup dev-reset db-generate seed-demo \
+.PHONY: help dev dev-up dev-down dev-logs dev-shell dev-backup dev-reset db-generate seed-demo audit \
         env prod prod-down prod-logs prod-restart prod-shell backup backups restore reset-password \
         install test typecheck build clean
 
@@ -87,6 +87,9 @@ install: ## Install dependencies locally
 
 test: ## Run unit tests
 	npm test
+
+audit: ## Replay the daily-use audit and rewrite docs/audit/RESULTATS.md
+	cd api && npx vitest run --config audit.config.ts
 
 typecheck: ## Type-check every package
 	npm run typecheck

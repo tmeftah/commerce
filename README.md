@@ -493,6 +493,13 @@ In document lines (sales and purchase documents, stock operations):
 - `Ctrl Backspace` deletes the current line, and `Alt ↑/↓` moves it.
 - `Ctrl P` prints.
 
+## Audit of daily use
+
+`make audit` plays real-life mistakes (cancelled order, wrong price, returned goods, payment typed
+twice…) on a throwaway database and rewrites `docs/audit/RESULTATS.md`, with what changed since the
+last run. The analysis, the checks made on screen and how to add a situation are in
+`docs/audit/RAPPORT.md` (in French). A gap does not fail the run; a broken scenario does.
+
 ## Tests
 
 ```sh
