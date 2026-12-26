@@ -47,6 +47,8 @@ export interface HookMap {
   "sales.document.validated": (tx: Tx, doc: SalesDocumentEvent, user: AuthUser | null, issues: Issue[]) => void;
   /** Runs inside the cancellation transaction. Throw to refuse the cancellation. */
   "sales.document.cancelled": (tx: Tx, doc: SalesDocumentEvent, user: AuthUser | null) => void;
+  /** Runs before a validated invoice is corrected under its number. Throw to refuse the correction. */
+  "sales.document.correcting": (tx: Tx, doc: SalesDocumentEvent) => void;
   /** Same as the sales hooks, for purchase documents. */
   "purchases.document.validated": (tx: Tx, doc: PurchaseDocumentEvent, user: AuthUser | null, issues: Issue[]) => void;
   "purchases.document.cancelled": (tx: Tx, doc: PurchaseDocumentEvent, user: AuthUser | null) => void;

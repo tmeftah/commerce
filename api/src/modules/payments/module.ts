@@ -15,7 +15,7 @@ import { paymentAllocations, paymentDeposits, payments } from "./schema";
 import { seedPaymentsDemo } from "./seed";
 import {
   assertNotRefunded, refundLinkedSql, checkCreditLimit, DEFAULT_PAYMENT_SETTINGS, documentSettlement, imputeCreditNote, imputeOn, instrumentAction, listSettlements, loadPayment,
-  MODULE_OF, onDocumentCancelled, openDocuments, partyBalances, partyStatement, partySummary, paymentSettings, setAllocations, targetType, writePayment,
+  assertUnsettled, MODULE_OF, onDocumentCancelled, openDocuments, partyBalances, partyStatement, partySummary, paymentSettings, setAllocations, targetType, writePayment,
   type DocModule,
 } from "./service";
 import { allocationsInput, certificateInput, imputationInput, instrumentActionInput, paymentInput, paymentSettingsInput } from "./validation";
@@ -426,6 +426,7 @@ export const paymentsModule: ApiModule = {
       else checkCreditLimit(tx, doc.customerId, doc.id, doc.type, !user || can(user, PAY.creditOverride), issues);
     },
     "sales.document.cancelled": (tx, doc) => onDocumentCancelled(tx, "sales", doc.id, doc.type),
+    "sales.document.correcting": (tx, doc) => assertUnsettled(tx, "sales", doc.id),
     "purchases.document.validated": (tx, doc) => {
       if (doc.type === "credit_note") imputeCreditNote(tx, "purchases", doc.id);
     },

@@ -58,6 +58,12 @@ export const documentInput = z.object({
 
 export type DocumentInput = z.infer<typeof documentInput>;
 
+/** Correcting a validated invoice: only one that the customer never received. */
+export const correctInput = documentInput.extend({
+  received: z.literal(false, { error: "Le client a déjà cette facture : faites un avoir." }),
+  reason: zStr(500),
+});
+
 export const convertInput = z.object({
   type: z.enum(DOCUMENT_TYPES),
   sourceIds: z.array(zId).min(1, "Choisissez au moins un document.").max(100),

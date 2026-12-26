@@ -78,7 +78,7 @@
   "V10": "conforme",
   "V11": "conforme",
   "V12": "conforme",
-  "V13": "ecart",
+  "V13": "conforme",
   "V14": "ecart",
   "V15": "ecart",
   "V16": "ecart",
@@ -89,13 +89,14 @@
   "V21": "ecart",
   "V22": "ecart",
   "V23": "ecart",
-  "V24": "ecart",
+  "V24": "conforme",
   "V25": "conforme",
-  "V26": "ecart",
+  "V26": "conforme",
   "V27": "conforme",
   "V28": "conforme",
   "V29": "conforme",
   "V30": "conforme",
-  "V31": "conforme"
+  "V31": "conforme",
+  "V32": "conforme"
  }
 }

@@ -55,7 +55,7 @@ let n = 0;
 /** Amounts in millimes, quantities in thousandths: `q(3)` is 3 units, `dt(12.5)` is 12,500 DT. */
 export const q = (x: number) => Math.round(x * 1000);
 export const dt = q;
-export const nouveauClient = async (plus = {}) => fait(await admin.post("/sales/customers", { code: `AUD${++n}`, name: `Client audit ${n}`, ...plus })).id as number;
+export const nouveauClient = async (plus = {}) => fait(await admin.post("/sales/customers", { code: `AUD${++n}`, name: `Client audit ${n}`, matriculeFiscal: "7654321/B/M/000", ...plus })).id as number;
 export const nouveauFournisseur = async (plus = {}) => fait(await admin.post("/products/suppliers", { code: `AUF${++n}`, name: `Fournisseur audit ${n}`, ...plus })).id as number;
 export const nouvelArticle = async (stock = 0, plus = {}) => {
   const sku = `AUD-ART-${++n}`;

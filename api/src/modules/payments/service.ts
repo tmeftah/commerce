@@ -579,6 +579,14 @@ export function onDocumentCancelled(tx: Tx, module: DocModule, documentId: numbe
   if (type === "credit_note") tx.delete(paymentAllocations).where(and(eq(paymentAllocations.module, module), eq(paymentAllocations.creditDocumentId, documentId))).run();
 }
 
+/** An invoice someone paid, even with a cheque that bounced, or settled with an avoir is no longer free to change. */
+export function assertUnsettled(tx: Tx, module: DocModule, documentId: number) {
+  const n = tx.get<{ n: number }>(sql`
+    select count(*) as n from payment_allocations a left join payments p on p.id = a.payment_id
+    where a.module = ${module} and a.document_id = ${documentId} and (a.payment_id is null or p.status <> 'cancelled')`)!.n;
+  if (n) throw conflict("Un règlement ou un avoir est lettré sur cette facture : retirez-le d'abord, ou faites un avoir.");
+}
+
 /** Credit limit: what the customer owes, cheques not cashed, goods delivered and not invoiced, and this document. */
 export function checkCreditLimit(tx: Tx, customerId: number, docId: number, type: string, canOverride: boolean, issues: Issue[]) {
   if (!["order", "delivery", "invoice"].includes(type)) return;

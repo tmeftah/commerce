@@ -15,7 +15,7 @@ interface Row {
 
 const ACTIONS: Record<string, string> = {
   create: "Création", update: "Modification", delete: "Suppression", validate: "Validation", cancel: "Annulation",
-  convert: "Transformation", duplicate: "Duplication", login: "Connexion", archive: "Archivage", restore: "Restauration",
+  convert: "Transformation", correct: "Correction", link: "Rattachement", close: "Commande soldée", reopen: "Réouverture", duplicate: "Duplication", login: "Connexion", archive: "Archivage", restore: "Restauration",
   deactivate: "Désactivation", password: "Mot de passe", backup: "Sauvegarde",
 };
 

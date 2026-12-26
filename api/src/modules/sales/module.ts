@@ -1,7 +1,7 @@
 import { and, asc, count, desc, eq, gte, inArray, like, lte, or, sql, type Column } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
-import { DOCUMENT_LABELS, DOCUMENT_TYPES, normalizeSearch, type DocumentType } from "@app/shared";
+import { DOCUMENT_LABELS, DOCUMENT_TYPES, formatAmount, normalizeSearch, type DocumentType } from "@app/shared";
 import { can, requirePerm } from "../../core/auth";
 import { assertOpenPeriod, audit, DEFAULT_COMPANY, getSetting, setSetting } from "../../core/services";
 import { db, type Tx } from "../../db/client";
@@ -17,8 +17,8 @@ import { assertNoBlock, listSome, previewIssues, zControlMode, type Issue } from
 import type { ApiModule, AppEnv, AuthUser, PermissionDef } from "../types";
 import { customers, salesDocumentLines, salesDocuments } from "./schema";
 import { seedSales, seedSalesDemo } from "./seed";
-import { checkSalesRules, convertDocuments, linkDocument, DEFAULT_SALES_SETTINGS, loadDocument, salesSettings, validateDocument, writeDocument } from "./service";
-import { convertInput, customerInput, documentInput } from "./validation";
+import { checkSalesRules, convertDocuments, linkDocument, DEFAULT_SALES_SETTINGS, loadDocument, rewriteInvoice, salesSettings, validateDocument, writeDocument } from "./service";
+import { convertInput, correctInput, customerInput, documentInput } from "./validation";
 
 type DocAction = "view" | "edit" | "validate";
 export const docPerm = (type: DocumentType, action: DocAction) => `sales.${type}.${action}`;
@@ -31,6 +31,9 @@ export const SP = {
   free: "sales.prices.free",
   backdate: "sales.documents.backdate",
   settings: "sales.settings.manage",
+  /** Not part of `sales.*` (EXPLICIT_PERMISSIONS). */
+  correct: "sales.invoice.correct",
+  freeCredit: "sales.credit_note.free",
 };
 
 const canDoc = (user: AuthUser, type: DocumentType, action: DocAction) => can(user, docPerm(type, action));
@@ -57,18 +60,30 @@ function getDoc(id: number) {
 }
 
 /** Numbers the draft and applies every rule and side effect; what needs attention goes to `issues`. */
-function runValidation(tx: Tx, d: { id: number; type: DocumentType }, user: AuthUser, issues: Issue[], version: string | null) {
+function runValidation(tx: Tx, d: { id: number; type: DocumentType }, user: AuthUser, issues: Issue[], version: string | null, correcting = false) {
   if ((d.type === "invoice" || d.type === "credit_note") && !getSetting("company", DEFAULT_COMPANY, tx).matriculeFiscal.trim()) {
     issues.push({ level: "block", message: "Le matricule fiscal de votre société est vide : renseignez-le dans Paramètres → Société avant de facturer." });
   }
-  checkSalesRules(tx, d.id, user, issues);
+  checkSalesRules(tx, d.id, user, issues, correcting);
   const links = candidateDocuments(tx, "sales", d.id);
   if (links.length) {
-    issues.push({ level: "warn", message: `Ces articles figurent aussi sur ${listSome(links.map((l) => `${DOCUMENT_LABELS[l.type as DocumentType].one.toLowerCase()} ${l.number}`))}. Si c'est la même marchandise, fermez et choisissez « Rattacher » : sinon elle sera comptée deux fois.` });
+    const what = `Ces articles figurent aussi sur ${listSome(links.map((l) => `${DOCUMENT_LABELS[l.type as DocumentType].one.toLowerCase()} ${l.number}`))}.`;
+    issues.push({ level: "warn", message: correcting ? `${what} Si c'est la même marchandise, elle sera comptée deux fois : annulez plutôt cette facture et refaites-la depuis ce document.` : `${what} Si c'est la même marchandise, fermez et choisissez « Rattacher » : sinon elle sera comptée deux fois.` });
   }
   const number = validateDocument(tx, d.id, user.id, version);
   runHook("sales.document.validated", tx, documentEvent(tx, d.id), user, issues);
   return number;
+}
+
+/** Replaces a validated invoice by its corrected version, under the same number and date. */
+function runCorrection(tx: Tx, id: number, input: z.infer<typeof correctInput>, user: AuthUser, issues: Issue[]) {
+  const before = rewriteInvoice(tx, id, input, user.id, () => {
+    runHook("sales.document.correcting", tx, documentEvent(tx, id));
+    runHook("sales.document.cancelled", tx, documentEvent(tx, id), user);
+  });
+  runValidation(tx, { id, type: "invoice" }, user, issues, null, true);
+  tx.update(salesDocuments).set({ correctedAt: new Date(), correctedBy: user.id, correctReason: input.reason }).where(eq(salesDocuments.id, id)).run();
+  return before;
 }
 
 /* ───────────────────────────── documents ───────────────────────────── */
@@ -174,11 +189,46 @@ const documentsRoutes = new Hono<AppEnv>()
     });
     return c.json({ ...loadDocument(d.id), number });
   })
+  /** What correcting would raise, without changing anything. */
+  .post("/:id/correct/check", requirePerm(SP.correct), async (c) => {
+    const user = c.get("user");
+    const d = getDoc(idParam(c));
+    assertDoc(user, d.type, "view");
+    const input = await body(c, correctInput.extend({ reason: z.string().default("") }));
+    return c.json({ issues: previewIssues((tx, issues) => void runCorrection(tx, d.id, input, user, issues)) });
+  })
+  /** Corrects a validated invoice the customer never received: same number, same date. */
+  .post("/:id/correct", requirePerm(SP.correct), async (c) => {
+    const user = c.get("user");
+    const d = getDoc(idParam(c));
+    assertDoc(user, d.type, "view");
+    const input = await body(c, correctInput);
+    db.transaction((tx) => {
+      const issues: Issue[] = [];
+      const { doc, lines } = runCorrection(tx, d.id, input, user, issues);
+      assertNoBlock(issues);
+      const now = tx.select({ total: salesDocuments.total, snapshot: salesDocuments.customerSnapshot }).from(salesDocuments).where(eq(salesDocuments.id, d.id)).get()!;
+      const [was, is] = [doc.customerSnapshot?.name ?? "—", now.snapshot?.name ?? "—"];
+      const summary = [
+        docLabel(d.type, d.number, d.id), was === is ? was : `${was} → ${is}`,
+        doc.total === now.total ? `${formatAmount(now.total)} DT` : `${formatAmount(doc.total)} → ${formatAmount(now.total)} DT`, `motif : ${input.reason}`,
+      ].join(" · ");
+      const { updatedAt: _v, received: _r, reason, ...after } = input;
+      audit(user, "correct", "sales.document", d.id, summary, {
+        reason,
+        before: { customerId: doc.customerId, customer: doc.customerSnapshot, dueDate: doc.dueDate, reference: doc.reference, notes: doc.notes, internalNotes: doc.internalNotes, ext: doc.ext, total: doc.total, lines },
+        after: { ...after, total: now.total },
+        ...(issues.length ? { warnings: issues.map((i) => i.message) } : {}),
+      }, tx);
+    });
+    return c.json(loadDocument(d.id));
+  })
   .post("/:id/cancel", requirePerm(SP.cancel), async (c) => {
     const user = c.get("user");
     const d = getDoc(idParam(c));
     assertDoc(user, d.type, "view");
-    const { reason } = await body(c, z.object({ reason: zStr(500) }));
+    const { reason, received } = await body(c, z.object({ reason: zStr(500), received: z.boolean().optional() }));
+    if (d.type === "invoice" && received) throw conflict("Le client a déjà cette facture : faites un avoir au lieu de l'annuler.");
     if (d.status !== "validated") throw conflict("Seul un document validé peut être annulé (supprimez un brouillon).");
     const active = db
       .select({ n: count() })
@@ -190,7 +240,7 @@ const documentsRoutes = new Hono<AppEnv>()
       assertOpenPeriod(documentEvent(tx, d.id).date, tx);
       tx.update(salesDocuments).set({ status: "cancelled", cancelledAt: new Date(), cancelReason: reason }).where(eq(salesDocuments.id, d.id)).run();
       runHook("sales.document.cancelled", tx, documentEvent(tx, d.id), user);
-      audit(user, "cancel", "sales.document", d.id, docLabel(d.type, d.number, d.id), { reason }, tx);
+      audit(user, "cancel", "sales.document", d.id, docLabel(d.type, d.number, d.id), { reason, received }, tx);
     });
     return c.json(loadDocument(d.id));
   })
@@ -397,6 +447,8 @@ export const salesModule: ApiModule = {
     { key: SP.belowCost, label: "Valider une vente sous le prix de revient", group: "Contrôle" },
     { key: SP.free, label: "Valider un article à prix 0 ou remisé à 100 %", group: "Contrôle" },
     { key: SP.backdate, label: "Valider une facture datée avant la dernière facture", group: "Contrôle" },
+    { key: SP.correct, label: "Corriger une facture validée que le client n'a pas reçue (même numéro)", group: "Réservé à l'administrateur" },
+    { key: SP.freeCredit, label: "Valider un avoir sur une ancienne facture absente de l'application", group: "Réservé à l'administrateur" },
     { key: SP.settings, label: "Paramètres des ventes (timbre, FODEC, numérotation)", group: "Contrôle" },
   ],
   routes: () =>

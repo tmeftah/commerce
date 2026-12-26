@@ -1,3 +1,4 @@
+import { EXPLICIT_PERMISSIONS } from "@app/shared";
 import { useEffect } from "react";
 import { useNavigate, useParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -87,9 +88,11 @@ export function RoleEditor() {
 
   const has = (k: string) => v.permissions.includes(k);
   const toggle = (k: string, on: boolean) => set("permissions", on ? [...new Set([...v.permissions, k])] : v.permissions.filter((p) => p !== k));
+  /** Rights that « Tout le module » leaves out: ticked one by one. */
+  const explicit = (k: string) => EXPLICIT_PERMISSIONS.includes(k);
   /** Nobody gives a right they don't have (the server refuses it too). */
   const before = role.data?.permissions ?? [];
-  const grantable = (k: string) => can(k) || before.includes(k) || before.includes(`${k.split(".")[0]}.*`);
+  const grantable = (k: string) => can(k) || before.includes(k) || !explicit(k) && before.includes(`${k.split(".")[0]}.*`);
   const locked = (k: string) => !has(k) && !grantable(k);
   const toggleMany = (keys: string[], on: boolean) =>
     set("permissions", on ? [...new Set([...v.permissions, ...keys.filter(grantable)])] : v.permissions.filter((p) => !keys.includes(p)));
@@ -137,7 +140,7 @@ export function RoleEditor() {
                     <span className="font-normal text-fg-subtle">— {m.description}</span>
                   </span>
                 }
-                actions={<Checkbox checked={all} disabled={locked(wildcard)} onChange={(c) => { toggle(wildcard, c); if (c) toggleMany(keys, false); }} label={<span className="text-[12px]">Tout le module</span>} />}
+                actions={<Checkbox checked={all} disabled={locked(wildcard)} onChange={(c) => { toggle(wildcard, c); if (c) set("permissions", [...v.permissions.filter((p) => !keys.includes(p) || explicit(p)), wildcard]); }} label={<span className="text-[12px]">Tout le module</span>} />}
               >
                 <div className="grid gap-x-8 gap-y-5 md:grid-cols-2">
                   {groups.map((g) => {
@@ -155,7 +158,7 @@ export function RoleEditor() {
                         </div>
                         <div className="flex flex-col gap-2">
                           {gp.map((p) => (
-                            <Checkbox key={p.key} checked={all || has(p.key)} disabled={all || locked(p.key)} onChange={(c) => toggle(p.key, c)} label={p.label} hint={<code className="text-[10.5px]">{p.key}</code>} />
+                            <Checkbox key={p.key} checked={(all && !explicit(p.key)) || has(p.key)} disabled={(all && !explicit(p.key)) || locked(p.key)} onChange={(c) => toggle(p.key, c)} label={p.label} hint={<><code className="text-[10.5px]">{p.key}</code>{explicit(p.key) && " · non compris dans « Tout le module »"}</>} />
                           ))}
                         </div>
                       </div>

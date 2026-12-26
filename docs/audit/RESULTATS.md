@@ -2,9 +2,11 @@
 
 > Fichier écrit par `make audit`. Ne pas le modifier à la main. L'analyse est dans [RAPPORT.md](RAPPORT.md).
 
-**26/12/2026** : 96 situations jouées, **58 conformes**, **38 écarts** (A : 0, B : 31, C : 7).
+**26/12/2026** : 97 situations jouées, **62 conformes**, **35 écarts** (A : 0, B : 28, C : 7).
 
 A = à corriger avant la production · B = gênant, on peut contourner · C = confort.
+
+Corrigés depuis l'audit précédent : V26.
 
 ## Ventes
 
@@ -22,7 +24,7 @@ A = à corriger avant la production · B = gênant, on peut contourner · C = co
 | V10 | Facture faite au mauvais client, déjà réglée | Libérer le règlement, annuler, refaire au bon client | Annulation bloquée tant que le règlement est là, puis tout se corrige. Stock sorti une seule fois. | ✅ |
 | V11 | Prix facturé trop cher, corrigé par un avoir, puis le client rend des pièces | Les deux corrections sont possibles | Le retour reste possible après la correction de prix. | ✅ |
 | V12 | Même cas, correction de prix saisie en ligne libre | Contournement de V11 | Une ligne libre « Erreur de prix » laisse le retour possible. | ✅ |
-| V13 | Avoir sans facture d'origine | Au moins une alerte : rien ne limite le montant | Avoir de 59500 DT validé sans alerte pour un client qui n'a jamais acheté ; 50 pièces entrent en stock. | ❌ B |
+| V13 | Avoir sans facture d'origine | Au moins une alerte : rien ne limite le montant | Avoir sans facture dans l'application : indiquez le numéro de l'ancienne facture. | ✅ |
 | V14 | Le client demande un délai de paiement après la facture | Changer l'échéance sans refaire la facture | « Seuls les brouillons peuvent être modifiés. » La facture reste « en retard ». | ❌ B |
 | V15 | N° de bon de commande du client oublié sur une facture validée | Ajouter la référence sans refaire la facture | « Seuls les brouillons peuvent être modifiés. » Il faut annuler et refaire la facture (nouveau numéro). | ❌ C |
 | V16 | Même facture saisie deux fois (sans devis ni commande) | Une alerte avant de valider | Même client, même jour, mêmes lignes, même total : aucune alerte. | ❌ B |
@@ -33,14 +35,15 @@ A = à corriger avant la production · B = gênant, on peut contourner · C = co
 | V21 | Transformer un devis expiré | Une alerte : les prix ont pu changer | Devis expiré depuis 60 jours, transformé et prêt à valider sans alerte. | ❌ C |
 | V22 | Vendre à un client désactivé | Refus ou alerte | Facture créée et validable sans alerte (par exemple en dupliquant un ancien document). | ❌ B |
 | V23 | Vendre un article archivé | Refus ou alerte | Facture créée et validable sans alerte. | ❌ B |
-| V24 | Facturer une société sans matricule fiscal | Une alerte avant de valider | Aucune alerte. Le client réclamera une facture corrigée. | ❌ B |
+| V24 | Facturer une société sans matricule fiscal | Une alerte avant de valider | Matricule fiscal manquant pour Client audit 49 : il est obligatoire sur la facture d'une société. Complétez la fiche du client, ou choisissez « Particulier » si ce n'est pas une société. | ✅ |
 | V25 | Annuler par erreur le bon document | Le refaire depuis l'origine, sans rien perdre | La commande se retransforme, même total. Le numéro annulé reste dans la liste. | ✅ |
-| V26 | Annuler une facture d'il y a deux mois, déjà remise au client | Une alerte : un avoir est préférable | Annulée sans mise en garde : le chiffre d'affaires et la TVA d'un mois déjà déclaré changent. Seule la clôture de période l'empêche. | ❌ B |
+| V26 | Annuler une facture d'il y a deux mois, déjà remise au client | Une alerte : un avoir est préférable | L'écran demande si le client l'a reçue. « Le client a déjà cette facture : faites un avoir au lieu de l'annuler. » | ✅ |
 | V27 | Le client change d'adresse ou de nom après la facture | L'ancienne facture ne change pas | La facture garde l'adresse d'origine. | ✅ |
 | V28 | Un BL reste en brouillon | La marchandise reste réservée tant qu'elle n'est pas sortie | Toujours réservée. | ✅ |
 | V29 | Deux employés transforment la même commande | Le deuxième est refusé | Un seul document créé. « Tout a déjà été transformé en factures. » | ✅ |
 | V30 | Le client ajoute 3 pièces à une commande déjà livrée en partie | Le BL accepte une ligne en plus | Ligne ajoutée au BL : 8 sortis, commande soldée. | ✅ |
 | V31 | Annuler l'avoir d'une facture | La facture redevient due du même montant | Reste dû rétabli en entier. | ✅ |
+| V32 | Facture validée au mauvais client, pas encore remise | La corriger sans perdre le numéro | Même numéro, bon client, stock et soldes justes. | ✅ |
 
 ## Achats
 

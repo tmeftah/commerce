@@ -230,8 +230,8 @@ describe("Ventes", () => {
   scenario("V26", "B", "Annuler une facture d'il y a deux mois, déjà remise au client", "Une alerte : un avoir est préférable", async () => {
     const f = await valide("sales", "invoice", await nouveauClient(), [ligne((await nouvelArticle()).id, 1)], { date: jour(-60), ext: { stock: { move: false } } }).catch(() => null);
     if (!f) return ecart("Scénario impossible.");
-    const r = await annuler("sales", f.id);
-    return constat(refuse(r), message(r), "Annulée sans mise en garde : le chiffre d'affaires et la TVA d'un mois déjà déclaré changent. Seule la clôture de période l'empêche.");
+    const r = await admin.post(`/sales/documents/${f.id}/cancel`, { reason: "Audit", received: true });
+    return constat(refuse(r), `L'écran demande si le client l'a reçue. « ${message(r)} »`, "Annulée sans mise en garde : le chiffre d'affaires et la TVA d'un mois déjà déclaré changent. Seule la clôture de période l'empêche.");
   });
 
   scenario("V27", "A", "Le client change d'adresse ou de nom après la facture", "L'ancienne facture ne change pas", async () => {
@@ -273,6 +273,15 @@ describe("Ventes", () => {
     fait(await annuler("sales", av.id));
     const apres = await reste("sales", f.id);
     return constat(pendant < f.total && apres === f.total, "Reste dû rétabli en entier.", `Reste ${apres / 1000} sur ${f.total / 1000}.`);
+  });
+
+  scenario("V32", "A", "Facture validée au mauvais client, pas encore remise", "La corriger sans perdre le numéro", async () => {
+    const a = await nouvelArticle(10);
+    const f = await valide("sales", "invoice", await nouveauClient(), [ligne(a.id, 4)]);
+    const bon = await nouveauClient();
+    const r = await admin.post(`/sales/documents/${f.id}/correct`, { ...f, customerId: bon, lines: [ligne(a.id, 3)], received: false, reason: "Audit" });
+    return constat(!refuse(r) && r.data.number === f.number && (await niveau(a.sku)).onHand === q(7) && (await solde("customer", f.customerId)).balance === 0 && (await solde("customer", bon)).balance === r.data.total,
+      "Même numéro, bon client, stock et soldes justes.", message(r) || "Numéro, stock ou solde faux.");
   });
 });
 void conforme;

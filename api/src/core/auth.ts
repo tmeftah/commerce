@@ -1,3 +1,4 @@
+import { EXPLICIT_PERMISSIONS } from "@app/shared";
 import { and, eq, gt, lt, ne } from "drizzle-orm";
 import type { Context, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
@@ -95,6 +96,7 @@ export const requireOwnPassword: MiddlewareHandler<AppEnv> = async (c, next) => 
 export function can(user: AuthUser, permission: string): boolean {
   if (user.isSuperadmin) return true;
   if (user.permissions.has(permission)) return true;
+  if (EXPLICIT_PERMISSIONS.includes(permission)) return false; // not part of "<module>.*"
   const parts = permission.split(".");
   for (let i = parts.length - 1; i > 0; i--) {
     if (user.permissions.has(parts.slice(0, i).join(".") + ".*")) return true;

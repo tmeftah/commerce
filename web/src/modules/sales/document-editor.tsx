@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { DropdownMenu } from "radix-ui";
-import { ArrowLeft, Ban, CheckCircle2, ChevronDown, Copy, GripVertical, PackageCheck, PackageOpen, Printer, Shuffle, Trash2, TriangleAlert, X } from "lucide-react";
+import { ArrowLeft, Ban, PencilLine, CheckCircle2, ChevronDown, Copy, GripVertical, PackageCheck, PackageOpen, Printer, Shuffle, Trash2, TriangleAlert, X } from "lucide-react";
 import {
   computeDocument, describeCost, DOCUMENT_FLOW, DOCUMENT_LABELS, formatAmount, formatQty, formatRate, lossBelowCost, STATUS_LABELS,
   type DocumentType, type UnitCost,
@@ -40,6 +40,7 @@ interface CustomerDetail {
   paymentTermsDays: number;
   city: string | null;
   matriculeFiscal: string | null;
+  kind: "company" | "individual";
 }
 
 type Line = DocLine & { key: string };
@@ -115,8 +116,13 @@ function Editor() {
   const customer = useQuery({ queryKey: ["/sales/customers", v.customerId], queryFn: () => api.get<CustomerDetail>(`/sales/customers/${v.customerId}`), enabled: !!v.customerId });
 
   const status = id ? doc.data?.status : "draft";
-  const editable = !!type && status === "draft" && can(docPerm(type, "edit"));
-  const canOverride = can("sales.prices.override");
+  /** Correcting a validated invoice that the customer never received: same number, nothing saved before the end. */
+  const [correcting, setCorrecting] = useState(false);
+  useEffect(() => setCorrecting(false), [id]);
+  const editable = correcting || (!!type && status === "draft" && can(docPerm(type, "edit")));
+  /** Goods that a BL already took out: only prices can be corrected. */
+  const goodsLocked = correcting && !!doc.data?.sources.some((s) => s.type === "delivery");
+  const canOverride = correcting || can("sales.prices.override");
   const flow = type ? DOCUMENT_FLOW[type] : null;
   const cust = customer.data;
   const defaultPriceList = catalog.data?.priceLists.find((p) => p.isDefault)?.id ?? catalog.data?.priceLists[0]?.id ?? null;
@@ -197,7 +203,7 @@ function Editor() {
   const exemptLine = (l: Line) => editable && !!cust?.vatExempt && !(type === "credit_note" && l.sourceLineId);
   const taxOf = (l: Line) => (exemptLine(l) ? 0 : l.taxBp);
   const totals = useMemo(() => {
-    const stamp = flow?.stamped && !cust?.stampExempt ? settings.data?.stampMillimes ?? 1000 : 0;
+    const stamp = flow?.stamped && !cust?.stampExempt ? (correcting && doc.data?.stamp) || (settings.data?.stampMillimes ?? 1000) : 0;
     const d = id && !editable ? doc.data : undefined;
     const computed = computeDocument(v.lines.map((l) => ({ ...l, taxBp: d ? l.taxBp : taxOf(l) })), { fodecBp: settings.data?.fodecBp, stamp: d ? d.stamp : stamp });
     // a validated document shows what was recorded, whatever the settings and the customer have become
@@ -349,19 +355,78 @@ function Editor() {
     if (ok) action.mutate({ kind: "validate", body: { updatedAt: version.current } });
   };
 
-  useHotkey(["mod+s"], () => editable && save.mutate(), { inInputs: true });
-  useHotkey("escape", back);
+  /* ─────────── invoice already validated: correct, cancel or avoir ─────────── */
+
+  const canAvoir = !!doc.data?.targets.includes("credit_note") && can(docPerm("credit_note", "edit"));
+  /** True when the customer never got the invoice. If they did, only an avoir can change it. */
+  const notReceived = async (verb: string) => {
+    const answer = await confirm({
+      title: "Le client a-t-il déjà reçu cette facture ?",
+      message: `Sur papier, par e-mail ou en photo. S'il l'a reçue, faites un avoir : elle ne peut plus être ${verb}.`,
+      confirmLabel: "Non, pas encore",
+      other: { label: canAvoir ? "Oui : faire un avoir" : "Oui" },
+    });
+    if (answer === "other") {
+      if (canAvoir) action.mutate({ kind: "convert", body: { type: "credit_note", sourceIds: [id], date: todayISO() } });
+      else toast.info("Il faut un avoir : demandez-le à une personne qui a ce droit.");
+    }
+    return answer === "ok";
+  };
+  const canCorrect = type === "invoice" && status === "validated" && !correcting && can("sales.invoice.correct");
+  const startCorrection = async () => {
+    if (await notReceived("corrigée")) setCorrecting(true);
+  };
+  const stopCorrection = async () => {
+    if (form.dirty && !(await confirm({ title: "Abandonner la correction ?", message: "La facture reste comme elle était.", danger: true, confirmLabel: "Abandonner" }))) return;
+    setCorrecting(false);
+    if (doc.data) load(doc.data);
+  };
+  const correct = useSave((body: object) => api.post<SalesDocument>(`/sales/documents/${id}/correct`, body), {
+    form,
+    invalidate: [["/sales/documents"], ["/products/lookup"], ["/payments/parties"], ["/payments/documents"]],
+    success: "Facture corrigée",
+    onStale: () => { setCorrecting(false); void reload(); },
+    onSuccess: (d) => {
+      qc.setQueryData(["/sales/documents", d.id], d);
+      load(d);
+      setCorrecting(false);
+    },
+  });
+  const saveCorrection = async () => {
+    if (checking.current || correct.isPending) return;
+    if (!form.dirty) return void toast.info("Rien n'a été changé.");
+    if (!v.customerId) return form.setErrors({ customerId: "Choisissez un client." });
+    checking.current = true;
+    try {
+      const prices = await breakPrices(v.lines);
+      const body = { ...payload(v.lines.map((l) => (prices.has(l.key) ? { ...l, unitPrice: prices.get(l.key)! } : l))), received: false };
+      const reason = await confirmValidation(`/sales/documents/${id}/correct`, {
+        title: `Corriger la facture ${doc.data?.number} ?`,
+        message: "Le numéro et la date ne changent pas. L'ancienne version reste dans le journal.",
+        body, confirmLabel: "Corriger", prompt: { label: "Motif de la correction", required: true },
+      });
+      if (reason) correct.mutate({ ...body, reason });
+    } finally {
+      checking.current = false;
+    }
+  };
+
+  useHotkey(["mod+s"], () => (correcting ? void saveCorrection() : editable && save.mutate()), { inInputs: true });
+  useHotkey("escape", () => (correcting ? void stopCorrection() : back()));
+  useHotkey("m", () => void startCorrection(), { enabled: canCorrect });
   useHotkey("mod+p", () => id && window.open(`/sales/${id}/print`, "_blank"), { inInputs: true });
-  const canValidate = editable && !!type && can(docPerm(type, "validate"));
+  const canValidate = editable && !correcting && !!type && can(docPerm(type, "validate"));
   // on a new document, the first press saves the draft
+  useHotkey("mod+shift+enter", () => void saveCorrection(), { inInputs: true, enabled: correcting });
   useHotkey("mod+shift+enter", () => (id ? void validate() : !save.isPending && save.mutate()), { inInputs: true, enabled: canValidate });
   const [transformOpen, setTransformOpen] = useState(false);
   const targets = (doc.data?.targets ?? []).filter((t) => can(docPerm(t, "edit")));
-  useHotkey("t", () => setTransformOpen(true), { enabled: targets.length > 0 });
+  useHotkey("t", () => setTransformOpen(true), { enabled: targets.length > 0 && !correcting });
   useHotkey("mod+enter", () => document.getElementById("line-search")?.focus(), { inInputs: true, enabled: editable });
 
   /* ─────────── lines ─────────── */
 
+  const [customerCard, setCustomerCard] = useState<number | null>(null);
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const addItem = (item: LookupItem, qty = 1000) => {
     const existing = v.lines.find((l) => l.variantId === item.variantId && !l.sourceLineId);
@@ -462,6 +527,7 @@ function Editor() {
 
   const d = doc.data;
   const labels = DOCUMENT_LABELS[type];
+  const freeCredit = type === "credit_note" && !d?.sources.some((s) => s.type === "invoice");
   const transformedInto = (l: Line) => Object.entries(l.transformed ?? {}).filter(([, q]) => q);
 
   return (
@@ -480,7 +546,7 @@ function Editor() {
         actions={
           <>
             {id && <Button variant="ghost" icon={<Printer size={14} />} onClick={() => window.open(`/sales/${id}/print`, "_blank")} shortcut="mod+p">Imprimer</Button>}
-            {id && (
+            {id && !correcting && (
               <DropdownMenu.Root>
                 <DropdownMenu.Trigger asChild><Button variant="ghost" icon={<ChevronDown size={14} />}>Plus</Button></DropdownMenu.Trigger>
                 <DropdownMenu.Portal>
@@ -494,10 +560,13 @@ function Editor() {
                           if (reason) action.mutate({ kind: "close", body: { reason } });
                         }}>Solder le reste</MenuItem>
                       ))}
+                    {canCorrect && <MenuItem icon={PencilLine} shortcut="m" onSelect={() => void startCorrection()}>Corriger la facture</MenuItem>}
                     {d?.status === "validated" && can("sales.documents.cancel") && (
                       <MenuItem icon={Ban} danger onSelect={async () => {
+                        const invoice = type === "invoice";
+                        if (invoice && !(await notReceived("annulée"))) return;
                         const reason = await confirm({ title: "Annuler ce document ?", message: "Le document reste dans l'historique avec le statut « Annulé ». Sa numérotation est conservée.", prompt: { label: "Motif d'annulation", required: true }, danger: true, confirmLabel: "Annuler le document" });
-                        if (reason) action.mutate({ kind: "cancel", body: { reason } });
+                        if (reason) action.mutate({ kind: "cancel", body: { reason, ...(invoice ? { received: false } : {}) } });
                       }}>Annuler le document</MenuItem>
                     )}
                     {d?.status === "draft" && can(docPerm(type, "edit")) && (
@@ -507,7 +576,7 @@ function Editor() {
                 </DropdownMenu.Portal>
               </DropdownMenu.Root>
             )}
-            {targets.length > 0 && (
+            {targets.length > 0 && !correcting && (
               <DropdownMenu.Root open={transformOpen} onOpenChange={setTransformOpen}>
                 <DropdownMenu.Trigger asChild><Button icon={<Shuffle size={14} />} shortcut="t">Transformer en…</Button></DropdownMenu.Trigger>
                 <DropdownMenu.Portal>
@@ -521,7 +590,13 @@ function Editor() {
                 </DropdownMenu.Portal>
               </DropdownMenu.Root>
             )}
-            {editable && <Button variant={id ? "secondary" : "primary"} loading={save.isPending} onClick={() => save.mutate()} shortcut="mod+s">Enregistrer</Button>}
+            {correcting && (
+              <>
+                <Button variant="ghost" onClick={() => void stopCorrection()} shortcut="escape">Abandonner</Button>
+                <Button variant="primary" icon={<CheckCircle2 size={14} />} loading={correct.isPending} onClick={() => void saveCorrection()} shortcut="mod+s">Enregistrer la correction</Button>
+              </>
+            )}
+            {editable && !correcting && <Button variant={id ? "secondary" : "primary"} loading={save.isPending} onClick={() => save.mutate()} shortcut="mod+s">Enregistrer</Button>}
             {canValidate && id && (
               <Button variant="primary" icon={<CheckCircle2 size={14} />} loading={action.isPending} onClick={validate} shortcut="mod+shift+enter">Valider</Button>
             )}
@@ -541,7 +616,25 @@ function Editor() {
               <span className="font-medium text-fg">Commande soldée le {formatDateTime(d.closedAt)}.</span> Motif : {d.closeReason}
             </div>
           )}
-          {id && d && editable && <LinkBanner path={`/sales/documents/${id}`} version={d.updatedAt} labels={DOCUMENT_LABELS} loading={action.isPending || save.isPending} onLink={link} />}
+          {correcting && (
+            <div className="rounded-lg border border-border bg-subtle px-4 py-3 text-[12.5px] text-fg-muted" role="status">
+              <span className="font-medium text-fg">Correction en cours.</span> Le numéro et la date ne changent pas.
+              {goodsLocked && " La facture vient d'un bon de livraison : seuls les prix peuvent changer."}
+            </div>
+          )}
+          {!correcting && d?.correctedAt && (
+            <div className="rounded-lg border border-border bg-subtle px-4 py-3 text-[12.5px] text-fg-muted">
+              <span className="font-medium text-fg">Facture corrigée le {formatDateTime(d.correctedAt)}</span> par {d.correctedByName ?? "—"}. Motif : {d.correctReason}
+            </div>
+          )}
+          {freeCredit && editable && (
+            <div className="rounded-lg border border-border bg-subtle px-4 py-3 text-[12.5px] text-fg-muted">
+              {can("sales.credit_note.free")
+                ? "Avoir sans facture dans l'application : indiquez le numéro de l'ancienne facture. Sinon, ouvrez la facture et choisissez « Transformer en… »."
+                : "Un avoir se fait depuis sa facture : ouvrez la facture, puis « Transformer en… » → « Avoir ». Celui-ci ne pourra pas être validé."}
+            </div>
+          )}
+          {id && d && editable && !correcting && <LinkBanner path={`/sales/documents/${id}`} version={d.updatedAt} labels={DOCUMENT_LABELS} loading={action.isPending || save.isPending} onLink={link} />}
           {(d?.sources.length || d?.derived.length) ? (
             <div className="flex flex-wrap items-center gap-2 text-[12px] text-fg-muted">
               {d.sources.length > 0 && <span>Origine :</span>}
@@ -555,6 +648,7 @@ function Editor() {
           <fieldset disabled={!editable} className="grid grid-cols-[1.4fr_1fr] gap-4">
             <Card title="Client" actions={v.customerId && <div className="flex items-center gap-4"><Slot name="party.links" kind="customer" id={v.customerId} from="document" hotkeys /></div>}>
               <CustomerPicker
+                disabled={goodsLocked}
                 value={v.customerId}
                 label={d?.customer && d.customerId === v.customerId ? d.customer.name : cust?.name}
                 invalid={!!errors.customerId}
@@ -581,20 +675,27 @@ function Editor() {
                   })()}
                 </div>
               )}
-              <Slot name="sales.document.customer" customerId={v.customerId} total={d?.sources.length && d.sources.every((s) => s.type === "delivery") ? 0 : totals.total} editable={editable} />
+              {type === "invoice" && editable && v.customerId && cust && cust.kind === "company" && !cust.matriculeFiscal && (
+                <div className="mt-3 flex items-center justify-between gap-3 rounded-md bg-danger/8 px-2.5 py-1.5 text-[12px] text-danger" role="status">
+                  Matricule fiscal obligatoire pour une société.
+                  {can("sales.customers.manage") && <Button variant="secondary" onClick={() => setCustomerCard(v.customerId)}>Compléter la fiche</Button>}
+                </div>
+              )}
+              {customerCard && <CustomerDialog id={customerCard} readOnly={false} onClose={() => setCustomerCard(null)} />}
+              <Slot name="sales.document.customer" customerId={v.customerId} total={d?.sources.length && d.sources.every((s) => s.type === "delivery") ? 0 : totals.total} editable={editable && !correcting} />
             </Card>
             <Card title="Document">
               <div className="grid grid-cols-2 gap-3">
                 <Field label="Date" error={errors.date}>
-                  <input type="date" className={inputClass} value={v.date} onChange={(e) => set("date", e.target.value)} />
+                  <input type="date" className={inputClass} disabled={correcting} value={v.date} onChange={(e) => set("date", e.target.value)} />
                 </Field>
                 {flow?.hasDueDate ? (
                   <Field label={flow.dueDateLabel} error={errors.dueDate} hint={!v.dueDate ? "Calculée automatiquement" : undefined}>
                     <input type="date" className={inputClass} value={v.dueDate ?? ""} onChange={(e) => set("dueDate", e.target.value || null)} />
                   </Field>
                 ) : <div />}
-                <Field label="Référence client">
-                  <Input value={v.reference} onChange={(e) => set("reference", e.target.value)} placeholder="N° bon de commande…" />
+                <Field label={freeCredit ? "N° de l'ancienne facture" : "Référence client"}>
+                  <Input value={v.reference} onChange={(e) => set("reference", e.target.value)} placeholder={freeCredit ? "FA…" : "N° bon de commande…"} />
                 </Field>
                 <Field label="Liste de prix">
                   <Select value={v.priceListId ?? ""} onChange={(e) => changePriceList(Number(e.target.value) || null)}>
@@ -650,7 +751,7 @@ function Editor() {
                       data-line={l.key}
                       className="group border-b border-border/70 focus-within:bg-subtle/60"
                       onKeyDown={(e) => {
-                        if (ro) return;
+                        if (ro || goodsLocked) return;
                         if ((e.metaKey || e.ctrlKey) && e.key === "Backspace") { e.preventDefault(); removeLine(l.key); }
                         else if (e.altKey && e.key === "ArrowUp") { e.preventDefault(); moveLine(l.key, -1); }
                         else if (e.altKey && e.key === "ArrowDown") { e.preventDefault(); moveLine(l.key, 1); }
@@ -679,7 +780,7 @@ function Editor() {
                         )}
                       </td>
                       <td className="px-1 py-1.5">
-                        {ro ? <div className="text-right tnum">{formatQty(l.quantity)} <span className="text-fg-subtle">{l.unit}</span></div> : (
+                        {ro || goodsLocked ? <div className="text-right tnum">{formatQty(l.quantity)} <span className="text-fg-subtle">{l.unit}</span></div> : (
                           <QtyInput
                             data-col="qty"
                             className="h-7"
@@ -713,7 +814,7 @@ function Editor() {
                       </td>
                       <td className={cn("px-2 py-1.5 text-right font-medium tnum", bc && "text-warn")}>{formatAmount(t?.net)}</td>
                       <td className="pr-2 text-center">
-                        {!ro && (
+                        {!ro && !goodsLocked && (
                           <button tabIndex={-1} onClick={() => removeLine(l.key)} className="rounded p-1 text-fg-subtle opacity-0 hover:bg-hover hover:text-fg group-hover:opacity-100" title="Supprimer (⌘⌫)">
                             <X size={13} />
                           </button>
@@ -724,7 +825,7 @@ function Editor() {
                 })}
               </tbody>
             </table>
-            {editable ? (
+            {goodsLocked ? null : editable ? (
               <LineSearch priceListId={effectivePriceList} params={{ date: v.date, warehouseId: (v.ext.stock as { warehouseId?: number } | undefined)?.warehouseId }} onPick={addItem} onFree={addFree} />
             ) : !v.lines.length ? (
               <div className="py-8 text-center text-fg-subtle">Aucune ligne</div>
@@ -741,7 +842,7 @@ function Editor() {
               <Field label="Notes internes">
                 <Textarea rows={2} value={v.internalNotes} onChange={(e) => set("internalNotes", e.target.value)} />
               </Field>
-              {editable && (
+              {editable && !goodsLocked && (
                 <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11.5px] text-fg-subtle">
                   <span className="flex items-center gap-1.5"><Kbd>mod+enter</Kbd> ajouter une ligne</span>
                   <span className="flex items-center gap-1.5"><Kbd>mod+backspace</Kbd> supprimer la ligne</span>
@@ -750,7 +851,7 @@ function Editor() {
                 </div>
               )}
             </fieldset>
-              {id && d && <Slot name="documents.editor.footer" module="sales" documentId={id} type={type} status={d.status} />}
+              {id && d && !correcting && <Slot name="documents.editor.footer" module="sales" documentId={id} type={type} status={d.status} />}
             </div>
             <Card bodyClassName="p-0">
               {lossCount > 0 && (
@@ -803,18 +904,19 @@ function DocChip({ doc }: { doc: { id: number; type: DocumentType; number: strin
   );
 }
 
-function MenuItem({ icon: Icon, children, onSelect, danger }: { icon: typeof Copy; children: React.ReactNode; onSelect: () => void; danger?: boolean }) {
+function MenuItem({ icon: Icon, children, onSelect, danger, shortcut }: { icon: typeof Copy; children: React.ReactNode; onSelect: () => void; danger?: boolean; shortcut?: string }) {
   return (
-    <DropdownMenu.Item onSelect={onSelect} className={cn("flex h-8 cursor-default items-center gap-2.5 rounded-md px-2 text-[13px] outline-none data-[highlighted]:bg-hover", danger && "text-danger")}>
+    <DropdownMenu.Item onSelect={onSelect} className={cn("group flex h-8 cursor-default items-center gap-2.5 rounded-md px-2 text-[13px] outline-none data-[highlighted]:bg-hover", danger && "text-danger")}>
       <Icon size={14} className={danger ? "" : "text-fg-subtle"} />
       {children}
+      {shortcut && <Kbd className="ml-auto hidden group-data-[highlighted]:inline-flex">{shortcut}</Kbd>}
     </DropdownMenu.Item>
   );
 }
 
 /* ───────────────────────────── customer picker ───────────────────────────── */
 
-function CustomerPicker({ value, label, onChange, invalid, autoFocus }: { value: number | null; label?: string; onChange: (id: number) => void; invalid?: boolean; autoFocus?: boolean }) {
+function CustomerPicker({ value, label, onChange, invalid, autoFocus, disabled }: { disabled?: boolean; value: number | null; label?: string; onChange: (id: number) => void; invalid?: boolean; autoFocus?: boolean }) {
   const { can } = useAuth();
   const [creating, setCreating] = useState<string | null>(null);
   const [q, setQ] = useState("");
@@ -836,6 +938,7 @@ function CustomerPicker({ value, label, onChange, invalid, autoFocus }: { value:
     <Autocomplete
       className="h-9 text-[14px]"
       autoFocus={autoFocus}
+      disabled={disabled}
       selectedLabel={value ? label ?? "…" : undefined}
       selectedValue={value}
       items={items}

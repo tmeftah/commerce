@@ -78,6 +78,8 @@ interface ConfirmOptions {
   /** Information only: a single "Fermer" button. */
   alert?: boolean;
   prompt?: { label: string; placeholder?: string; required?: boolean };
+  /** A second answer: resolves to "other". */
+  other?: { label: string };
 }
 type ConfirmFn = (o: ConfirmOptions) => Promise<string | false>;
 
@@ -111,7 +113,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
           open={state.open}
           onOpenChange={(v) => !v && close(false)}
           title={state.title}
-          className="w-[min(440px,calc(100vw-32px))]"
+          className={state.other ? "w-[min(500px,calc(100vw-32px))]" : "w-[min(440px,calc(100vw-32px))]"}
           onSubmit={ok}
           footer={
             <>
@@ -120,6 +122,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
                   Annuler
                 </Button>
               )}
+              {state.other && <Button variant="secondary" onClick={() => close("other")}>{state.other.label}</Button>}
               <Button variant={state.danger ? "danger" : "primary"} type="submit" onClick={ok} shortcut="enter">
                 {state.alert ? "Fermer" : state.confirmLabel ?? "Confirmer"}
               </Button>

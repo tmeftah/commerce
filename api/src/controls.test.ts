@@ -25,7 +25,7 @@ const validated = async (type: string, lines: unknown[], extra = {}) => ok(await
 const received = async (type: string, lines: unknown[], extra = {}) => ok(await admin.post(`/purchases/documents/${ok(await purchase(type, lines, extra)).id}/validate`));
 const convert = (id: number | number[], type: string, module = "sales") => admin.post(`/${module}/documents/convert`, { type, sourceIds: [id].flat() });
 const convertValid = async (id: number, type: string, module = "sales") => ok(await admin.post(`/${module}/documents/${ok(await convert(id, type, module)).id}/validate`));
-const newCustomer = async (code: string, extra = {}) => ok(await admin.post("/sales/customers", { code, name: `Client ${code}`, ...extra })).id as number;
+const newCustomer = async (code: string, extra = {}) => ok(await admin.post("/sales/customers", { code, name: `Client ${code}`, matriculeFiscal: "7654321/B/M/000", ...extra })).id as number;
 const newProduct = async (sku: string, extra = {}) => ok(await admin.post("/products/items", { sku, name: `Article ${sku}`, type: "stock", variants: [{ sku }], ...extra }));
 const cmp = async (sku: string) => (await admin.get(`/stock/levels?q=${sku}`)).data.items.find((i: any) => i.sku === sku)?.unitCost;
 const settlement = async (id: number) => (await admin.get(`/payments/documents/sales/${id}`)).data;
@@ -628,6 +628,152 @@ describe("steps in any order", () => {
     expect(nextFreeNumber("{PREFIX}-{SEQ5}", "D", "2027-01-02", () => ++seq, (x) => x === "D-00001" || x === "D-00002")).toBe("D-00003");
     expect(first.number).toMatch(/-\d{5}$/);
     setSetting("sales", settings);
+  });
+});
+
+describe("correcting a validated invoice", () => {
+  let n = 0;
+  let c1: number;
+  let c2: number;
+  const stocked = async (quantity = 20_000) => {
+    const sku = `CORRECT-${++n}`;
+    const id = (await newProduct(sku)).variants[0].id as number;
+    const wh = (await admin.get("/stock/warehouses/options")).data[0].id;
+    ok(await admin.post(`/stock/operations/${ok(await admin.post("/stock/operations", { type: "adjustment", date: today(), warehouseId: wh, lines: [{ variantId: id, quantity }] })).id}/validate`));
+    return { sku, id };
+  };
+  const onHand = async (sku: string) => (await admin.get(`/stock/levels?q=${sku}`)).data.items.find((i: any) => i.sku === sku).onHand;
+  const correct = (d: any, change = {}, extra = {}, as = admin) => as.post(`/sales/documents/${d.id}/correct`, { ...d, ...change, received: false, reason: "Erreur de client", ...extra });
+  const balance = async (c: number) => (await admin.get(`/payments/statement/customer/${c}`)).data.summary.balance;
+  beforeAll(async () => {
+    c1 = await newCustomer("CORRECT-A");
+    c2 = await newCustomer("CORRECT-B", { paymentTermsDays: 30 });
+  });
+
+  it("changes customer and lines under the same number and date, with stock and balances right", async () => {
+    const [a, b] = [await stocked(), await stocked()];
+    const inv = await validated("invoice", [line(a.id, 5_000)], { customerId: c1, date: day(-1) });
+    const next = await validated("invoice", [line(service)]); // a later one: the date order must not block
+    const d = ok(await correct(inv, { customerId: c2, date: today(), lines: [line(a.id, 2_000), line(b.id, 3_000, 50_000)] }));
+    expect(d).toMatchObject({ id: inv.id, number: inv.number, date: day(-1), status: "validated", customerId: c2, correctReason: "Erreur de client", correctedByName: expect.any(String), dueDate: day(29) });
+    expect(d.customer.code).toBe("CORRECT-B");
+    expect(d.validatedAt).toBe(inv.validatedAt);
+    expect(d.stamp).toBe(inv.stamp);
+    expect([await onHand(a.sku), await onHand(b.sku)]).toEqual([18_000, 17_000]);
+    expect([await balance(c1), await balance(c2)]).toEqual([0, d.total]);
+    // the number after stays the next one
+    expect(Number((await validated("invoice", [line(service)])).number.slice(-5))).toBe(Number(next.number.slice(-5)) + 1);
+    // again, then cancelled: the goods come back once
+    const again = ok(await correct(d, { lines: [line(a.id, 4_000)] }));
+    expect([await onHand(a.sku), await onHand(b.sku)]).toEqual([16_000, 20_000]);
+    ok(await admin.post(`/sales/documents/${again.id}/cancel`, { reason: "x", received: false }));
+    expect([await onHand(a.sku), await onHand(b.sku), await balance(c2)]).toEqual([20_000, 20_000, 0]);
+    const log = (await admin.get("/core/audit?pageSize=100")).data.items.filter((x: any) => x.action === "correct" && x.entityId === inv.id);
+    expect(log).toHaveLength(2);
+    expect(log[1].summary).toMatch(/Client CORRECT-A → Client CORRECT-B.*Erreur de client/);
+  });
+
+  it("is a right of its own: neither « sales.* » nor a seller has it", async () => {
+    const inv = await validated("invoice", [line(service)], { customerId: c1 });
+    const user = async (name: string, permissions: string[]) => {
+      const role = ok(await admin.post("/core/roles", { name, permissions }));
+      ok(await admin.post("/core/users", { username: name, name, roleIds: [role.id], password: `${name}-pass` }));
+      return session(name, `${name}-pass`);
+    };
+    const boss = await user("patronne", ["sales.*", "payments.*"]);
+    expect((await correct(inv, {}, {}, boss)).status).toBe(403);
+    expect((await correct(inv, {}, {}, clerk)).status).toBe(403);
+    expect((await boss.post(`/sales/documents/${inv.id}/correct/check`, { ...inv, received: false })).status).toBe(403);
+    const trusted = await user("confiance", ["sales.*", "sales.invoice.correct"]);
+    expect(ok(await correct(inv, { reference: "BC-9" }, {}, trusted)).reference).toBe("BC-9");
+  });
+
+  it("refuses an invoice the customer has, one that is settled, credited, closed or changed meanwhile", async () => {
+    const make = () => validated("invoice", [line(service)], { customerId: c1 });
+    const inv = await make();
+    expect((await correct(inv, {}, { received: true })).status).toBe(422);
+    expect((await correct(inv, {}, { received: undefined })).status).toBe(422);
+    expect((await correct(inv, {}, { reason: "" })).status).toBe(422);
+    expect((await admin.post(`/sales/documents/${inv.id}/cancel`, { reason: "x", received: true })).data.error.message).toMatch(/avoir/);
+    const pay = ok(await admin.post("/payments/payments", { partyKind: "customer", direction: "in", partyId: c1, date: today(), method: "cash", amount: 10_000, allocations: [{ documentId: inv.id, amount: 10_000 }] }));
+    expect((await correct(inv)).data.error.message).toMatch(/règlement/);
+    ok(await admin.post(`/payments/payments/${pay.id}/cancel`, { reason: "x" }));
+    const fixed = ok(await correct(inv, { notes: "ok" }));
+    expect((await correct(inv, { notes: "old screen" })).data.error.code).toBe("stale");
+
+    const cn = ok(await convert(fixed.id, "credit_note"));
+    expect((await correct(fixed)).data.error.message).toMatch(/avoir brouillon/);
+    ok(await admin.post(`/sales/documents/${cn.id}/validate`));
+    expect((await correct(fixed)).status).toBe(409);
+
+    const old = await validated("invoice", [line(service)], { customerId: c1, date: day(-3) });
+    ok(await admin.put("/core/settings/closing", { closedUntil: day(-2) }));
+    expect((await correct(old)).data.error.message).toMatch(/clôturée/);
+    ok(await admin.put("/core/settings/closing", { closedUntil: null }));
+    for (const d of [await validated("order", [line(service)]), ok(await sale("invoice", [line(service)]))]) expect((await correct(d)).status).toBe(409);
+  });
+
+  it("changes nothing when it is refused or only checked", async () => {
+    const a = await stocked(5_000);
+    const inv = await validated("invoice", [line(a.id, 2_000)], { customerId: c1 });
+    const bare = await newCustomer("CORRECT-BARE", { matriculeFiscal: null });
+    const seen = (await admin.post(`/sales/documents/${inv.id}/correct/check`, { ...inv, customerId: bare, received: false })).data.issues;
+    expect(seen).toEqual([{ level: "block", message: expect.stringMatching(/Matricule fiscal manquant/) }]);
+    expect((await correct(inv, { customerId: bare })).status).toBe(409);
+    expect((await admin.post(`/sales/documents/${inv.id}/correct/check`, { ...inv, lines: [line(a.id, 3_000)], received: false })).data.issues).toEqual([]);
+    expect(await onHand(a.sku)).toBe(3_000);
+    expect((await admin.get(`/sales/documents/${inv.id}`)).data).toMatchObject({ customerId: c1, status: "validated", correctedAt: null, total: inv.total });
+  });
+
+  it("changes only prices when a delivery note took the goods out", async () => {
+    const a = await stocked();
+    const bl = await validated("delivery", [line(a.id, 4_000)], { customerId: c1 });
+    const inv = await convertValid(bl.id, "invoice");
+    for (const change of [{ customerId: c2 }, { lines: [{ ...inv.lines[0], quantity: 3_000 }] }, { lines: [...inv.lines, line(service)] }]) {
+      expect((await correct(inv, change)).data.error.message).toMatch(/seuls les prix/);
+    }
+    const d = ok(await correct(inv, { lines: [{ ...inv.lines[0], unitPrice: 90_000 }] }));
+    expect(d.net).toBe(360_000);
+    expect(d.sources.map((s: any) => s.id)).toEqual([bl.id]);
+    expect(await onHand(a.sku)).toBe(16_000);
+    expect((await convert(bl.id, "invoice")).status).toBe(409); // still invoiced
+  });
+
+  it("gives an order back when its invoice goes to another customer", async () => {
+    const a = await stocked();
+    const order = await validated("order", [line(a.id, 4_000)], { customerId: c1 });
+    const inv = await convertValid(order.id, "invoice");
+    const same = ok(await correct(inv, { lines: [{ ...inv.lines[0], quantity: 3_000 }] }));
+    const level = async () => (await admin.get(`/stock/levels?q=${a.sku}`)).data.items[0];
+    expect(await level()).toMatchObject({ onHand: 17_000, reserved: 1_000 });
+    const d = ok(await correct(same, { customerId: c2 }));
+    expect(d.sources).toEqual([]);
+    expect(await level()).toMatchObject({ onHand: 17_000, reserved: 4_000 });
+  });
+});
+
+describe("invoice rules", () => {
+  it("needs the matricule fiscal of a company, not of a person", async () => {
+    const company = await newCustomer("NO-MF", { matriculeFiscal: null });
+    const inv = ok(await sale("invoice", [line(service)], { customerId: company }));
+    expect((await admin.post(`/sales/documents/${inv.id}/validate`)).data.error.message).toMatch(/Matricule fiscal manquant/);
+    await validated("order", [line(service)], { customerId: company }); // other documents don't need it
+    ok(await admin.put(`/sales/customers/${company}`, { ...(await admin.get(`/sales/customers/${company}`)).data, matriculeFiscal: "1111111/B/M/000" }));
+    expect(ok(await admin.post(`/sales/documents/${inv.id}/validate`)).customer.matriculeFiscal).toBe("1111111/B/M/000");
+    await validated("invoice", [line(service)], { customerId: await newCustomer("PERSON", { matriculeFiscal: null, kind: "individual" }) });
+  });
+
+  it("makes an avoir from its invoice only, except an old one with the right to", async () => {
+    const free = async (reference: string | null) => ok(await sale("credit_note", [line(service)], { reference }));
+    const role = ok(await admin.post("/core/roles", { name: "avoirs", permissions: ["sales.*"] }));
+    ok(await admin.post("/core/users", { username: "avoirs", name: "Avoirs", roleIds: [role.id], password: "avoirs-pass" }));
+    const boss = await session("avoirs", "avoirs-pass");
+    const cn = await free("FA-2019-12");
+    expect((await boss.post(`/sales/documents/${cn.id}/validate`)).data.error.message).toMatch(/depuis sa facture/);
+    expect((await admin.post(`/sales/documents/${(await free(null)).id}/validate`)).data.error.message).toMatch(/numéro de l'ancienne facture/);
+    ok(await admin.post(`/sales/documents/${cn.id}/validate`));
+    const inv = await validated("invoice", [line(service)]);
+    ok(await boss.post(`/sales/documents/${ok(await convert(inv.id, "credit_note")).id}/validate`));
   });
 });
 

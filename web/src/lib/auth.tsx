@@ -1,3 +1,4 @@
+import { EXPLICIT_PERMISSIONS } from "@app/shared";
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, setUnauthorizedHandler } from "./api";
@@ -57,6 +58,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (perms.has("*")) return true;
       return (Array.isArray(permission) ? permission : [permission]).some((p) => {
         if (perms.has(p)) return true;
+        if (EXPLICIT_PERMISSIONS.includes(p)) return false; // not part of "<module>.*"
         const parts = p.split(".");
         for (let i = parts.length - 1; i > 0; i--) if (perms.has(parts.slice(0, i).join(".") + ".*")) return true;
         return false;

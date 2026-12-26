@@ -10,15 +10,16 @@ interface Issue {
 
 /**
  * Confirmation before validating a document: asks the server what it would refuse or warn about
- * (loss, stock, credit limit, dates…) and shows it all at once. Resolves to true to go on.
+ * (loss, stock, credit limit, dates…) and shows it all at once. Resolves to false to stop, else to
+ * the text typed in `prompt`. `body`: what to check when it is not saved yet (sent to POST …/check).
  */
 export function useValidationConfirm() {
   const confirm = useConfirm();
   return useCallback(
-    async (path: string, opts: { title: string; message: string }): Promise<boolean> => {
+    async (path: string, opts: { title: string; message: string; body?: unknown; confirmLabel?: string; prompt?: { label: string; required?: boolean } }): Promise<string | false> => {
       let issues: Issue[];
       try {
-        issues = (await api.get<{ issues: Issue[] }>(`${path}/check`)).issues;
+        issues = (await (opts.body ? api.post<{ issues: Issue[] }>(`${path}/check`, opts.body) : api.get<{ issues: Issue[] }>(`${path}/check`))).issues;
       } catch (e) {
         toast.error(e instanceof ApiError ? e.message : "Erreur réseau — vérifiez la connexion au serveur.");
         return false;
@@ -30,16 +31,16 @@ export function useValidationConfirm() {
         </ul>
       );
       if (blocks.length) {
-        await confirm({ title: "Validation impossible", message: list(blocks), alert: true });
+        await confirm({ title: opts.body ? "Correction impossible" : "Validation impossible", message: list(blocks), alert: true });
         return false;
       }
-      const ok = await confirm({
+      return confirm({
         title: opts.title,
         message: issues.length ? <div className="flex flex-col gap-3">{list(issues)}<p>{opts.message}</p></div> : opts.message,
-        confirmLabel: issues.length ? "Valider quand même" : "Valider",
+        confirmLabel: opts.confirmLabel ?? (issues.length ? "Valider quand même" : "Valider"),
+        prompt: opts.prompt,
         danger: issues.length > 0,
       });
-      return ok !== false;
     },
     [confirm],
   );

@@ -1,13 +1,13 @@
 # Audit de l'usage quotidien
 
-**Date :** 26/12/2026 · **Version :** branche `fix/usage-quotidien`, après v0.6.0
+**Date :** 26/12/2026 · **Version :** branche `feat/corriger-facture`, après v0.6.0
 
 ## En bref
 
 Les 12 problèmes graves du premier passage sont corrigés : l'application accepte maintenant les documents saisis dans un autre ordre, et prévient quand la même marchandise risque d'être comptée deux fois.
 
-- 96 situations jouées automatiquement : **58 conformes, 38 écarts** (45 et 51 au premier passage).
-- **Aucun écart grave**, 31 gênants mais contournables, 7 de confort.
+- 97 situations jouées automatiquement : **62 conformes, 35 écarts** (45 et 51 au premier passage, sur 96).
+- **Aucun écart grave**, 28 gênants mais contournables, 7 de confort.
 - 10 contrôles faits à l'écran au premier passage : 8 conformes, 2 écarts.
 
 Trois chantiers règlent la plus grande partie du reste :
@@ -30,10 +30,10 @@ Peu de commerces suivent toujours devis → commande → BL → facture. On saut
 | Livrer, facturer ou créditer plus que le document d'origine | Commande plus grande que le stock, marchandise réservée pour un autre |
 | Même numéro de facture chez le même fournisseur | Document ou encaissement qui ressemble à un autre |
 | Modifier ou annuler dans un mois clôturé, dater dans le futur | Date ancienne, devis expiré |
-| Annuler une facture encore liée à un règlement | Annuler une facture d'un mois passé non clôturé |
-| Supprimer ce qui a déjà servi, désactiver un dépôt plein, changer en service un article qui a du stock | Client désactivé, article archivé, matricule fiscal absent |
-| Format de numéro sans l'année | Document saisi à part alors qu'une commande ou un BL existe |
-| Agir sans en avoir le droit | Avoir sans facture, remboursement sans avance |
+| Annuler une facture encore liée à un règlement, ou que le client a déjà reçue | Annuler une facture d'un mois passé non clôturé |
+| Supprimer ce qui a déjà servi, désactiver un dépôt plein, changer en service un article qui a du stock | Client désactivé, article archivé |
+| Format de numéro sans l'année, facture à une société sans matricule fiscal | Document saisi à part alors qu'une commande ou un BL existe |
+| Agir sans en avoir le droit, avoir sans facture | Remboursement sans avance |
 
 **Au choix du gérant**, dans les paramètres : vente à perte, prix à zéro, stock négatif, plafond de crédit. Un employé est bloqué, un responsable peut confirmer.
 
@@ -80,9 +80,8 @@ Aucun écart A ne reste. Chaque correction est rejouée par `make audit`.
 - Même facture saisie deux fois (V16) ; même encaissement en espèces saisi deux fois (R11).
 - Même facture fournisseur avec un numéro écrit autrement (A11) : risque de la payer deux fois.
 - BL daté d'il y a deux ans (D02).
-- Facture à une société sans matricule fiscal (V24).
 - Vente à un client désactivé (V22) ou d'un article archivé (V23).
-- Avoir sans facture d'origine, sans limite de montant (V13) ; remboursement à un client qui n'a rien payé (R04).
+- Remboursement à un client qui n'a rien payé (R04).
 - Même client créé deux fois (C01), sans moyen de fusionner les fiches (C02).
 
 **Stock**
@@ -98,7 +97,6 @@ Aucun écart A ne reste. Chaque correction est rejouée par `make audit`.
 - Retour partiel avant la facture : le BL ou la réception est à refaire (V07, A08).
 - Le client demande un délai : l'échéance d'une facture validée ne se change pas (V14).
 - Facturer un BL à un autre client que prévu, par exemple une autre société du même patron : le BL est à refaire (L11).
-- Annuler une facture d'un mois passé, sans mise en garde (V26). Un avoir est souvent préférable.
 
 **Règlements**
 
@@ -147,14 +145,17 @@ Aucun écart A ne reste. Chaque correction est rejouée par `make audit`.
 | U09 | Imprimer un document annulé | Mention « Document annulé » | ✅ |
 | U10 | Ouvrir un document qui n'existe pas | « Document introuvable » | ✅ |
 
-## Questions pour vous
+## Réponses reçues
 
-Les propositions suivent la règle ci-dessus. Le tableau « on bloque / on prévient » est aussi à valider.
+1. **Facture validée, pas remise au client :** « Corriger » change le client et les lignes, le numéro reste (V32). Droit à part, réservé à l'administrateur.
+2. **Facture déjà remise :** toujours un avoir. L'écran pose la question avant d'annuler (V26).
+3. **Avoir sans facture :** refusé (V13). Exception pour une ancienne facture absente de l'application, avec un droit à part et son numéro.
+4. **Matricule fiscal :** obligatoire sur la facture d'une société (V24).
 
-1. **Annuler une facture déjà remise au client.** Proposition : permis avec une alerte, et bloqué seulement si le mois est clôturé. À confirmer avec votre comptable.
-2. **Retour avant facture.** Proposition : un « bon de retour » simple, partiel, depuis le BL ou la réception.
-3. **Avoir sans facture.** Proposition : permis, avec une alerte.
-4. **Prix anormal.** Proposition : prévenir à partir de 50 % d'écart.
+## Questions encore ouvertes
+
+1. **Retour avant facture.** Proposition : un « bon de retour » simple, partiel, depuis le BL ou la réception.
+2. **Prix anormal.** Proposition : prévenir à partir de 50 % d'écart.
 
 ## Limites de cet audit
 
@@ -196,3 +197,4 @@ scenario("V32", "B", "Ce qui arrive", "Ce qu'on attend", async () => {
 |---|---|---|---|---|---|---|
 | 26/12/2026 | `1e37a12` | 96 | 45 | 12 | 32 | 7 |
 | 26/12/2026 | `fix/usage-quotidien` | 96 | 58 | 0 | 31 | 7 |
+| 26/12/2026 | `feat/corriger-facture` | 97 | 62 | 0 | 28 | 7 |

@@ -75,6 +75,10 @@ export const salesDocuments = sqliteTable(
     /** Orders: what is left will not come ("soldée"). It is no longer reserved or awaited. */
     closedAt: integer("closed_at", { mode: "timestamp_ms" }),
     closeReason: text("close_reason"),
+    /** Invoices corrected after validation, under the same number (what changed is in the audit log). */
+    correctedAt: integer("corrected_at", { mode: "timestamp_ms" }),
+    correctedBy: integer("corrected_by").references(() => users.id, { onDelete: "set null" }),
+    correctReason: text("correct_reason"),
     ...timestamps(),
   },
   (t) => [

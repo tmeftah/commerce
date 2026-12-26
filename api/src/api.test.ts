@@ -528,9 +528,9 @@ describe("stock", () => {
     const row = r.data.items.find((i: any) => i.sku === sku);
     return { onHand: row?.onHand ?? 0, reserved: row?.reserved ?? 0, available: row?.available ?? 0 };
   };
-  const doc = async (type: string, customer: string, lines: { variantId: number; quantity: number }[], ext?: unknown) => {
+  const doc = async (type: string, customer: string, lines: { variantId: number; quantity: number }[], ext?: unknown, reference: string | null = null) => {
     const res = await admin.post("/sales/documents", {
-      type, customerId: await customerId(customer), date: "2026-04-01", ext,
+      type, customerId: await customerId(customer), date: "2026-04-01", ext, reference,
       lines: lines.map((l) => ({ ...l, unitPrice: 10_000, discountBp: 0, taxBp: 1900, fodec: false })),
     });
     expect(res.status).toBe(201);
@@ -597,9 +597,9 @@ describe("stock", () => {
 
   it("returns goods on credit notes unless restocking is unticked", async () => {
     const before = (await onHand("MART-500", main)).onHand;
-    await validate((await doc("credit_note", "C0003", [{ variantId: hammer.variantId, quantity: 2_000 }])).id);
+    await validate((await doc("credit_note", "C0003", [{ variantId: hammer.variantId, quantity: 2_000 }], {}, "FA-2019-1")).id);
     expect((await onHand("MART-500", main)).onHand).toBe(before + 2_000);
-    await validate((await doc("credit_note", "C0003", [{ variantId: hammer.variantId, quantity: 2_000 }], { stock: { restock: false } })).id);
+    await validate((await doc("credit_note", "C0003", [{ variantId: hammer.variantId, quantity: 2_000 }], { stock: { restock: false } }, "FA-2019-1")).id);
     expect((await onHand("MART-500", main)).onHand).toBe(before + 2_000);
   });
 

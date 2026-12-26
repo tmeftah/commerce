@@ -292,6 +292,17 @@ Rules:
     receipts and supplier invoices work the same way (30 days)
   - a line covering several documents is split; prices typed by hand are kept
 - **Invoice first, BL after.** A direct invoice can be turned into a BL; the goods leave once.
+- **Correcting a validated invoice** (`m`, or *Plus → Corriger la facture*). Only for one the customer never
+  received: the app asks. Customer, lines and prices change; the number and the date stay, stock and
+  balances follow, and the audit log keeps both versions and the reason.
+  - refused once it is paid (even with a bounced cheque), credited, turned into a BL, or in a closed period
+  - made from a BL: only prices can change; made from an order and given to another customer: the order waits again
+  - needs `sales.invoice.correct`, which `sales.*` does not include: only administrators have it until it
+    is ticked in a role (`EXPLICIT_PERMISSIONS` in `shared/src/permissions.ts`)
+- **Cancelling an invoice** asks whether the customer received it. If so, only an avoir is possible.
+- **Avoir** always comes from an invoice. For an old invoice that is not in the app, the right
+  `sales.credit_note.free` (also outside `sales.*`) and the old invoice's number are needed.
+- **Matricule fiscal** is required to validate an invoice for a customer of type *Société*.
 - **Closing an order** (*Plus → Solder le reste*, with a reason). The rest is no longer reserved or
   awaited; what was delivered or invoiced stays as it is. *Rouvrir la commande* undoes it. A draft made
   from the order must be validated or deleted first. Supplier orders work the same way.

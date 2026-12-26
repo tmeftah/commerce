@@ -5,7 +5,7 @@ import {
 } from "@app/shared";
 import { users } from "../../core/schema";
 import { can } from "../../core/auth";
-import { assertFresh, assertPostingDate, getSetting, nextSequence, nextVersion } from "../../core/services";
+import { assertFresh, assertOpenPeriod, assertPostingDate, getSetting, nextSequence, nextVersion } from "../../core/services";
 import { db, type Tx } from "../../db/client";
 import { assertNotClosed, ChainQuota, checkCreditNote, correctedPrice, isPriceCorrection, linkLines, trimCreditNote } from "../../lib/chain";
 import { nextFreeNumber } from "../../lib/numbering";
@@ -63,6 +63,8 @@ export function customerSnapshot(customerId: number, tx: Tx = db): CustomerSnaps
 
 interface WriteOptions {
   canOverridePrices: boolean;
+  /** Timbre to keep (a corrected invoice), instead of the current setting. */
+  stamp?: number;
 }
 
 /**
@@ -148,7 +150,7 @@ export function writeDocument(tx: Tx, input: DocumentInput, userId: number, opts
 
   const flow = DOCUMENT_FLOW[input.type];
   if (flow.hasDueDate && input.dueDate && input.dueDate < input.date) throw validationError({ dueDate: "Antérieure à la date du document." });
-  const stamp = flow.stamped && !customer.stampExempt ? settings.stampMillimes : 0;
+  const stamp = flow.stamped && !customer.stampExempt ? opts.stamp ?? settings.stampMillimes : 0;
   const totals = computeDocument(lines, { fodecBp: settings.fodecBp, stamp });
 
   const docRow = {
@@ -224,22 +226,88 @@ export function validateDocument(tx: Tx, id: number, userId: number, sentVersion
   if (doc.type === "credit_note") trimCreditNote(tx, "sales", id, checkCreditNote(tx, "sales", id));
   const settings = salesSettings(tx);
   const year = doc.date.slice(0, 4);
-  const number = nextFreeNumber(settings.numberFormat, settings.prefixes[doc.type] ?? DOCUMENT_LABELS[doc.type].prefix, doc.date, () => nextSequence(`sales.${doc.type}.${year}`, tx),
+  // a corrected invoice keeps the number it has
+  const number = doc.number ?? nextFreeNumber(settings.numberFormat, settings.prefixes[doc.type] ?? DOCUMENT_LABELS[doc.type].prefix, doc.date, () => nextSequence(`sales.${doc.type}.${year}`, tx),
     (n) => !!tx.select({ id: salesDocuments.id }).from(salesDocuments).where(and(eq(salesDocuments.type, doc.type), eq(salesDocuments.number, n))).get());
   tx.update(salesDocuments)
-    .set({ status: "validated", number, validatedAt: new Date(), validatedBy: userId, customerSnapshot: customerSnapshot(doc.customerId, tx) })
+    .set({ status: "validated", number, validatedAt: doc.validatedAt ?? new Date(), validatedBy: doc.validatedBy ?? userId, customerSnapshot: customerSnapshot(doc.customerId, tx) })
     .where(eq(salesDocuments.id, id))
     .run();
   return number;
 }
 
 /**
+ * Puts a validated invoice that never reached the customer back to draft with its new content; the
+ * caller validates it again in the same transaction. Number and date stay. `undo` takes its effects
+ * back (stock…) while the old lines are still there. Returns what it was, for the audit log.
+ */
+export function rewriteInvoice(tx: Tx, id: number, input: DocumentInput, userId: number, undo: () => void) {
+  const doc = tx.select().from(salesDocuments).where(eq(salesDocuments.id, id)).get();
+  if (!doc) throw notFound("Document introuvable.");
+  if (doc.type !== "invoice" || doc.status !== "validated") throw conflict("Seule une facture validée peut être corrigée.");
+  assertFresh(tx, "sales.document", id, doc.updatedAt, input.updatedAt);
+  assertOpenPeriod(doc.date, tx);
+  const linked = (from: "source" | "target") =>
+    tx.select({ id: salesDocuments.id, type: salesDocuments.type, number: salesDocuments.number, status: salesDocuments.status })
+      .from(salesDocumentLinks)
+      .innerJoin(salesDocuments, eq(salesDocuments.id, from === "source" ? salesDocumentLinks.sourceId : salesDocumentLinks.targetId))
+      .where(eq(from === "source" ? salesDocumentLinks.targetId : salesDocumentLinks.sourceId, id))
+      .all();
+  const name = (d: { id: number; type: DocumentType; number: string | null }) => `${DOCUMENT_LABELS[d.type].one.toLowerCase()} ${d.number ?? "brouillon #" + d.id}`;
+  const next = linked("target").filter((d) => d.status !== "cancelled");
+  if (next.length) throw conflict(`Un document a été fait depuis cette facture (${listSome(next.map(name))}) : annulez-le ou supprimez-le d'abord.`);
+
+  const old = tx.select().from(salesDocumentLines).where(eq(salesDocumentLines.documentId, id)).orderBy(asc(salesDocumentLines.position)).all();
+  const sources = linked("source");
+  const moved = input.customerId !== doc.customerId;
+  const bl = sources.filter((d) => d.type === "delivery");
+  if (bl.length) {
+    const goods = (lines: { sourceLineId: number | null; variantId: number | null; quantity: number }[]) => lines.map((l) => `${l.sourceLineId}|${l.variantId}|${l.quantity}`).sort().join();
+    if (moved || goods(input.lines) !== goods(old)) {
+      throw conflict(`Cette facture vient de ${listSome(bl.map(name))} : seuls les prix peuvent changer. Pour changer le client, les articles ou les quantités, annulez la facture puis le bon de livraison.`);
+    }
+  }
+  let lines = input.lines;
+  if (moved && sources.length) {
+    // the devis or order of the former customer waits again; this invoice no longer comes from it
+    lines = lines.map((l) => ({ ...l, sourceLineId: null }));
+    tx.delete(salesDocumentLinks).where(eq(salesDocumentLinks.targetId, id)).run();
+  }
+  tx.update(salesDocuments).set({ status: "draft", updatedAt: doc.updatedAt }).where(eq(salesDocuments.id, id)).run();
+  undo();
+  writeDocument(
+    tx,
+    { ...input, type: "invoice", date: doc.date, dueDate: moved && input.dueDate === doc.dueDate ? null : input.dueDate, lines, updatedAt: undefined },
+    userId,
+    { canOverridePrices: true, stamp: doc.stamp || undefined },
+    id,
+  );
+  return { doc, lines: old };
+}
+
+/**
  * Commercial rules checked at validation: free or loss-making lines, and the date order of
  * invoice numbers. Lines taken over unchanged from a validated document were already accepted there.
  */
-export function checkSalesRules(tx: Tx, id: number, user: AuthUser, issues: Issue[]) {
-  const doc = tx.select({ type: salesDocuments.type, date: salesDocuments.date }).from(salesDocuments).where(eq(salesDocuments.id, id)).get()!;
+export function checkSalesRules(tx: Tx, id: number, user: AuthUser, issues: Issue[], correcting = false) {
+  const doc = tx.select({ type: salesDocuments.type, date: salesDocuments.date, reference: salesDocuments.reference, customerId: salesDocuments.customerId }).from(salesDocuments).where(eq(salesDocuments.id, id)).get()!;
   const settings = salesSettings(tx);
+
+  if (doc.type === "invoice") {
+    const c = tx.select({ name: customers.name, kind: customers.kind, mf: customers.matriculeFiscal }).from(customers).where(eq(customers.id, doc.customerId)).get()!;
+    if (c.kind === "company" && !c.mf?.trim()) {
+      issues.push({ level: "block", message: `Matricule fiscal manquant pour ${c.name} : il est obligatoire sur la facture d'une société. Complétez la fiche du client, ou choisissez « Particulier » si ce n'est pas une société.` });
+    }
+  }
+  if (doc.type === "credit_note") {
+    const invoice = tx.select({ id: salesDocuments.id }).from(salesDocumentLinks).innerJoin(salesDocuments, eq(salesDocuments.id, salesDocumentLinks.sourceId))
+      .where(and(eq(salesDocumentLinks.targetId, id), eq(salesDocuments.type, "invoice"))).get();
+    if (!invoice) {
+      if (!can(user, "sales.credit_note.free")) issues.push({ level: "block", message: "Un avoir se fait depuis sa facture : ouvrez la facture, puis « Transformer en… » → « Avoir »." });
+      else if (!doc.reference?.trim()) issues.push({ level: "block", message: "Avoir sans facture dans l'application : indiquez le numéro de l'ancienne facture." });
+      else issues.push({ level: "warn", message: `Avoir sur une ancienne facture (${doc.reference}) absente de l'application : le montant ne peut pas être contrôlé.` });
+    }
+  }
 
   if (doc.type !== "credit_note") {
     const src = alias(salesDocumentLines, "src");
@@ -269,7 +337,7 @@ export function checkSalesRules(tx: Tx, id: number, user: AuthUser, issues: Issu
     }
   }
 
-  if (doc.type === "invoice" || doc.type === "credit_note") {
+  if (!correcting && (doc.type === "invoice" || doc.type === "credit_note")) {
     const last = tx
       .select({ number: salesDocuments.number, date: salesDocuments.date })
       .from(salesDocuments)
@@ -318,6 +386,7 @@ export function loadDocument(id: number) {
     targets,
     createdByName: nameOf(doc.createdBy),
     validatedByName: nameOf(doc.validatedBy),
+    correctedByName: nameOf(doc.correctedBy),
   };
 }
 

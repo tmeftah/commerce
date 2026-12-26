@@ -89,6 +89,9 @@ export interface SalesDocument {
   cancelReason: string | null;
   closedAt: string | null;
   closeReason: string | null;
+  correctedAt: string | null;
+  correctedByName: string | null;
+  correctReason: string | null;
   createdAt: string;
   updatedAt: string;
 }

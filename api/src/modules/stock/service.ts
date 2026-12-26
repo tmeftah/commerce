@@ -353,17 +353,21 @@ export function onSalesDocumentValidated(tx: Tx, doc: SalesDocumentEvent, user: 
 
 /** Cancelling a document reverses whatever it moved, unless a document that stands still needs it. */
 export function onSalesDocumentCancelled(tx: Tx, doc: SalesDocumentEvent, user: AuthUser | null) {
+  const kinds = doc.type === "credit_note" ? (["return", "return_cancel"] as const) : (["sale", "sale_cancel"] as const);
+  // what is still moved: a corrected invoice has already had its first movements reversed
   const moved = tx
-    .select()
+    .select({ variantId: stockMovements.variantId, warehouseId: stockMovements.warehouseId, sourceLineId: stockMovements.sourceLineId, quantity: sql<number>`sum(${stockMovements.quantity})` })
     .from(stockMovements)
-    .where(and(eq(stockMovements.sourceType, "sales"), eq(stockMovements.sourceId, doc.id), inArray(stockMovements.kind, ["sale", "return"])))
+    .where(and(eq(stockMovements.sourceType, "sales"), eq(stockMovements.sourceId, doc.id), inArray(stockMovements.kind, kinds)))
+    .groupBy(stockMovements.variantId, stockMovements.warehouseId, stockMovements.sourceLineId)
+    .having(sql`sum(${stockMovements.quantity}) <> 0`)
     .all();
   const base = { date: doc.date, sourceType: "sales" as const, userId: user?.id ?? null };
   postMovements(
     tx,
     moved.map((m) => ({
       ...base, variantId: m.variantId, warehouseId: m.warehouseId, quantity: -m.quantity,
-      kind: m.kind === "sale" ? ("sale_cancel" as const) : ("return_cancel" as const),
+      kind: kinds[1],
       sourceId: doc.id, sourceLineId: m.sourceLineId, reference: doc.number,
     })),
     { check: { user } },

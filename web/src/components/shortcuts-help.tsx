@@ -31,6 +31,7 @@ const DOCUMENT: [string, string][] = [
   ["mod+shift+enter", "Valider le document"],
   ["t", "Transformer en…"],
   ["mod+shift+l", "Rattacher à la commande ou au BL existant"],
+  ["m", "Corriger une facture validée (selon vos droits)"],
   ["mod+p", "Imprimer"],
   ["e", "Encaisser / régler la facture"],
   ["i", "Utiliser un avoir sur la facture"],

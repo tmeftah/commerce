@@ -55,7 +55,7 @@ export function PrintDocument() {
             <div className="mt-1 font-mono text-[12px]">{d.number ?? `BROUILLON #${d.id}`}</div>
             <div className="mt-1">Date : {formatDate(d.date)}</div>
             {flow.hasDueDate && d.dueDate && <div>{flow.dueDateLabel} : {formatDate(d.dueDate)}</div>}
-            {d.reference && <div>Réf. client : {d.reference}</div>}
+            {d.reference && <div>{d.type === "credit_note" && !d.sources.length ? "Facture d'origine" : "Réf. client"} : {d.reference}</div>}
           </div>
         </div>
 
