@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { DropdownMenu } from "radix-ui";
 import { ArrowLeft, Ban, CheckCircle2, ChevronDown, Copy, GripVertical, Printer, Shuffle, Trash2, X } from "lucide-react";
 import {
@@ -67,6 +68,8 @@ function Editor() {
   const loadedFor = useRef<string | null>(null);
   /** `updatedAt` of what is on screen: the server refuses to overwrite a more recent save. */
   const version = useRef<string | null>(null);
+  /** Id given by the first save, known here before the address changes. */
+  const created = useRef<number | null>(null);
   const confirmValidation = useValidationConfirm();
 
   useEffect(() => {
@@ -98,8 +101,12 @@ function Editor() {
   const flow = type ? PURCHASE_FLOW[type] : null;
 
   const totals = useMemo(
-    () => computeDocument(v.lines, { fodecBp: DEFAULT_FODEC_BP, stamp: id && !editable ? doc.data?.stamp : flow?.stamped && v.applyStamp ? DEFAULT_STAMP_MILLIMES : 0 }),
-    [v.lines, v.applyStamp, flow, id, editable, doc.data?.stamp],
+    () => {
+      const d = id && !editable ? doc.data : undefined;
+      const computed = computeDocument(v.lines, { fodecBp: DEFAULT_FODEC_BP, stamp: d ? d.stamp : flow?.stamped && v.applyStamp ? DEFAULT_STAMP_MILLIMES : 0 });
+      return d ? { ...computed, gross: d.gross, discount: d.discount, net: d.net, fodec: d.fodec, taxGroups: d.taxGroups, tax: d.tax, total: d.total } : computed;
+    },
+    [v.lines, v.applyStamp, flow, id, editable, doc.data],
   );
 
   /* ─────────── persistence ─────────── */
@@ -108,7 +115,7 @@ function Editor() {
     type, supplierId: v.supplierId, date: v.date, dueDate: v.dueDate, supplierReference: v.supplierReference || null,
     notes: v.notes || null, internalNotes: v.internalNotes || null, applyStamp: v.applyStamp,
     lines: v.lines.map(({ key: _k, transformed: _t, id: _id, net: _n, ...l }) => l),
-    ext: v.ext, updatedAt: id ? version.current : undefined,
+    ext: v.ext, updatedAt: id ?? created.current ? version.current : undefined,
   });
 
   const back = useBack(type ? `/purchases/t/${PURCHASE_SLUGS[type]}` : "/");
@@ -119,18 +126,23 @@ function Editor() {
         form.setErrors({ supplierId: "Choisissez un fournisseur." });
         throw new Error("Fournisseur requis");
       }
-      return id ? api.put<PurchaseDocument>(`/purchases/documents/${id}`, payload()) : api.post<PurchaseDocument>("/purchases/documents", payload());
+      const target = id ?? created.current;
+      return target ? api.put<PurchaseDocument>(`/purchases/documents/${target}`, payload()) : api.post<PurchaseDocument>("/purchases/documents", payload());
     },
     {
       form,
+      stays: true,
       invalidate: [["/purchases/documents"]],
       success: id ? "Document enregistré" : "Brouillon créé",
       onStale: reload,
-      onSuccess: (d) => {
+      onSuccess: (d, edited) => {
+        if (!id) created.current = d.id;
         version.current = d.updatedAt;
         qc.setQueryData(["/purchases/documents", d.id], d);
-        loadedFor.current = null;
+        // what was typed during the save stays on screen, still to be saved
+        loadedFor.current = edited ? loadKey(d) : null;
         if (!id) navigate(`/purchases/${d.id}`, { replace: true });
+        if (edited) form.setDirty(true);
       },
     },
   );
@@ -177,6 +189,7 @@ function Editor() {
     }
     const moves = type === "receipt" || type === "credit_note" || type === "invoice";
     if (form.dirty && !(await save.mutateAsync().catch(() => null))) return;
+    if (form.unsaved()) return void toast.info("Des modifications ont été faites pendant l'enregistrement : enregistrez-les, puis validez.");
     const ok = await confirmValidation(`/purchases/documents/${id}`, {
       title: `Valider ${PURCHASE_LABELS[type].the} ?`,
       message: `Un numéro définitif lui sera attribué et le document ne pourra plus être modifié.${moves ? " Le stock et le coût moyen seront mis à jour." : ""}`,

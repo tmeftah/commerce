@@ -3,6 +3,7 @@ const pending = new Set<object>();
 
 export const markUnsaved = (form: object) => void pending.add(form);
 export const clearUnsaved = (form: object) => void pending.delete(form);
+export const isUnsaved = (form: object) => pending.has(form);
 export const hasUnsaved = () => pending.size > 0;
 
 // closing the tab, reloading, or following an external link

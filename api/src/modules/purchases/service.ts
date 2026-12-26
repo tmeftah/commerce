@@ -5,7 +5,7 @@ import {
 import { users } from "../../core/schema";
 import { assertFresh, assertPostingDate, getSetting, nextSequence, nextVersion } from "../../core/services";
 import { db, type Tx } from "../../db/client";
-import { ChainQuota, creditableAmount } from "../../lib/chain";
+import { ChainQuota, checkCreditNote, trimCreditNote } from "../../lib/chain";
 import { conflict, notFound, validationError } from "../../lib/errors";
 import { frDate } from "../../lib/http";
 import { productSuppliers, products, suppliers, units, variants } from "../products/schema";
@@ -178,7 +178,7 @@ export function writePurchase(tx: Tx, input: PurchaseInput, userId: number | nul
       .values(lines.map((l, i) => ({ ...l, documentId: docId, gross: totals.lines[i].gross, discount: totals.lines[i].discount, net: totals.lines[i].net, fodecAmount: totals.lines[i].fodec, tax: totals.lines[i].tax, total: totals.lines[i].total })))
       .run();
   }
-  if (existingId && input.type === "credit_note") assertCreditable(tx, docId, totals.total);
+  if (existingId && input.type === "credit_note") checkCreditNote(tx, "purchases", docId);
   return docId;
 }
 
@@ -202,11 +202,6 @@ function assertNewReference(tx: Tx, doc: { type: PurchaseType; supplierId: numbe
   if (twin) throw validationError({ supplierReference: `Déjà saisi : ${twin.number ?? `brouillon #${twin.id}`} du ${frDate(twin.date)}.` }, `Le n° ${doc.supplierReference} de ce fournisseur est déjà enregistré.`);
 }
 
-function assertCreditable(tx: Tx, id: number, total: number) {
-  const c = creditableAmount(tx, "purchases", id);
-  if (c && total > c.left) throw conflict(`Cet avoir (${formatAmount(total)} DT) dépasse ce qui peut encore être crédité sur ${c.invoices} : ${formatAmount(c.left)} DT.`);
-}
-
 /* ───────────────────────────── validate ───────────────────────────── */
 
 export function validatePurchase(tx: Tx, id: number, userId: number | null, sentVersion?: string | null): { number: string; pricesUpdated: number } {
@@ -226,7 +221,7 @@ export function validatePurchase(tx: Tx, id: number, userId: number | null, sent
     quota.take(l.sourceLineId, l.qty);
   }
   assertNewReference(tx, doc, id);
-  if (doc.type === "credit_note") assertCreditable(tx, id, doc.total);
+  if (doc.type === "credit_note") trimCreditNote(tx, "purchases", id, checkCreditNote(tx, "purchases", id));
   const settings = purchaseSettings(tx);
   const year = doc.date.slice(0, 4);
   const number = formatNumber(settings.numberFormat, settings.prefixes[doc.type] || PURCHASE_LABELS[doc.type].prefix, doc.date, nextSequence(`purchases.${doc.type}.${year}`, tx));
@@ -273,6 +268,8 @@ export function convertPurchases(tx: Tx, sourceIds: number[], type: PurchaseType
     if (s.status !== "validated") throw conflict(`${PURCHASE_LABELS[s.type].one} ${s.number ?? "#" + s.id} : seuls les documents validés peuvent être transformés.`);
     if (!PURCHASE_FLOW[s.type].targets.includes(type)) throw conflict(`Un(e) ${PURCHASE_LABELS[s.type].one.toLowerCase()} ne peut pas être transformé(e) en ${PURCHASE_LABELS[type].one.toLowerCase()}.`);
   }
+  const later = type === "credit_note" ? sources.find((s) => s.date > date) : undefined;
+  if (later) throw validationError({ date: `Antérieure à la facture ${later.number} du ${frDate(later.date)}.` });
   if (new Set(sources.map((s) => s.supplierId)).size > 1) throw conflict("Les documents à regrouper doivent appartenir au même fournisseur.");
 
   const srcLines = tx.select().from(purchaseDocumentLines).where(inArray(purchaseDocumentLines.documentId, sources.map((s) => s.id))).orderBy(asc(purchaseDocumentLines.documentId), asc(purchaseDocumentLines.position)).all();

@@ -7,7 +7,7 @@ import { users } from "../../core/schema";
 import { can } from "../../core/auth";
 import { assertFresh, assertPostingDate, getSetting, nextSequence, nextVersion } from "../../core/services";
 import { db, type Tx } from "../../db/client";
-import { ChainQuota, creditableAmount } from "../../lib/chain";
+import { ChainQuota, checkCreditNote, trimCreditNote } from "../../lib/chain";
 import { conflict, notFound, validationError } from "../../lib/errors";
 import { frDate, localToday } from "../../lib/http";
 import { listSome, raise, type ControlMode, type Issue } from "../issues";
@@ -134,7 +134,8 @@ export function writeDocument(tx: Tx, input: DocumentInput, userId: number, opts
     }
     // a transformed line stays marked as on its source, even once the promotion is over
     if (src) regularPrice = unitPrice === src.unitPrice ? src.regularPrice : null;
-    if (customer.vatExempt) taxBp = 0;
+    // an avoir gives back the TVA that was invoiced, even if the customer is exempt since then
+    if (customer.vatExempt && !(src && input.type === "credit_note")) taxBp = 0;
     return {
       position: i, sourceLineId: l.sourceLineId ?? null, productId, variantId: (src && !opts.canOverridePrices ? src.variantId : l.variantId) ?? null, sku: sku ?? null, description: description || "—", unit: unit ?? null,
       quantity: l.quantity, unitPrice, regularPrice, discountBp, taxBp, fodec,
@@ -195,14 +196,8 @@ export function writeDocument(tx: Tx, input: DocumentInput, userId: number, opts
       )
       .run();
   }
-  if (existingId && input.type === "credit_note") assertCreditable(tx, docId, totals.total);
+  if (existingId && input.type === "credit_note") checkCreditNote(tx, "sales", docId);
   return docId;
-}
-
-/** A credit note can't give back more than what its invoices still have to be credited. */
-function assertCreditable(tx: Tx, id: number, total: number) {
-  const c = creditableAmount(tx, "sales", id);
-  if (c && total > c.left) throw conflict(`Cet avoir (${formatAmount(total)} DT) dépasse ce qui peut encore être crédité sur ${c.invoices} : ${formatAmount(c.left)} DT.`);
 }
 
 /** Locks a draft: assigns its legal number and freezes the customer details. */
@@ -229,7 +224,7 @@ export function validateDocument(tx: Tx, id: number, userId: number, sentVersion
     }
     quota.take(l.sourceLineId, l.quantity);
   }
-  if (doc.type === "credit_note") assertCreditable(tx, id, doc.total);
+  if (doc.type === "credit_note") trimCreditNote(tx, "sales", id, checkCreditNote(tx, "sales", id));
   const settings = salesSettings(tx);
   const year = doc.date.slice(0, 4);
   const seq = nextSequence(`sales.${doc.type}.${year}`, tx);
@@ -349,6 +344,8 @@ export function convertDocuments(
       throw conflict(`Un(e) ${DOCUMENT_LABELS[s.type].one.toLowerCase()} ne peut pas être transformé(e) en ${DOCUMENT_LABELS[type].one.toLowerCase()}.`);
     }
   }
+  const later = type === "credit_note" ? sources.find((s) => s.date > date) : undefined;
+  if (later) throw validationError({ date: `Antérieure à la facture ${later.number} du ${frDate(later.date)}.` });
   if (new Set(sources.map((s) => s.customerId)).size > 1) throw conflict("Les documents à regrouper doivent appartenir au même client.");
 
   const srcLines = tx

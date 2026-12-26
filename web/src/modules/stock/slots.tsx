@@ -38,7 +38,7 @@ export function SalesDocumentStock({ type, ext, onExt, editable }: SlotProps["sa
       )}
       {type === "credit_note" && (
         <div className={cn("flex items-end pb-1.5", single && "col-span-2")}>
-          <Checkbox checked={restock} onChange={(b) => setStock({ restock: b })} disabled={!editable} label="Retour en stock" hint="Décochez pour un avoir sans retour de marchandise (geste commercial, erreur de prix)." />
+          <Checkbox checked={restock} onChange={(b) => setStock({ restock: b })} disabled={!editable} label="Retour en stock" hint="Seulement ce qui était sorti du stock. Décochez pour un avoir sans retour de marchandise (geste commercial, erreur de prix)." />
         </div>
       )}
     </>
@@ -69,7 +69,7 @@ export function PurchaseDocumentStock({ type, ext, onExt, editable }: SlotProps[
       )}
       {type === "credit_note" && (
         <div className={cn("flex items-end pb-1.5", single && "col-span-2")}>
-          <Checkbox checked={restock} onChange={(b) => setStock({ restock: b })} disabled={!editable} label="Retour de marchandise" hint="Décochez pour un avoir sans retour physique (remise, erreur de prix)." />
+          <Checkbox checked={restock} onChange={(b) => setStock({ restock: b })} disabled={!editable} label="Retour de marchandise" hint="Seulement ce qui était entré en stock. Décochez pour un avoir sans retour physique (remise, erreur de prix)." />
         </div>
       )}
     </>

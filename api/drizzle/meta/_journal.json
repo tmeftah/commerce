@@ -57,6 +57,13 @@
       "when": 1798280953219,
       "tag": "0007_promotion_price",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1798282681555,
+      "tag": "0008_counted_after",
+      "breakpoints": true
     }
   ]
 }

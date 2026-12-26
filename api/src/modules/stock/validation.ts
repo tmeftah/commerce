@@ -12,7 +12,12 @@ export const operationInput = z.object({
   fullCount: z.boolean().default(false),
   updatedAt: z.string().max(40).nullish(),
   lines: z
-    .array(z.object({ variantId: zId, quantity: z.number().int() }))
+    .array(z.object({
+      variantId: zId,
+      quantity: z.number().int(),
+      /** count: how long ago the quantity was entered (ms). An age, so that the clock of the computer doesn't matter. */
+      countedAgo: z.number().int().min(0).max(30 * 86_400_000).nullish(),
+    }))
     .max(5000)
     .default([]),
 });

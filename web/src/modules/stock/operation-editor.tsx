@@ -19,7 +19,8 @@ import { Card, EmptyState, PageHeader } from "@/components/ui/misc";
 import { ADJUSTMENT_REASONS, editPerm, OPERATION_LABELS, OPERATION_TYPES, useWarehouses, type LevelRow, type OperationLine, type OperationType, type StockOperation } from "./api";
 import { OperationStatus } from "./operations";
 
-type Line = OperationLine & { key: string };
+/** `countedAt`: when the quantity was typed, if since the last save (the server remembers the others). */
+type Line = OperationLine & { key: string; countedAt?: number };
 let keySeq = 0;
 const newKey = () => `o${++keySeq}`;
 
@@ -63,6 +64,8 @@ function Editor() {
   const loadedFor = useRef<string | null>(null);
   /** `updatedAt` of what is on screen: the server refuses to overwrite a more recent save. */
   const version = useRef<string | null>(null);
+  /** Id given by the first save, known here before the address changes. */
+  const created = useRef<number | null>(null);
 
   // new operation: default warehouse once known, without overwriting a choice already made
   useEffect(() => {
@@ -112,22 +115,29 @@ function Editor() {
 
   const payload = () => ({
     type, date: v.date, warehouseId: v.warehouseId, targetWarehouseId: v.targetWarehouseId, reason: v.reason || null, notes: v.notes || null,
-    fullCount: v.fullCount, lines: v.lines.map((l) => ({ variantId: l.variantId, quantity: l.quantity })),
-    updatedAt: id ? version.current : undefined,
+    fullCount: v.fullCount, lines: v.lines.map((l) => ({ variantId: l.variantId, quantity: l.quantity, countedAgo: l.countedAt ? Math.min(Math.max(0, Date.now() - l.countedAt), 30 * 86_400_000) : undefined })),
+    updatedAt: id ?? created.current ? version.current : undefined,
   });
   const back = useBack("/stock/operations");
   const save = useSave(
-    (_: void) => (id ? api.put<StockOperation>(`/stock/operations/${id}`, payload()) : api.post<StockOperation>("/stock/operations", payload())),
+    async (_: void) => {
+      const target = id ?? created.current;
+      return target ? api.put<StockOperation>(`/stock/operations/${target}`, payload()) : api.post<StockOperation>("/stock/operations", payload());
+    },
     {
       form,
+      stays: true,
       invalidate: [["/stock/operations"]],
       success: id ? "Opération enregistrée" : "Brouillon créé",
       onStale: reload,
-      onSuccess: (d) => {
+      onSuccess: (d, edited) => {
+        if (!id) created.current = d.id;
         version.current = d.updatedAt;
         qc.setQueryData(["/stock/operations", d.id], d);
-        loadedFor.current = null;
+        // what was typed during the save stays on screen, still to be saved
+        loadedFor.current = edited ? loadKey(d) : null;
         if (!id) navigate(`/stock/operations/${d.id}`, { replace: true });
+        if (edited) form.setDirty(true);
       },
     },
   );
@@ -154,11 +164,12 @@ function Editor() {
     const msg =
       type === "count"
         ? v.fullCount
-          ? "Les quantités comptées remplacent le stock du dépôt. Les articles non comptés seront mis à zéro."
-          : "Les quantités comptées remplacent le stock des articles listés."
+          ? "Les écarts constatés au moment du comptage sont appliqués au stock, et les articles non comptés sont mis à zéro. Les ventes et réceptions faites depuis sont conservées."
+          : "Les écarts constatés au moment du comptage sont appliqués au stock. Les ventes et réceptions faites depuis sont conservées."
         : "Les mouvements de stock seront enregistrés et l'opération ne pourra plus être modifiée.";
     if (!(await confirm({ title: `Valider ${OPERATION_LABELS[type].one.toLowerCase()} ?`, message: msg, confirmLabel: "Valider" }))) return;
     if (form.dirty && !(await save.mutateAsync().catch(() => null))) return;
+    if (form.unsaved()) return void toast.info("Des modifications ont été faites pendant l'enregistrement : enregistrez-les, puis validez.");
     action.mutate("validate");
   };
 
@@ -180,11 +191,11 @@ function Editor() {
     const existing = v.lines.find((l) => l.variantId === item.variantId);
     if (existing) {
       // scanned again: add to the same line
-      form.setValues((f) => ({ ...f, lines: f.lines.map((l) => (l.key === existing.key ? { ...l, quantity: l.quantity + qty } : l)) }));
+      form.setValues((f) => ({ ...f, lines: f.lines.map((l) => (l.key === existing.key ? { ...l, quantity: l.quantity + qty, countedAt: Date.now() } : l)) }));
       setFocusKey(existing.key);
       return;
     }
-    const line: Line = { key: newKey(), variantId: item.variantId, sku: item.sku, label: item.label, unit: item.unit, quantity: qty, expectedQty: null };
+    const line: Line = { key: newKey(), variantId: item.variantId, sku: item.sku, label: item.label, unit: item.unit, quantity: qty, expectedQty: null, countedAt: Date.now() };
     form.setValues((f) => ({ ...f, lines: [...f.lines, line] }));
     setFocusKey(line.key);
   };
@@ -208,7 +219,10 @@ function Editor() {
 
   const d = op.data;
   const labels = OPERATION_LABELS[type];
-  const before = (l: Line) => (status === "draft" ? current.get(l.variantId)?.onHand : l.expectedQty ?? undefined);
+  const live = (l: Line) => current.get(l.variantId)?.onHand;
+  // a count compares with the stock at the time the article was counted
+  const before = (l: Line) => (status !== "draft" ? l.expectedQty ?? undefined : type === "count" && !l.countedAt && l.expectedQty != null ? l.expectedQty : live(l));
+  const movedSince = (l: Line) => (type === "count" && status === "draft" && !l.countedAt && l.expectedQty != null && live(l) !== undefined ? live(l)! - l.expectedQty : 0);
   const diffs = type === "count" ? v.lines.filter((l) => before(l) !== undefined && l.quantity !== before(l)).length : 0;
 
   return (
@@ -306,7 +320,7 @@ function Editor() {
                       title={err}
                       value={l.quantity}
                       suffix={l.unit ?? undefined}
-                      onValue={(n) => patchLine(l.key, { quantity: n ?? 0 })}
+                      onValue={(n) => patchLine(l.key, { quantity: n ?? 0, countedAt: Date.now() })}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) { e.preventDefault(); document.getElementById("line-search")?.focus(); }
                       }}
@@ -327,6 +341,16 @@ function Editor() {
                       <td className="px-2 py-1.5 font-mono text-[11.5px] text-fg-muted">{l.sku}</td>
                       <td className="px-2 py-1.5">
                         {l.label}
+                        {movedSince(l) !== 0 && (
+                          <div className="flex items-center gap-2 text-[11px] text-fg-subtle">
+                            <span title="Ces mouvements sont conservés : seul l'écart constaté au comptage sera appliqué.">{signed(movedSince(l))} depuis le comptage</span>
+                            {editable && (
+                              <button type="button" className="underline hover:text-fg" title="La quantité comptée tient déjà compte de ces mouvements (ex. BL saisi après la sortie)" onClick={() => patchLine(l.key, { countedAt: Date.now() })}>
+                                Déjà compris
+                              </button>
+                            )}
+                          </div>
+                        )}
                         {err && <div className="text-[11px] text-danger">{err}</div>}
                       </td>
                       {type === "adjustment" && (

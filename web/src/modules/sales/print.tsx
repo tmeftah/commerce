@@ -73,7 +73,7 @@ export function PrintDocument() {
             {cust?.address && <div>{cust.address}</div>}
             {(cust?.postalCode || cust?.city) && <div>{[cust.postalCode, cust.city].filter(Boolean).join(" ")}</div>}
             {cust?.matriculeFiscal && <div className="mt-1">MF : {cust.matriculeFiscal}</div>}
-            {cust?.vatExempt && <div className="mt-1">Exonéré de TVA{cust.exemptionRef ? ` — ${cust.exemptionRef}` : ""}</div>}
+            {cust?.vatExempt && d.tax === 0 && <div className="mt-1">Exonéré de TVA{cust.exemptionRef ? ` — ${cust.exemptionRef}` : ""}</div>}
             <div className="mt-1 text-[9px] text-neutral-500">Code client : {cust?.code}</div>
           </div>
         </div>

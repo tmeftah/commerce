@@ -103,8 +103,10 @@ export const stockOperationLines = sqliteTable(
     variantId: integer("variant_id").notNull().references(() => variants.id, { onDelete: "restrict" }),
     /** adjustment: signed change · transfer: quantity moved · count: quantity counted */
     quantity: integer("quantity").notNull(),
-    /** count: quantity on hand when the count was validated */
+    /** count: quantity on hand when the article was counted (filled in at validation) */
     expectedQty: integer("expected_qty"),
+    /** count: last stock movement when the article was counted; those after it are not part of the difference */
+    countedAfter: integer("counted_after"),
   },
   (t) => [index("stock_operation_lines_op_idx").on(t.operationId)],
 );

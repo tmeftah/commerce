@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, lte, sql } from "drizzle-orm";
 import { formatQty, type DocumentType } from "@app/shared";
 import { users } from "../../core/schema";
 import { can } from "../../core/auth";
@@ -130,6 +130,27 @@ function updateAverageCost(tx: Tx, variantId: number, qty: number, unitCost: num
 
 export function levelOf(tx: Tx, variantId: number, warehouseId: number): number {
   return tx.select({ q: stockLevels.quantity }).from(stockLevels).where(and(eq(stockLevels.variantId, variantId), eq(stockLevels.warehouseId, warehouseId))).get()?.q ?? 0;
+}
+
+/** Last movement recorded `ago` ms before now (0 = none yet). */
+function lastMovement(tx: Tx, ago = 0): number {
+  return tx
+    .select({ id: stockMovements.id })
+    .from(stockMovements)
+    .where(ago > 0 ? lte(stockMovements.createdAt, new Date(Date.now() - ago)) : undefined)
+    .orderBy(desc(stockMovements.id))
+    .limit(1)
+    .get()?.id ?? 0;
+}
+
+/** Quantity on hand right after a given movement. */
+function levelAfter(tx: Tx, variantId: number, warehouseId: number, movementId: number): number {
+  const since = tx
+    .select({ q: sql<number>`coalesce(sum(${stockMovements.quantity}), 0)` })
+    .from(stockMovements)
+    .where(and(eq(stockMovements.variantId, variantId), eq(stockMovements.warehouseId, warehouseId), gt(stockMovements.id, movementId)))
+    .get()!.q;
+  return levelOf(tx, variantId, warehouseId) - since;
 }
 
 function variantLabel(tx: Tx, variantId: number): string {
@@ -264,6 +285,23 @@ function takeOver(tx: Tx, module: ChainModule, documentId: number): (ChainLine &
   return out;
 }
 
+/** What a chain took out of the stock (sales) or brought in (purchases) and that no credit note gave back yet. */
+function stillOut(tx: Tx, module: ChainModule, lineId: number): number {
+  const { lines, sign } = CHAINS[module];
+  return tx.get<{ q: number }>(sql`
+    with recursive tree(id) as (
+      select ${chainRoot(tx, module, lineId).id}
+      union all
+      select l.id from ${lines} l join tree t on l.source_line_id = t.id
+    )
+    select coalesce(sum(m.quantity), 0) * ${sign} as q from stock_movements m
+    where m.source_type = ${module} and m.source_line_id in (select id from tree)`)!.q;
+}
+
+/** Quantity a credit note line gives back: made from an invoice, never more than what its goods really moved. */
+const quantityToReturn = (tx: Tx, module: ChainModule, l: { id: number; quantity: number; sourceLineId: number | null }) =>
+  l.sourceLineId ? Math.max(0, Math.min(l.quantity, stillOut(tx, module, l.id))) : l.quantity;
+
 const parseExt = (ext: string | null) => (ext ? (JSON.parse(ext) as Record<string, unknown>) : null);
 
 const restocks = (doc: SalesDocumentEvent) => (doc.ext?.stock as { restock?: boolean } | undefined)?.restock !== false;
@@ -278,7 +316,7 @@ export function documentMovesStock(type: DocumentType, ext: Record<string, unkno
 
 /**
  * Delivery notes take goods out; invoices too when nothing upstream already did (direct sale);
- * credit notes bring them back unless "retour en stock" was unticked.
+ * credit notes bring back what had left, unless "retour en stock" was unticked.
  * Each unit of a line leaves the stock once, whichever of BL or facture comes first (see chainState).
  */
 export function onSalesDocumentValidated(tx: Tx, doc: SalesDocumentEvent, user: AuthUser | null, issues: Issue[]) {
@@ -296,7 +334,7 @@ export function onSalesDocumentValidated(tx: Tx, doc: SalesDocumentEvent, user: 
   const base = { date: doc.date, warehouseId, sourceType: "sales" as const, sourceId: doc.id, reference: doc.number, userId: user?.id ?? null };
 
   if (doc.type === "credit_note") {
-    postMovements(tx, lines.map((l) => ({ ...base, variantId: l.variantId!, quantity: Math.abs(l.quantity), kind: "return" as const, sourceLineId: l.id })));
+    for (const l of lines) postMovements(tx, [{ ...base, variantId: l.variantId!, quantity: quantityToReturn(tx, "sales", l), kind: "return", sourceLineId: l.id }]);
     return;
   }
   for (const l of lines) {
@@ -373,7 +411,14 @@ export function onPurchaseDocumentValidated(tx: Tx, doc: PurchaseDocumentEvent, 
   const base = { date: doc.date, warehouseId, sourceType: "purchases" as const, sourceId: doc.id, reference: doc.number, userId: user?.id ?? null };
 
   if (doc.type === "credit_note") {
-    postMovements(tx, lines.map((l) => ({ ...base, variantId: l.variantId!, quantity: -Math.abs(l.quantity), kind: "purchase_return" as const, sourceLineId: l.id })), { check: { user, issues } });
+    const sent = new Set<number>();
+    for (const l of lines) {
+      const qty = quantityToReturn(tx, "purchases", l);
+      if (qty <= 0) continue;
+      postMovements(tx, [{ ...base, variantId: l.variantId!, quantity: -qty, kind: "purchase_return", sourceLineId: l.id }]);
+      sent.add(l.variantId!);
+    }
+    reportShortages(tx, [...sent].map((v) => [v, warehouseId]), user, issues);
     return;
   }
   for (const l of lines) {
@@ -469,11 +514,23 @@ export function writeOperation(tx: Tx, input: OperationInput, userId: number | n
     if (input.targetWarehouseId === input.warehouseId) throw validationError({ targetWarehouseId: "Choisissez un autre dépôt que le dépôt d'origine." });
   }
   // counts: the same article scanned on several lines is one counted quantity
-  let lines = input.lines;
+  let lines: { variantId: number; quantity: number; countedAfter?: number }[] = input.lines.map(({ variantId, quantity }) => ({ variantId, quantity }));
   if (input.type === "count") {
-    const merged = new Map<number, number>();
-    for (const l of lines) merged.set(l.variantId, (merged.get(l.variantId) ?? 0) + l.quantity);
-    lines = [...merged].map(([variantId, quantity]) => ({ variantId, quantity }));
+    // a quantity saved before and left as it was keeps the moment it was counted
+    const saved = existingId
+      ? new Map(tx.select().from(stockOperationLines).where(eq(stockOperationLines.operationId, existingId)).all().map((l) => [l.variantId, l]))
+      : new Map<number, never>();
+    const merged = new Map<number, { quantity: number; ago: number | null }>();
+    for (const l of input.lines) {
+      const m = merged.get(l.variantId);
+      const agos = [m?.ago, l.countedAgo].filter((x) => x != null);
+      merged.set(l.variantId, { quantity: (m?.quantity ?? 0) + l.quantity, ago: agos.length ? Math.min(...agos) : null });
+    }
+    lines = [...merged].map(([variantId, { quantity, ago }]) => {
+      const before = saved.get(variantId);
+      const kept = ago == null && before?.quantity === quantity ? before.countedAfter : null;
+      return { variantId, quantity, countedAfter: kept ?? lastMovement(tx, ago ?? 0) };
+    });
   }
   lines.forEach((l, i) => {
     const v = tx.select({ type: products.type }).from(variants).innerJoin(products, eq(products.id, variants.productId)).where(eq(variants.id, l.variantId)).get();
@@ -503,7 +560,7 @@ export function writeOperation(tx: Tx, input: OperationInput, userId: number | n
     id = tx.insert(stockOperations).values({ ...row, createdBy: userId }).returning({ id: stockOperations.id }).get().id;
   }
   if (lines.length) {
-    tx.insert(stockOperationLines).values(lines.map((l, i) => ({ operationId: id, position: i, variantId: l.variantId, quantity: l.quantity }))).run();
+    tx.insert(stockOperationLines).values(lines.map((l, i) => ({ operationId: id, position: i, variantId: l.variantId, quantity: l.quantity, countedAfter: l.countedAfter }))).run();
   }
   return id;
 }
@@ -536,9 +593,11 @@ export function validateOperation(tx: Tx, id: number, user: AuthUser | null, sen
       { check: { user } },
     );
   } else {
-    // count: record what the system expected, post the difference
+    // count: record what the system expected when the article was counted, and post that difference.
+    // Sales and receipts made since then stand.
+    const start = lines.length ? Math.min(...lines.map((l) => l.countedAfter ?? lastMovement(tx))) : lastMovement(tx);
     for (const l of lines) {
-      const expected = levelOf(tx, l.variantId, op.warehouseId);
+      const expected = l.countedAfter == null ? levelOf(tx, l.variantId, op.warehouseId) : levelAfter(tx, l.variantId, op.warehouseId, l.countedAfter);
       tx.update(stockOperationLines).set({ expectedQty: expected }).where(eq(stockOperationLines.id, l.id)).run();
       postMovements(tx, [{ ...base, warehouseId: op.warehouseId, variantId: l.variantId, quantity: l.quantity - expected, kind: "count", sourceLineId: l.id }]);
     }
@@ -549,7 +608,13 @@ export function validateOperation(tx: Tx, id: number, user: AuthUser | null, sen
         .from(stockLevels)
         .where(and(eq(stockLevels.warehouseId, op.warehouseId), sql`${stockLevels.quantity} <> 0`))
         .all()
-        .filter((r) => !counted.has(r.variantId));
+        .filter((r) => !counted.has(r.variantId))
+        // not counted = not found; but what came in since the count started was not there to be counted
+        .map((r) => {
+          const atStart = levelAfter(tx, r.variantId, op.warehouseId, start);
+          return { ...r, quantity: r.quantity < 0 ? r.quantity : atStart > 0 ? Math.min(atStart, r.quantity) : atStart };
+        })
+        .filter((r) => r.quantity);
       let pos = lines.length;
       for (const r of others) {
         const lineId = tx
@@ -571,7 +636,7 @@ export function loadOperation(id: number, tx: Tx = db) {
   const lines = tx
     .select({
       id: stockOperationLines.id, variantId: stockOperationLines.variantId, quantity: stockOperationLines.quantity, expectedQty: stockOperationLines.expectedQty,
-      sku: variants.sku, productName: products.name, variantName: variants.name, hasVariants: products.hasVariants, unit: units.symbol,
+      countedAfter: stockOperationLines.countedAfter, sku: variants.sku, productName: products.name, variantName: variants.name, hasVariants: products.hasVariants, unit: units.symbol,
     })
     .from(stockOperationLines)
     .innerJoin(variants, eq(variants.id, stockOperationLines.variantId))
@@ -588,8 +653,9 @@ export function loadOperation(id: number, tx: Tx = db) {
     targetWarehouseName: whName(op.targetWarehouseId),
     createdByName: nameOf(op.createdBy),
     validatedByName: nameOf(op.validatedBy),
-    lines: lines.map(({ productName, variantName, hasVariants, ...l }) => ({
+    lines: lines.map(({ productName, variantName, hasVariants, countedAfter, ...l }) => ({
       ...l,
+      expectedQty: op.status === "draft" && countedAfter != null ? levelAfter(tx, l.variantId, op.warehouseId, countedAfter) : l.expectedQty,
       label: hasVariants && variantName ? `${productName} — ${variantName}` : productName,
       // drafts show live quantities; validated counts keep what was expected then
       currentQty: op.status === "draft" ? levelOf(tx, l.variantId, op.warehouseId) : null,

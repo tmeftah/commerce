@@ -314,3 +314,176 @@ describe("data safety", () => {
     expect(sameDisk).toBe(true);
   });
 });
+
+describe("late stock counts", () => {
+  let wh: number;
+  const at = async (sku: string) => (await admin.get(`/stock/levels?q=${sku}&warehouseId=${wh}`)).data.items.find((i: any) => i.sku === sku)?.onHand ?? 0;
+  const operation = async (type: string, lines: unknown[], extra = {}) => ok(await admin.post("/stock/operations", { type, date: today(), warehouseId: wh, lines, ...extra }));
+  const validate = async (id: number) => ok(await admin.post(`/stock/operations/${id}/validate`));
+  const stocked = async (sku: string, quantity: number) => {
+    const variantId = (await newProduct(sku)).variants[0].id as number;
+    if (quantity) await validate((await operation("adjustment", [{ variantId, quantity }])).id);
+    return variantId;
+  };
+  const ship = (variantId: number, quantity: number) => validated("delivery", [line(variantId, quantity)], { ext: { stock: { warehouseId: wh } } });
+  const receive = (variantId: number, quantity: number) => received("receipt", [line(variantId, quantity)], { ext: { stock: { warehouseId: wh } } });
+
+  beforeAll(async () => {
+    wh = ok(await admin.post("/stock/warehouses", { code: "INVT", name: "Dépôt inventaire" })).id;
+  });
+
+  it("keeps the sales and receipts made between counting and validating", async () => {
+    const v = await stocked("COUNT-1", 20_000);
+    const count = await operation("count", [{ variantId: v, quantity: 19_000 }]); // one is missing
+    await ship(v, 5_000);
+    await receive(v, 2_000);
+    expect(ok(await admin.get(`/stock/operations/${count.id}`)).lines[0]).toMatchObject({ expectedQty: 20_000, currentQty: 17_000 });
+    // saving something else does not move the moment of the count
+    ok(await admin.put(`/stock/operations/${count.id}`, { ...count, notes: "relu" }));
+    const done = await validate(count.id);
+    expect(done.lines[0]).toMatchObject({ quantity: 19_000, expectedQty: 20_000 });
+    expect(await at("COUNT-1")).toBe(16_000);
+  });
+
+  it("starts again from the current stock when the quantity is counted again", async () => {
+    const v = await stocked("COUNT-2", 20_000);
+    const count = await operation("count", [{ variantId: v, quantity: 20_000 }]);
+    await ship(v, 5_000);
+    ok(await admin.put(`/stock/operations/${count.id}`, { ...count, lines: [{ variantId: v, quantity: 14_000 }] }));
+    await validate(count.id);
+    expect(await at("COUNT-2")).toBe(14_000);
+    // same quantity, but said to include the movements made since
+    const again = await operation("count", [{ variantId: v, quantity: 10_000 }]);
+    await ship(v, 4_000);
+    ok(await admin.put(`/stock/operations/${again.id}`, { ...again, lines: [{ variantId: v, quantity: 10_000, countedAgo: 0 }] }));
+    await validate(again.id);
+    expect(await at("COUNT-2")).toBe(10_000);
+  });
+
+  it("uses the moment the quantity was typed, not the moment it was saved", async () => {
+    const v = await stocked("COUNT-3", 20_000);
+    await new Promise((r) => setTimeout(r, 40));
+    const typed = Date.now();
+    await new Promise((r) => setTimeout(r, 40));
+    await ship(v, 5_000);
+    const count = await operation("count", [{ variantId: v, quantity: 20_000, countedAgo: Date.now() - typed }]);
+    await validate(count.id);
+    expect(await at("COUNT-3")).toBe(15_000);
+  });
+
+  it("zeroes what a full count did not find, but not what came in afterwards", async () => {
+    const [counted, missing, late, both] = [await stocked("COUNT-4", 3_000), await stocked("COUNT-5", 6_000), await stocked("COUNT-6", 0), await stocked("COUNT-7", 5_000)];
+    const count = await operation("count", [{ variantId: counted, quantity: 3_000 }], { fullCount: true });
+    await receive(late, 8_000);
+    await receive(both, 4_000);
+    await ship(counted, 1_000);
+    await validate(count.id);
+    expect([await at("COUNT-4"), await at("COUNT-5"), await at("COUNT-6"), await at("COUNT-7")]).toEqual([2_000, 0, 8_000, 4_000]);
+    expect(missing).toBeGreaterThan(0);
+  });
+});
+
+describe("credit notes", () => {
+  const stockOf = async (sku: string) => (await admin.get(`/stock/levels?q=${sku}`)).data.items.find((i: any) => i.sku === sku)?.onHand ?? 0;
+
+  it("brings back only the goods that had left", async () => {
+    const v = (await newProduct("AVOIR-1")).variants[0].id as number;
+    await received("receipt", [line(v, 20_000, 10_000)]);
+    const settings = (await admin.get("/stock/settings")).data;
+    ok(await admin.put("/stock/settings", { ...settings, invoiceMovesStock: false }));
+    // invoiced, never delivered
+    const inv = await validated("invoice", [line(v, 5_000)]);
+    expect(await stockOf("AVOIR-1")).toBe(20_000);
+    await convertValid(inv.id, "credit_note");
+    expect(await stockOf("AVOIR-1")).toBe(20_000);
+    // order of 10, 4 delivered, all invoiced: only 4 can come back
+    const order = await validated("order", [line(v, 10_000)]);
+    const bl = ok(await convert(order.id, "delivery"));
+    ok(await admin.put(`/sales/documents/${bl.id}`, { ...bl, lines: [{ ...bl.lines[0], quantity: 4_000 }] }));
+    ok(await admin.post(`/sales/documents/${bl.id}/validate`));
+    const all = await convertValid(order.id, "invoice");
+    expect(await stockOf("AVOIR-1")).toBe(16_000);
+    const cn = await convertValid(all.id, "credit_note");
+    expect(await stockOf("AVOIR-1")).toBe(20_000);
+    ok(await admin.post(`/sales/documents/${cn.id}/cancel`, { reason: "test" }));
+    expect(await stockOf("AVOIR-1")).toBe(16_000);
+    ok(await admin.put("/stock/settings", settings));
+    // invoiced and taken out directly: comes back
+    const direct = await validated("invoice", [line(v, 3_000)]);
+    await convertValid(direct.id, "credit_note");
+    expect(await stockOf("AVOIR-1")).toBe(16_000);
+  });
+
+  it("sends back to the supplier only what was received", async () => {
+    const v = (await newProduct("AVOIR-2")).variants[0].id as number;
+    await received("receipt", [line(v, 10_000, 10_000)]);
+    const settings = (await admin.get("/stock/settings")).data;
+    ok(await admin.put("/stock/settings", { ...settings, supplierInvoiceMovesStock: false }));
+    const inv = await received("invoice", [line(v, 4_000, 10_000)], { supplierReference: "AVOIR-2" });
+    await convertValid(inv.id, "credit_note", "purchases");
+    expect(await stockOf("AVOIR-2")).toBe(10_000);
+    ok(await admin.put("/stock/settings", settings));
+  });
+
+  it("cannot be dated before the invoice", async () => {
+    const inv = await validated("invoice", [line(service, 1_000)]);
+    const early = await admin.post("/sales/documents/convert", { type: "credit_note", sourceIds: [inv.id], date: day(-1) });
+    expect(early.data.error).toMatchObject({ fields: { date: expect.stringMatching(/^Antérieure à la facture FA/) } });
+    const cn = ok(await convert(inv.id, "credit_note"));
+    expect((await admin.put(`/sales/documents/${cn.id}`, { ...cn, date: day(-1) })).status).toBe(422);
+    ok(await admin.post(`/sales/documents/${cn.id}/validate`));
+  });
+
+  it("accepts partial credit notes whose rounding exceeds the invoice, and takes the excess off", async () => {
+    for (const [unitPrice, extra] of [[10_003, {}], [10_001, { taxBp: 0, discountBp: 3_333 }]] as [number, object][]) {
+      const inv = await validated("invoice", [line(service, 3_000, unitPrice, extra)]);
+      const parts: any[] = [];
+      for (let i = 0; i < 3; i++) {
+        const cn = ok(await convert(inv.id, "credit_note"));
+        ok(await admin.put(`/sales/documents/${cn.id}`, { ...cn, lines: [{ ...cn.lines[0], quantity: 1_000 }] }));
+        parts.push(ok(await admin.post(`/sales/documents/${cn.id}/validate`)));
+      }
+      const rounded = parts[0].total * 3;
+      expect(rounded).toBeGreaterThan(inv.total - inv.stamp);
+      expect(parts.reduce((s, c) => s + c.total, 0)).toBe(inv.total - inv.stamp);
+      const last = parts[2];
+      expect(last.net + last.fodec + last.tax).toBe(last.total);
+      expect(last.taxGroups.reduce((s: number, g: any) => s + g.amount, 0)).toBe(last.tax);
+      expect(last.lines[0].net).toBe(last.net);
+    }
+  });
+
+  it("gives back the TVA invoiced to a customer who is exempt since then", async () => {
+    const id = await newCustomer("EXO1");
+    const inv = await validated("invoice", [line(service, 1_000)], { customerId: id });
+    expect(inv.tax).toBe(19_000);
+    const c = ok(await admin.get(`/sales/customers/${id}`));
+    ok(await admin.put(`/sales/customers/${id}`, { ...c, vatExempt: true, exemptionRef: "X-1" }));
+    const cn = await convertValid(inv.id, "credit_note");
+    expect(cn).toMatchObject({ tax: 19_000, total: 119_000 });
+    expect((await validated("invoice", [line(service, 1_000)], { customerId: id })).tax).toBe(0);
+  });
+
+  it("deducts credit notes from the turnover", async () => {
+    const stats = async () => (await admin.get("/sales/stats")).data;
+    const top = (s: any) => s.topProducts.find((p: any) => /AVOIR-3/.test(p.description));
+    const v = (await newProduct("AVOIR-3")).variants[0].id as number;
+    await received("receipt", [line(v, 20_000, 10_000)]);
+    const before = await stats();
+    const inv = await validated("invoice", [line(v, 10_000, 9_000_000)]);
+    const cn = ok(await convert(inv.id, "credit_note"));
+    ok(await admin.put(`/sales/documents/${cn.id}`, { ...cn, lines: [{ ...cn.lines[0], quantity: 4_000 }] }));
+    ok(await admin.post(`/sales/documents/${cn.id}/validate`));
+    let after = await stats();
+    expect(after.month.net - before.month.net).toBe(54_000_000);
+    expect(after.month.n - before.month.n).toBe(1);
+    expect(after.series.at(-1).net).toBe(after.month.net);
+    expect(top(after)).toMatchObject({ qty: 6_000, net: 54_000_000 });
+    // a price correction lowers the amount only
+    const price = ok(await convert(inv.id, "credit_note"));
+    ok(await admin.put(`/sales/documents/${price.id}`, { ...price, ext: { stock: { restock: false } }, lines: [{ ...price.lines[0], unitPrice: 1_000_000 }] }));
+    ok(await admin.post(`/sales/documents/${price.id}/validate`));
+    after = await stats();
+    expect(top(after)).toMatchObject({ qty: 6_000, net: 48_000_000 });
+  });
+});

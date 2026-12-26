@@ -82,6 +82,8 @@ function Editor() {
   const loadedFor = useRef<string | null>(null);
   /** `updatedAt` of what is on screen: the server refuses to overwrite a more recent save. */
   const version = useRef<string | null>(null);
+  /** Id given by the first save, known here before the address changes. */
+  const created = useRef<number | null>(null);
   /** Lines whose quantity changed, with the quantity their price was set for (see quantity breaks). */
   const qtyBasis = useRef(new Map<string, number>());
   const confirmValidation = useValidationConfirm();
@@ -190,13 +192,17 @@ function Editor() {
     void applyTerms({ lines, date: v.date, listId: next !== prevList ? next : null, discountBp: c.discountBp, customerName: c.name });
   };
 
+  /** TVA at 0 for an exempt customer, except on an avoir: it gives back what was invoiced. */
+  const exemptLine = (l: Line) => editable && !!cust?.vatExempt && !(type === "credit_note" && l.sourceLineId);
+  const taxOf = (l: Line) => (exemptLine(l) ? 0 : l.taxBp);
   const totals = useMemo(() => {
     const stamp = flow?.stamped && !cust?.stampExempt ? settings.data?.stampMillimes ?? 1000 : 0;
-    return computeDocument(
-      v.lines.map((l) => ({ ...l, taxBp: cust?.vatExempt ? 0 : l.taxBp })),
-      { fodecBp: settings.data?.fodecBp, stamp: id && !editable ? doc.data?.stamp : stamp },
-    );
-  }, [v.lines, cust, flow, settings.data, id, editable, doc.data?.stamp]);
+    const d = id && !editable ? doc.data : undefined;
+    const computed = computeDocument(v.lines.map((l) => ({ ...l, taxBp: d ? l.taxBp : taxOf(l) })), { fodecBp: settings.data?.fodecBp, stamp: d ? d.stamp : stamp });
+    // a validated document shows what was recorded, whatever the settings and the customer have become
+    return d ? { ...computed, gross: d.gross, discount: d.discount, net: d.net, fodec: d.fodec, taxGroups: d.taxGroups, tax: d.tax, total: d.total } : computed;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [v.lines, cust, flow, settings.data, id, editable, doc.data]);
 
   /* ─────────── lines sold below cost price ─────────── */
 
@@ -256,7 +262,7 @@ function Editor() {
     type, customerId: v.customerId, date: v.date, dueDate: v.dueDate, reference: v.reference || null, priceListId: v.priceListId,
     notes: v.notes || null, internalNotes: v.internalNotes || null,
     lines: lines.map(({ key: _k, transformed: _t, id: _id, ...l }) => l),
-    ext: v.ext, updatedAt: id ? version.current : undefined,
+    ext: v.ext, updatedAt: id ?? created.current ? version.current : undefined,
   });
 
   const back = useBack(type ? `/sales/t/${TYPE_SLUGS[type]}` : "/");
@@ -270,18 +276,23 @@ function Editor() {
       // saving right after typing a quantity: apply its price break first
       const prices = await breakPrices(v.lines);
       const body = payload(v.lines.map((l) => (prices.has(l.key) ? { ...l, unitPrice: prices.get(l.key)! } : l)));
-      return id ? api.put<SalesDocument>(`/sales/documents/${id}`, body) : api.post<SalesDocument>("/sales/documents", body);
+      const target = id ?? created.current;
+      return target ? api.put<SalesDocument>(`/sales/documents/${target}`, body) : api.post<SalesDocument>("/sales/documents", body);
     },
     {
       form,
+      stays: true,
       invalidate: [["/sales/documents"]],
       success: id ? "Document enregistré" : "Brouillon créé",
       onStale: reload,
-      onSuccess: (d) => {
+      onSuccess: (d, edited) => {
+        if (!id) created.current = d.id;
         version.current = d.updatedAt;
         qc.setQueryData(["/sales/documents", d.id], d);
-        loadedFor.current = null;
+        // what was typed during the save stays on screen, still to be saved
+        loadedFor.current = edited ? loadKey(d) : null;
         if (!id) navigate(`/sales/${d.id}`, { replace: true });
+        if (edited) form.setDirty(true);
       },
     },
   );
@@ -293,6 +304,7 @@ function Editor() {
       return api.post<SalesDocument>(`/sales/documents/${id}/${kind}`, body ?? {});
     },
     {
+      once: true,
       // validation/cancellation may change stock figures shown during line entry
       invalidate: [["/sales/documents"], ["/products/lookup"], ["/payments/parties"]],
       onStale: reload,
@@ -321,6 +333,7 @@ function Editor() {
   const askAndValidate = async (type: DocumentType) => {
     // the checks run on the server: save first, so that they see what is on screen
     if (form.dirty && !(await save.mutateAsync().catch(() => null))) return;
+    if (form.unsaved()) return void toast.info("Des modifications ont été faites pendant l'enregistrement : enregistrez-les, puis validez.");
     const ok = await confirmValidation(`/sales/documents/${id}`, {
       title: `Valider ${DOCUMENT_LABELS[type].the} ?`,
       message: "Un numéro définitif lui sera attribué et le document ne pourra plus être modifié.",
@@ -670,7 +683,7 @@ function Editor() {
                         {priceRo ? <div className="px-1.5 text-right tnum text-fg-muted">{l.discountBp ? formatRate(l.discountBp) : ""}</div> : <RateInput className="h-7" value={l.discountBp} onValue={(n) => patchLine(l.key, { discountBp: n ?? 0 })} suffix="%" />}
                       </td>
                       <td className="px-1 py-1.5">
-                        {priceRo || cust?.vatExempt ? <div className="px-1.5 text-right tnum text-fg-muted">{formatRate(cust?.vatExempt ? 0 : l.taxBp)}{l.fodec ? <span className="ml-1 text-[10px] text-fg-subtle">+F</span> : null}</div> : (
+                        {priceRo || exemptLine(l) ? <div className="px-1.5 text-right tnum text-fg-muted">{formatRate(taxOf(l))}{l.fodec ? <span className="ml-1 text-[10px] text-fg-subtle">+F</span> : null}</div> : (
                           <select className={cn(inputClass, "h-7 px-1.5 text-right")} value={l.taxBp} onChange={(e) => patchLine(l.key, { taxBp: Number(e.target.value) })}>
                             {catalog.data.taxRates.map((tr) => <option key={tr.id} value={tr.rateBp}>{formatRate(tr.rateBp)}</option>)}
                           </select>

@@ -69,6 +69,7 @@ export interface OperationLine {
   label: string;
   unit: string | null;
   quantity: number;
+  /** Count: stock when the article was counted. */
   expectedQty: number | null;
 }
 

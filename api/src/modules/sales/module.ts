@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gte, inArray, like, lte, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, like, lte, or, sql, type Column } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { DOCUMENT_LABELS, DOCUMENT_TYPES, normalizeSearch, type DocumentType } from "@app/shared";
@@ -277,30 +277,39 @@ const settingsInput = z.object({
 
 function stats(user: AuthUser) {
   const month = localToday().slice(0, 7);
-  const sumInvoices = (from: string, to: string) =>
+  // turnover = invoices − credit notes, each in the month of its own date
+  const billed = inArray(salesDocuments.type, ["invoice", "credit_note"]);
+  const signed = (col: Column) => sql<number>`coalesce(sum(case when ${salesDocuments.type} = 'credit_note' then -${col} else ${col} end), 0)`;
+  const turnover = (from: string, to: string) =>
     db
-      .select({ net: sql<number>`coalesce(sum(net), 0)`, total: sql<number>`coalesce(sum(total), 0)`, n: count() })
+      .select({ net: signed(salesDocuments.net), total: signed(salesDocuments.total), n: sql<number>`coalesce(sum(${salesDocuments.type} = 'invoice'), 0)` })
       .from(salesDocuments)
-      .where(and(eq(salesDocuments.type, "invoice"), eq(salesDocuments.status, "validated"), gte(salesDocuments.date, from), lte(salesDocuments.date, to)))
+      .where(and(billed, eq(salesDocuments.status, "validated"), gte(salesDocuments.date, from), lte(salesDocuments.date, to)))
       .get()!;
   const out: Record<string, unknown> = {};
   if (canDoc(user, "invoice", "view")) {
-    out.month = sumInvoices(`${month}-01`, `${month}-31`);
+    out.month = turnover(`${month}-01`, `${month}-31`);
     const series = db
-      .select({ month: sql<string>`substr(date, 1, 7)`, net: sql<number>`sum(net)` })
+      .select({ month: sql<string>`substr(date, 1, 7)`, net: signed(salesDocuments.net) })
       .from(salesDocuments)
-      .where(and(eq(salesDocuments.type, "invoice"), eq(salesDocuments.status, "validated"), gte(salesDocuments.date, `${Number(month.slice(0, 4)) - 1}${month.slice(4)}-01`)))
+      .where(and(billed, eq(salesDocuments.status, "validated"), gte(salesDocuments.date, `${Number(month.slice(0, 4)) - 1}${month.slice(4)}-01`)))
       .groupBy(sql`substr(date, 1, 7)`)
       .orderBy(sql`1`)
       .all();
     out.series = series;
     out.topProducts = db
-      .select({ description: salesDocumentLines.description, qty: sql<number>`sum(${salesDocumentLines.quantity})`, net: sql<number>`sum(${salesDocumentLines.net})` })
+      .select({
+        description: sql<string>`max(${salesDocumentLines.description})`,
+        // a credit note without goods coming back (price correction) lowers the amount, not the quantity
+        qty: sql<number>`sum(case when ${salesDocuments.type} = 'invoice' then ${salesDocumentLines.quantity} when json_extract(${salesDocuments.ext}, '$.stock.restock') is 0 then 0 else -${salesDocumentLines.quantity} end)`,
+        net: signed(salesDocumentLines.net),
+      })
       .from(salesDocumentLines)
       .innerJoin(salesDocuments, eq(salesDocuments.id, salesDocumentLines.documentId))
-      .where(and(eq(salesDocuments.type, "invoice"), eq(salesDocuments.status, "validated"), gte(salesDocuments.date, `${month}-01`)))
-      .groupBy(salesDocumentLines.variantId, salesDocumentLines.description)
-      .orderBy(desc(sql`sum(${salesDocumentLines.net})`))
+      .where(and(billed, eq(salesDocuments.status, "validated"), gte(salesDocuments.date, `${month}-01`)))
+      .groupBy(sql`coalesce(${salesDocumentLines.variantId}, ${salesDocumentLines.description})`)
+      .having(sql`${signed(salesDocumentLines.net)} > 0`)
+      .orderBy(desc(signed(salesDocumentLines.net)))
       .limit(5)
       .all();
   }

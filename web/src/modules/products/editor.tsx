@@ -71,6 +71,8 @@ export function ProductEditor() {
   const { values: v, set, errors } = form;
   const [variantMode, setVariantMode] = useState(false);
   const initialized = useRef<string | null>(null);
+  /** Id given by the first save, known here before the address changes. */
+  const created = useRef<number | null>(null);
 
   // initialise the form once per product (or for a fresh/copy form once options are loaded)
   useEffect(() => {
@@ -102,16 +104,28 @@ export function ProductEditor() {
   }, [o, detail.data, id, copyFrom]);
 
   const save = useSave(
-    (payload: ProductForm) => (id ? api.put<ProductDetail>(`/products/items/${id}`, payload) : api.post<ProductDetail>("/products/items", payload)),
+    async (_: void) => {
+      const target = id ?? created.current;
+      return target ? api.put<ProductDetail>(`/products/items/${target}`, buildPayload()) : api.post<ProductDetail>("/products/items", buildPayload());
+    },
     {
       form,
+      stays: true,
       invalidate: [["/products/items"]],
       success: id ? "Produit enregistré" : "Produit créé",
-      onSuccess: (p) => {
+      onSuccess: (p, edited) => {
         qc.setQueryData(["/products/items", p.id], p);
-        form.reset(toForm(p));
-        setVariantMode(p.hasVariants);
-        if (!id) navigate(`/products/${p.id}`, { replace: true });
+        initialized.current = `${p.id}:`;
+        if (!edited) {
+          form.reset(toForm(p));
+          setVariantMode(p.hasVariants);
+        }
+        if (!id) {
+          created.current = p.id;
+          navigate(`/products/${p.id}`, { replace: true });
+        }
+        // what was typed during the save stays on screen, still to be saved; new variants get their id
+        if (edited) form.setValues((f) => ({ ...f, variants: f.variants.map((x, i) => ({ ...x, id: x.id ?? (p.variants.find((y) => y.sku === x.sku) ?? (f.variants.length === p.variants.length ? p.variants[i] : undefined))?.id })) }));
       },
     },
   );
@@ -128,7 +142,7 @@ export function ProductEditor() {
       suppliers: canCosts ? (v.suppliers ?? []).filter((s) => s.supplierId).map((s) => ({ ...s, purchasePrice: s.purchasePrice ?? 0, discountBp: s.discountBp ?? 0, minQty: s.minQty ?? 1000 })) : undefined,
     };
   };
-  const submit = () => canEdit && save.mutate(buildPayload());
+  const submit = () => canEdit && save.mutate();
 
   const leave = useBack("/products");
 

@@ -1,5 +1,8 @@
 import { sql } from "drizzle-orm";
+import { formatAmount, type TaxGroup } from "@app/shared";
 import type { Tx } from "../db/client";
+import { conflict, validationError } from "./errors";
+import { frDate } from "./http";
 
 /**
  * Transformation chains (devis → commande → BL → facture). A unit ordered once may be delivered
@@ -80,14 +83,14 @@ export class ChainQuota {
  * What a credit note may still reach: total of its source invoices (timbre excluded, it is not
  * refunded) minus the other validated credit notes made from them. Null for a free-standing one.
  */
-export function creditableAmount(tx: Tx, module: ChainModule, creditNoteId: number): { left: number; invoices: string } | null {
+export function creditableAmount(tx: Tx, module: ChainModule, creditNoteId: number): { left: number; invoices: string; latest: { number: string; date: string } } | null {
   const { docs, links } = TABLES[module];
-  const invoices = tx.all<{ id: number; number: string; amount: number }>(sql`
-    select d.id, d.number, d.total - d.stamp as amount from ${links} k join ${docs} d on d.id = k.source_id
+  const invoices = tx.all<{ id: number; number: string; date: string; amount: number }>(sql`
+    select d.id, d.number, d.date, d.total - d.stamp as amount from ${links} k join ${docs} d on d.id = k.source_id
     where k.target_id = ${creditNoteId} and d.type = 'invoice'`);
   if (!invoices.length) return null;
   // credit notes covering several invoices tie them together: follow the links both ways
-  const seen = new Map(invoices.map((i) => [i.id, i]));
+  const seen = new Map<number, { id: number; number: string; amount: number }>(invoices.map((i) => [i.id, i]));
   const credits = new Map<number, number>();
   const queue = [...seen.keys()];
   while (queue.length) {
@@ -107,5 +110,41 @@ export function creditableAmount(tx: Tx, module: ChainModule, creditNoteId: numb
   const sum = (it: Iterable<number>) => [...it].reduce((a, b) => a + b, 0);
   const own = sum(invoices.map((i) => i.amount));
   const left = Math.min(own, sum([...seen.values()].map((i) => i.amount)) - sum(credits.values()));
-  return { left: Math.max(0, left), invoices: invoices.map((i) => i.number).join(", ") };
+  const latest = invoices.reduce((a, b) => (b.date > a.date ? b : a));
+  return { left: Math.max(0, left), invoices: invoices.map((i) => i.number).join(", "), latest };
+}
+
+/**
+ * Checks a credit note against its invoices: not dated before them, not above what is left to credit.
+ * Returns the millimes it exceeds them by when that is only rounding: each partial credit note rounds
+ * its own lines and TVA, so together they can come out slightly above the invoice.
+ */
+export function checkCreditNote(tx: Tx, module: ChainModule, id: number): number {
+  const c = creditableAmount(tx, module, id);
+  if (!c) return 0;
+  const { docs, lines } = TABLES[module];
+  const doc = tx.get<{ date: string; total: number; n: number }>(sql`select d.date, d.total, (select count(*) from ${lines} l where l.document_id = d.id) as n from ${docs} d where d.id = ${id}`)!;
+  if (doc.date < c.latest.date) throw validationError({ date: `Antérieure à la facture ${c.latest.number} du ${frDate(c.latest.date)}.` });
+  const over = doc.total - c.left;
+  if (over <= 0) return 0;
+  if (c.left > 0 && over <= 2 * doc.n + 2) return over;
+  throw conflict(`Cet avoir (${formatAmount(doc.total)} DT) dépasse ce qui peut encore être crédité sur ${c.invoices} : ${formatAmount(c.left)} DT.`);
+}
+
+/** Takes the rounding excess off a credit note: from its TVA, or from its largest line when it has none. */
+export function trimCreditNote(tx: Tx, module: ChainModule, id: number, over: number) {
+  if (over <= 0) return;
+  const { docs, lines } = TABLES[module];
+  const groups = JSON.parse(tx.get<{ g: string }>(sql`select tax_groups as g from ${docs} where id = ${id}`)!.g) as TaxGroup[];
+  const taxed = groups.reduce<TaxGroup | null>((a, b) => (b.amount >= over && b.amount > (a?.amount ?? 0) ? b : a), null);
+  if (taxed) {
+    taxed.amount -= over;
+    tx.run(sql`update ${docs} set tax = tax - ${over}, total = total - ${over}, tax_groups = ${JSON.stringify(groups)} where id = ${id}`);
+    tx.run(sql`update ${lines} set tax = tax - ${over}, total = total - ${over} where id = (select id from ${lines} where document_id = ${id} and tax_bp = ${taxed.rateBp} order by tax desc limit 1)`);
+    return;
+  }
+  const line = tx.get<{ id: number; rate: number }>(sql`select id, tax_bp as rate from ${lines} where document_id = ${id} order by net desc limit 1`)!;
+  for (const g of groups) if (g.rateBp === line.rate) g.base -= over;
+  tx.run(sql`update ${docs} set discount = discount + ${over}, net = net - ${over}, total = total - ${over}, tax_groups = ${JSON.stringify(groups)} where id = ${id}`);
+  tx.run(sql`update ${lines} set discount = discount + ${over}, net = net - ${over}, total = total - ${over} where id = ${line.id}`);
 }

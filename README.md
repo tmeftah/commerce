@@ -255,8 +255,15 @@ Rules:
 - **Each unit is billed once**, whichever path is taken (devis → facture, BC → facture,
   BC → BL → facture). The same applies to purchases. `ChainQuota` in `api/src/lib/chain.ts`
   computes what is left along the whole chain.
-- A credit note can't exceed what is left to credit on its invoice. Quantities are always positive:
-  returns go through a credit note.
+- A credit note can't exceed what is left to credit on its invoice, nor be dated before it. Quantities
+  are always positive: returns go through a credit note.
+  - Partial credit notes round their own TVA, so together they can exceed the invoice by a few
+    millimes. Validation then takes the excess off the last one (`trimCreditNote`).
+  - It gives back the TVA that was invoiced, even if the customer became exempt since.
+- **Turnover** (dashboard) = invoices − credit notes, each in the month of its own date. A credit note
+  without goods coming back lowers the amount of an article, not its quantity.
+- **Saving.** A form is sent once, even if `Ctrl S` is pressed twice. What is typed during a save stays
+  on screen, still to be saved (`useSave` in `web/src/lib/form.ts`).
 - **Checks on validation:**
   - selling at a loss: `sales.prices.belowcost` overrides the block
   - price 0 or 100 % discount: `sales.prices.free`
@@ -288,7 +295,8 @@ Rules:
   - a delivery note (BL) takes the goods out
   - an invoice takes them out only for what nothing upstream already took out (counter sale),
     and only if *Paramètres → Stock* allows it
-  - a credit note (avoir) brings them back, unless "Retour en stock" is unticked
+  - a credit note (avoir) brings them back, unless "Retour en stock" is unticked; made from an
+    invoice, it never brings back more than what had left
   - each unit of a line leaves the stock once, whichever of BL or invoice comes first, across the
     whole devis → BC → BL/facture chain: what has left is the larger of the delivered and the
     invoiced quantity (order 10, BL 4, invoice of those 4 → 4 out)
@@ -298,8 +306,11 @@ Rules:
 - **Operations**, all drafts until validated (then numbered `AJ26-…`, `TR26-…`, `INV26-…` and immutable):
   - adjustment: signed changes with a reason (casse, perte, stock initial…)
   - transfer between two warehouses
-  - inventory count: counted quantities replace the expected ones. A *full* count also sets
-    every uncounted article of the warehouse to zero.
+  - inventory count: posts the difference with the stock **at the time each article was counted**, so
+    it can be validated later: sales and receipts made since then stand (count 20, sell 5, validate →
+    15). The line shows « −5 depuis le comptage »; « Déjà compris » says that the count already
+    includes them (BL typed in after the goods left). A *full* count also sets every uncounted
+    article of the warehouse to zero, except what came in since the count started.
 - Negative stock is blocked by default: validations that would go below zero are refused, except for
   `stock.negative.override`. *Paramètres → Stock* can change this to a warning or allow it.
 - Reorder thresholds per article and warehouse, with a "Sous le seuil" view.
@@ -308,7 +319,8 @@ Rules:
   - a supplier invoice brings in only what no receipt of its chain brought in, if
     *Paramètres → Stock* allows it
   - receipts and supplier invoices follow the same rules as BL and invoices (once per unit, cancellation)
-  - a supplier credit note sends goods back, unless "Retour de marchandise" is unticked
+  - a supplier credit note sends goods back, unless "Retour de marchandise" is unticked, never more
+    than what came in
 - **Valuation** uses the weighted average cost (CMP, `stock_costs`), and needs `products.costs.view`.
   - The CMP is company-wide (all warehouses).
   - Each receipt updates it at the line's actual cost: net HT after discount, plus FODEC, per unit.
@@ -476,7 +488,7 @@ make test   # shared maths (vitest) + API integration tests on a throwaway SQLit
 ```
 
 `api/src/controls.test.ts` covers the business controls: double billing, sales at a loss or free,
-credit-note limits, dates and closing, concurrent edits, credit notes used on other invoices, credit
+late stock counts, credit notes (limits, dates, rounding, stock, TVA), turnover, closing, concurrent edits, credit notes used on other invoices, credit
 limit, duplicate cheques and supplier invoices, CMP after a cancellation, deletion of used products,
 default passwords and backup copies.
 
