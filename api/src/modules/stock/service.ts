@@ -173,36 +173,98 @@ function reportShortages(tx: Tx, places: [variantId: number, warehouseId: number
 
 /* ───────────────────────────── sales documents ───────────────────────────── */
 
-/**
- * Quantity already taken out of stock for a line and everything derived from it
- * (sales and their cancellations, through the whole document chain).
- */
-function movedUnder(tx: Tx, lineId: number): number {
-  const r = tx.get<{ q: number }>(sql`
-    with recursive tree(id) as (
-      select ${lineId}
-      union all
-      select l.id from sales_document_lines l join tree t on l.source_line_id = t.id
-    )
-    select coalesce(-sum(m.quantity), 0) as q from stock_movements m
-    where m.source_type = 'sales' and m.kind in ('sale', 'sale_cancel') and m.source_line_id in (select id from tree)`);
-  return r?.q ?? 0;
+const CHAINS = {
+  sales: { lines: sql.raw("sales_document_lines"), docs: sql.raw("sales_documents"), mover: "delivery", kind: "sale", cancel: "sale_cancel", sign: -1 },
+  purchases: { lines: sql.raw("purchase_document_lines"), docs: sql.raw("purchase_documents"), mover: "receipt", kind: "receipt", cancel: "receipt_cancel", sign: 1 },
+} as const;
+type ChainModule = keyof typeof CHAINS;
+
+interface ChainLine {
+  id: number;
+  documentId: number;
+  type: string;
+  number: string;
+  ext: string | null;
+  variantId: number | null;
+  quantity: number;
+  /** Net HT + FODEC of the line. */
+  cost: number;
+  /** What this line itself took out (sales) or brought in (purchases), cancellations deducted. */
+  moved: number;
 }
 
 /** Top of a line's transformation chain (devis line of a BL line, for instance). */
-function rootLine(tx: Tx, line: { id: number; quantity: number; sourceLineId: number | null }) {
-  let cur = line;
-  for (let guard = 0; cur.sourceLineId && guard < 20; guard++) {
-    const parent = tx
-      .select({ id: salesDocumentLines.id, quantity: salesDocumentLines.quantity, sourceLineId: salesDocumentLines.sourceLineId })
-      .from(salesDocumentLines)
-      .where(eq(salesDocumentLines.id, cur.sourceLineId))
-      .get();
-    if (!parent) break;
-    cur = parent;
-  }
-  return cur;
+function chainRoot(tx: Tx, module: ChainModule, lineId: number): { id: number; quantity: number } {
+  const { lines } = CHAINS[module];
+  return tx.get<{ id: number; quantity: number }>(sql`
+    with recursive up(id, quantity, source_line_id, depth) as (
+      select id, quantity, source_line_id, 0 from ${lines} where id = ${lineId}
+      union all
+      select l.id, l.quantity, l.source_line_id, up.depth + 1 from ${lines} l join up on l.id = up.source_line_id where up.depth < 20
+    )
+    select id, quantity from up order by depth desc limit 1`)!;
 }
+
+/**
+ * Validated BL and invoice lines of one chain, and the quantity still to move for them.
+ * A unit is delivered once and invoiced once, but it is the same unit: the chain has to move the
+ * larger of what is delivered and what is invoiced, not their sum. `deliveredOnly` leaves invoices out.
+ */
+function chainState(tx: Tx, module: ChainModule, root: { id: number; quantity: number }, deliveredOnly = false): { lines: ChainLine[]; missing: number } {
+  const { lines, docs, mover, kind, cancel, sign } = CHAINS[module];
+  const rows = tx.all<ChainLine>(sql`
+    with recursive tree(id) as (
+      select ${root.id}
+      union all
+      select l.id from ${lines} l join tree t on l.source_line_id = t.id
+    )
+    select l.id, l.document_id as documentId, d.type, d.number, d.ext, l.variant_id as variantId, l.quantity, l.net + l.fodec_amount as cost,
+      (select coalesce(sum(m.quantity), 0) * ${sign} from stock_movements m
+       where m.source_type = ${module} and m.source_line_id = l.id and m.kind in (${kind}, ${cancel})) as moved
+    from ${lines} l join ${docs} d on d.id = l.document_id
+    where l.id in (select id from tree) and d.status = 'validated' and d.type in (${mover}, 'invoice')
+    order by d.type = 'invoice', d.id, l.id`);
+  const settings = stockSettings(tx);
+  const invoicesMove = module === "sales" ? settings.invoiceMovesStock : settings.supplierInvoiceMovesStock;
+  // an invoice that moved goods still counts after the setting is switched off
+  const counted = rows.filter((l) => l.type === mover || (!deliveredOnly && (invoicesMove || l.moved > 0)));
+  const sum = (list: ChainLine[], of: (l: ChainLine) => number) => list.reduce((n, l) => n + of(l), 0);
+  const needed = Math.max(sum(counted.filter((l) => l.type === mover), (l) => l.quantity), sum(counted.filter((l) => l.type === "invoice"), (l) => l.quantity));
+  return { lines: counted, missing: Math.max(0, Math.min(root.quantity, needed) - sum(rows, (l) => l.moved)) };
+}
+
+/** What a line being validated has to move itself. */
+function quantityToMove(tx: Tx, module: ChainModule, line: { id: number; quantity: number }): number {
+  return Math.min(line.quantity, chainState(tx, module, chainRoot(tx, module, line.id)).missing);
+}
+
+/**
+ * Goods that a cancelled document had moved for others as well: an invoice validated before the BL
+ * took them out, and the BL stands. The BL moves them in its place. Not the other way round:
+ * cancelling a BL says that its goods did not leave.
+ */
+function takeOver(tx: Tx, module: ChainModule, documentId: number): (ChainLine & { take: number })[] {
+  const { lines } = CHAINS[module];
+  const roots = new Map<number, { id: number; quantity: number }>();
+  for (const l of tx.all<{ id: number }>(sql`select id from ${lines} where document_id = ${documentId}`)) {
+    const root = chainRoot(tx, module, l.id);
+    roots.set(root.id, root);
+  }
+  const out: (ChainLine & { take: number })[] = [];
+  for (const root of roots.values()) {
+    const state = chainState(tx, module, root, true);
+    let missing = state.missing;
+    for (const l of state.lines) {
+      const take = Math.min(missing, l.quantity - l.moved);
+      if (take <= 0 || !l.variantId) continue;
+      out.push({ ...l, take });
+      missing -= take;
+    }
+  }
+  return out;
+}
+
+const parseExt = (ext: string | null) => (ext ? (JSON.parse(ext) as Record<string, unknown>) : null);
 
 const restocks = (doc: SalesDocumentEvent) => (doc.ext?.stock as { restock?: boolean } | undefined)?.restock !== false;
 
@@ -217,8 +279,7 @@ export function documentMovesStock(type: DocumentType, ext: Record<string, unkno
 /**
  * Delivery notes take goods out; invoices too when nothing upstream already did (direct sale);
  * credit notes bring them back unless "retour en stock" was unticked.
- * Each unit of a line leaves the stock once, whichever of BL or facture comes first: the
- * quantity is capped by what is left on the top of the line's chain.
+ * Each unit of a line leaves the stock once, whichever of BL or facture comes first (see chainState).
  */
 export function onSalesDocumentValidated(tx: Tx, doc: SalesDocumentEvent, user: AuthUser | null, issues: Issue[]) {
   if (!documentMovesStock(doc.type, doc.ext, tx)) return;
@@ -239,9 +300,7 @@ export function onSalesDocumentValidated(tx: Tx, doc: SalesDocumentEvent, user: 
     return;
   }
   for (const l of lines) {
-    const root = rootLine(tx, l);
-    const left = root.id === l.id ? l.quantity : Math.max(0, root.quantity - movedUnder(tx, root.id));
-    const qty = Math.min(l.quantity, left);
+    const qty = quantityToMove(tx, "sales", l);
     // posted one by one so the next line of the same chain sees it
     if (qty > 0) postMovements(tx, [{ ...base, variantId: l.variantId!, quantity: -qty, kind: "sale", sourceLineId: l.id }]);
   }
@@ -253,52 +312,35 @@ export function onSalesDocumentValidated(tx: Tx, doc: SalesDocumentEvent, user: 
   reportShortages(tx, rows.map((r) => [r.variantId, r.warehouseId]), user, issues);
 }
 
-/** Cancelling a document reverses whatever it moved. */
+/** Cancelling a document reverses whatever it moved, unless a document that stands still needs it. */
 export function onSalesDocumentCancelled(tx: Tx, doc: SalesDocumentEvent, user: AuthUser | null) {
   const moved = tx
     .select()
     .from(stockMovements)
     .where(and(eq(stockMovements.sourceType, "sales"), eq(stockMovements.sourceId, doc.id), inArray(stockMovements.kind, ["sale", "return"])))
     .all();
+  const base = { date: doc.date, sourceType: "sales" as const, userId: user?.id ?? null };
   postMovements(
     tx,
     moved.map((m) => ({
-      date: doc.date, variantId: m.variantId, warehouseId: m.warehouseId, quantity: -m.quantity,
+      ...base, variantId: m.variantId, warehouseId: m.warehouseId, quantity: -m.quantity,
       kind: m.kind === "sale" ? ("sale_cancel" as const) : ("return_cancel" as const),
-      sourceType: "sales" as const, sourceId: doc.id, sourceLineId: m.sourceLineId, reference: doc.number, userId: user?.id ?? null,
+      sourceId: doc.id, sourceLineId: m.sourceLineId, reference: doc.number,
+    })),
+    { check: { user } },
+  );
+  if (doc.type === "credit_note") return;
+  postMovements(
+    tx,
+    takeOver(tx, "sales", doc.id).map((l) => ({
+      ...base, variantId: l.variantId!, warehouseId: warehouseForDocument(tx, parseExt(l.ext)), quantity: -l.take,
+      kind: "sale" as const, sourceId: l.documentId, sourceLineId: l.id, reference: l.number,
     })),
     { check: { user } },
   );
 }
 
 /* ───────────────────────────── purchase documents ───────────────────────────── */
-
-/** Quantity already brought in for a purchase line and everything derived from it. */
-function receivedUnder(tx: Tx, lineId: number): number {
-  const r = tx.get<{ q: number }>(sql`
-    with recursive tree(id) as (
-      select ${lineId}
-      union all
-      select l.id from purchase_document_lines l join tree t on l.source_line_id = t.id
-    )
-    select coalesce(sum(m.quantity), 0) as q from stock_movements m
-    where m.source_type = 'purchases' and m.kind in ('receipt', 'receipt_cancel') and m.source_line_id in (select id from tree)`);
-  return r?.q ?? 0;
-}
-
-function purchaseRoot(tx: Tx, line: { id: number; quantity: number; sourceLineId: number | null }) {
-  let cur = line;
-  for (let guard = 0; cur.sourceLineId && guard < 20; guard++) {
-    const parent = tx
-      .select({ id: purchaseDocumentLines.id, quantity: purchaseDocumentLines.quantity, sourceLineId: purchaseDocumentLines.sourceLineId })
-      .from(purchaseDocumentLines)
-      .where(eq(purchaseDocumentLines.id, cur.sourceLineId))
-      .get();
-    if (!parent) break;
-    cur = parent;
-  }
-  return cur;
-}
 
 /** Whether validating a purchase document of this type moves stock (with the current settings). */
 export function purchaseMovesStock(type: PurchaseDocumentEvent["type"], ext: Record<string, unknown>, tx: Tx = db): boolean {
@@ -335,9 +377,7 @@ export function onPurchaseDocumentValidated(tx: Tx, doc: PurchaseDocumentEvent, 
     return;
   }
   for (const l of lines) {
-    const root = purchaseRoot(tx, l);
-    const left = root.id === l.id ? l.quantity : Math.max(0, root.quantity - receivedUnder(tx, root.id));
-    const qty = Math.min(l.quantity, left);
+    const qty = quantityToMove(tx, "purchases", l);
     if (qty <= 0) continue;
     const unitCost = l.quantity ? Math.round(((l.net + l.fodecAmount) * 1000) / l.quantity) : 0;
     // no price on the receipt: the goods come in at the current average, which stays as it is
@@ -353,16 +393,24 @@ export function onPurchaseDocumentCancelled(tx: Tx, doc: PurchaseDocumentEvent, 
     .from(stockMovements)
     .where(and(eq(stockMovements.sourceType, "purchases"), eq(stockMovements.sourceId, doc.id), inArray(stockMovements.kind, ["receipt", "purchase_return"])))
     .all();
+  const base = { date: doc.date, sourceType: "purchases" as const, userId: user?.id ?? null };
+  const back = moved.map((m) => ({
+    ...base, variantId: m.variantId, warehouseId: m.warehouseId, quantity: -m.quantity,
+    kind: m.kind === "receipt" ? ("receipt_cancel" as const) : ("purchase_return_cancel" as const),
+    sourceId: doc.id, sourceLineId: m.sourceLineId, reference: doc.number, unitCost: m.unitCost,
+  }));
+  postMovements(tx, back);
+  const kept = doc.type === "credit_note" ? [] : takeOver(tx, "purchases", doc.id);
   postMovements(
     tx,
-    moved.map((m) => ({
-      date: doc.date, variantId: m.variantId, warehouseId: m.warehouseId, quantity: -m.quantity,
-      kind: m.kind === "receipt" ? ("receipt_cancel" as const) : ("purchase_return_cancel" as const),
-      sourceType: "purchases" as const, sourceId: doc.id, sourceLineId: m.sourceLineId, reference: doc.number, userId: user?.id ?? null, unitCost: m.unitCost,
+    kept.map((l) => ({
+      ...base, variantId: l.variantId!, warehouseId: warehouseForDocument(tx, parseExt(l.ext)), quantity: l.take,
+      kind: "receipt" as const, sourceId: l.documentId, sourceLineId: l.id, reference: l.number, unitCost: Math.round((l.cost * 1000) / l.quantity) || null,
     })),
-    { check: { user } },
   );
-  for (const variantId of new Set(moved.filter((m) => m.kind === "receipt").map((m) => m.variantId))) recomputeAverageCost(tx, variantId);
+  // checked once both are posted: goods that stay in are not missing
+  reportShortages(tx, back.filter((m) => m.quantity < 0).map((m) => [m.variantId, m.warehouseId]), user);
+  for (const variantId of new Set([...moved.filter((m) => m.kind === "receipt"), ...kept].map((m) => m.variantId!))) recomputeAverageCost(tx, variantId);
 }
 
 /* ───────────────────────────── reservations ───────────────────────────── */
@@ -384,9 +432,12 @@ export function reservedQuantities(tx: Tx = db, variantIds?: number[]): Map<stri
   const rows = tx.all<{ variantId: number; warehouseId: number; qty: number }>(sql`
     select l.variant_id as variantId,
            coalesce(json_extract(d.ext, '$.stock.warehouseId'), ${def}) as warehouseId,
+           -- delivered and invoiced units are the same ones: the larger of the two, not their sum
            sum(max(0, l.quantity - coalesce((
-             select sum(c.quantity) from sales_document_lines c join sales_documents cd on cd.id = c.document_id
-             where c.source_line_id = l.id and cd.type in ('delivery', 'invoice') and cd.status <> 'cancelled'
+             select max(q) from (
+               select sum(c.quantity) as q from sales_document_lines c join sales_documents cd on cd.id = c.document_id
+               where c.source_line_id = l.id and cd.type in ('delivery', 'invoice') and cd.status <> 'cancelled' group by cd.type
+             )
            ), 0))) as qty
     from sales_document_lines l join sales_documents d on d.id = l.document_id
     where d.type = 'order' and d.status = 'validated' and l.variant_id is not null ${filter}

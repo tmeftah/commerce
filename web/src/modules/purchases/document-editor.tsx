@@ -247,6 +247,13 @@ function Editor() {
 
   /* ─────────── render ─────────── */
 
+  if (catalog.isError && !catalog.data) {
+    return (
+      <EmptyState title="Chargement impossible" action={<Button onClick={() => catalog.refetch()}>Réessayer</Button>}>
+        {catalog.error.message}
+      </EmptyState>
+    );
+  }
   if ((id && doc.isLoading) || !catalog.data) return <div className="flex h-full items-center justify-center text-fg-subtle"><Spinner /></div>;
   if (!type || (id && doc.isError)) return <EmptyState title="Document introuvable" />;
   if (!can(purchasePerm(type, "view"))) return <EmptyState title="Accès refusé" />;

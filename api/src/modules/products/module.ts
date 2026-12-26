@@ -1,7 +1,7 @@
 import { and, asc, count, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
-import { normalizeSearch } from "@app/shared";
+import { DOCUMENT_TYPES, normalizeSearch, PURCHASE_TYPES } from "@app/shared";
 import { can, requirePerm } from "../../core/auth";
 import { audit } from "../../core/services";
 import { db } from "../../db/client";
@@ -303,9 +303,16 @@ function loadAttribute(id: number) {
   return { ...a, values };
 }
 
+/** Whoever opens a sales or purchase document, or a client's card. */
+const DOCUMENT_PERMS = [
+  "sales.customers.view",
+  ...DOCUMENT_TYPES.flatMap((t) => [`sales.${t}.view`, `sales.${t}.edit`]),
+  ...PURCHASE_TYPES.flatMap((t) => [`purchases.${t}.view`, `purchases.${t}.edit`]),
+];
+
 const catalogRoutes = new Hono<AppEnv>()
-  /** Everything a product form needs, in one request. */
-  .get("/options", requirePerm(PP.view, "sales.documents.view"), (c) => {
+  /** Everything a product form needs, in one request. Document screens need it too (TVA, units, price lists). */
+  .get("/options", requirePerm(PP.view, ...DOCUMENT_PERMS), (c) => {
     const user = c.get("user");
     const attrs = db.select().from(attributes).orderBy(asc(attributes.position), asc(attributes.name)).all();
     const vals = db.select().from(attributeValues).orderBy(asc(attributeValues.position), asc(attributeValues.id)).all();

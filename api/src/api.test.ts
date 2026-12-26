@@ -1,4 +1,7 @@
 // End-to-end API tests: demo data exercised through the real app (auth, permissions, pricing, document flow).
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
+import { serve } from "@hono/node-server";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { nextCode } from "./lib/codes";
 import { app, session, startApp, stopApp, type Client } from "./test-app";
@@ -25,6 +28,27 @@ describe("auth", () => {
   it("requires a JSON body on mutations (CSRF guard)", async () => {
     const res = await app.request("http://test/api/auth/login", { method: "POST", body: "username=admin" });
     expect(res.status).toBe(415);
+  });
+
+  it("accepts deletes sent the way a browser does (over HTTP, without a Content-Type)", async () => {
+    // app.request() builds the request itself and hides the body stream a real connection has
+    const server = serve({ fetch: (app as any).fetch, port: 0 });
+    await once(server, "listening");
+    try {
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
+      const login = await fetch(`${base}/auth/login`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: "admin", password: "admin-test-pass" }),
+      });
+      const cookie = login.headers.get("set-cookie")!.split(";")[0];
+      const created = await fetch(`${base}/products/brands`, { method: "POST", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify({ name: "À supprimer" }) });
+      const brand = (await created.json()) as { id: number };
+      const res = await fetch(`${base}/products/brands/${brand.id}`, { method: "DELETE", headers: { cookie } });
+      expect(res.status, await res.text()).toBe(200);
+      const form = await fetch(`${base}/products/brands`, { method: "POST", headers: { cookie, "content-type": "text/plain" }, body: "{}" });
+      expect(form.status).toBe(415);
+    } finally {
+      server.close();
+    }
   });
 
   it("logs the superadmin in", async () => {
@@ -97,6 +121,23 @@ describe("price lists", () => {
     const q = await price(drill, open.data.id);
     expect(q.floored).toBeUndefined();
     expect(q.ht).toBeLessThan(cost);
+  });
+
+  it("applies a promotion whether it was entered before or after the usual price", async () => {
+    const hammer = await variantId("MART-500");
+    const product = (await admin.get(`/products/items/${hammer.productId}`)).data;
+    const list = (await admin.post("/products/price-lists", { name: "Vitrine", code: "VITR", basis: "manual" })).data.id;
+    const at = async (date: string, qty = 1000) => (await admin.post("/products/prices/resolve", { priceListId: list, date, items: [{ variantId: hammer.variantId, qty }] })).data[0].ht;
+    const usual = { priceListId: list, variantSku: null, price: 100_000, minQty: 0, validFrom: null, validTo: null };
+    const summer = { ...usual, price: 80_000, validFrom: "2026-06-01", validTo: "2026-08-31" };
+    const july = { ...usual, price: 70_000, validFrom: "2026-07-10", validTo: "2026-07-20" };
+    const byTen = { ...usual, price: 60_000, minQty: 10_000 };
+    for (const prices of [[usual, summer, july, byTen], [july, byTen, summer, usual]]) {
+      const res = await admin.put(`/products/items/${hammer.productId}`, { ...product, prices: [...product.prices, ...prices] });
+      expect(res.status, JSON.stringify(res.data)).toBe(200);
+      expect([await at("2026-05-31"), await at("2026-06-01"), await at("2026-07-15"), await at("2026-09-01"), await at("2026-07-15", 10_000)]).toEqual([100_000, 80_000, 70_000, 100_000, 60_000]);
+    }
+    await admin.put(`/products/items/${hammer.productId}`, product);
   });
 
   it("leaves prices typed by hand alone, even below the floor", async () => {
@@ -239,6 +280,152 @@ describe("permissions", () => {
   it("forbids document types outside the role", async () => {
     const res = await commercial.post("/sales/documents", { type: "invoice", customerId: await customerId("C0003"), date: "2026-03-11", lines: [] });
     expect(res.status).toBe(403);
+  });
+});
+
+describe("default roles", () => {
+  it("lets the accountant open the invoices they may read, and nothing of the catalogue", async () => {
+    const role = (await admin.get("/core/roles")).data;
+    const id = (role.items ?? role).find((r: any) => r.name === "Comptable").id;
+    await admin.post("/core/users", { username: "sonia", name: "Sonia", roleIds: [id], password: "sonia-pass-123" });
+    const sonia = await session("sonia", "sonia-pass-123");
+    const options = await sonia.get("/products/options");
+    expect(options.status).toBe(200);
+    expect(options.data.taxRates.length).toBeGreaterThan(0);
+    expect(options.data.suppliers).toEqual([]); // needs the cost permission
+    expect((await sonia.get("/products/items")).status).toBe(403);
+    await admin.post("/core/roles", { name: "Sans documents", permissions: ["core.audit.view"] });
+    const none = (await admin.get("/core/roles")).data;
+    await admin.post("/core/users", { username: "vide", name: "Vide", roleIds: [(none.items ?? none).find((r: any) => r.name === "Sans documents").id], password: "vide-pass-1234" });
+    expect((await (await session("vide", "vide-pass-1234")).get("/products/options")).status).toBe(403);
+  });
+});
+
+/** Order, BL / réception and invoice in every order: each unit moves once. */
+describe("stock along a chain", () => {
+  let supplier: number;
+  let customer: number;
+  let n = 0;
+  const article = async (stock: number) => {
+    const sku = `CHAINE-${++n}`;
+    const p = await admin.post("/products/items", { sku, name: sku, type: "stock", variants: [{ sku }], suppliers: [{ supplierId: supplier, purchasePrice: 50_000, isPreferred: true }] });
+    expect(p.status, JSON.stringify(p.data)).toBe(201);
+    const id = p.data.variants[0].id as number;
+    if (stock) {
+      const wh = (await admin.get("/stock/warehouses/options")).data.find((w: any) => w.isDefault).id;
+      const op = await admin.post("/stock/operations", { type: "adjustment", date: "2026-04-01", warehouseId: wh, lines: [{ variantId: id, quantity: stock * 1000 }] });
+      expect((await admin.post(`/stock/operations/${op.data.id}/validate`)).status).toBe(200);
+    }
+    const level = async () => {
+      const r = (await admin.get(`/stock/levels?q=${sku}`)).data.items.find((i: any) => i.sku === sku);
+      return { onHand: (r?.onHand ?? 0) / 1000, reserved: (r?.reserved ?? 0) / 1000, cost: r?.unitCost };
+    };
+    return { id, sku, level, stock: async () => (await level()).onHand };
+  };
+  const chain = (module: "sales" | "purchases") => {
+    const url = `/${module}/documents`;
+    const ok = (r: { status: number; data: any }) => {
+      expect(r.status, JSON.stringify(r.data)).toBeLessThan(300);
+      return r.data;
+    };
+    const ref = () => (module === "purchases" ? { supplierReference: `REF-${++n}` } : {});
+    const validate = async (id: number) => ok(await admin.post(`${url}/${id}/validate`));
+    return {
+      order: async (variantId: number, qty: number) => {
+        const party = module === "sales" ? { customerId: customer } : { supplierId: supplier };
+        const d = ok(await admin.post(url, { type: "order", ...party, ...ref(), date: "2026-04-02", lines: [{ variantId, quantity: qty * 1000, unitPrice: 50_000, discountBp: 0, taxBp: 1900, fodec: false }] }));
+        return validate(d.id);
+      },
+      next: async (from: { id: number }, type: string, qty?: number, unitPrice?: number) => {
+        const d = ok(await admin.post(`${url}/convert`, { type, sourceIds: [from.id] }));
+        const lines = d.lines.map((l: any) => ({ ...l, quantity: qty ? qty * 1000 : l.quantity, unitPrice: unitPrice ?? l.unitPrice }));
+        ok(await admin.put(`${url}/${d.id}`, { ...d, ...ref(), lines }));
+        return validate(d.id);
+      },
+      cancel: async (d: { id: number }) => ok(await admin.post(`${url}/${d.id}/cancel`, { reason: "test" })),
+    };
+  };
+  const sales = chain("sales");
+  const purchases = chain("purchases");
+
+  beforeAll(async () => {
+    supplier = (await admin.get("/products/suppliers?q=F001")).data.items[0].id;
+    customer = await customerId("C0003");
+  });
+
+  it("takes a partial delivery out once when it is invoiced from the BL", async () => {
+    const a = await article(20);
+    const order = await sales.order(a.id, 10);
+    const bl = await sales.next(order, "delivery", 4);
+    expect(await a.level()).toMatchObject({ onHand: 16, reserved: 6 });
+    await sales.next(bl, "invoice");
+    expect(await a.level()).toMatchObject({ onHand: 16, reserved: 6 });
+    const rest = await sales.next(order, "delivery");
+    expect(await a.level()).toMatchObject({ onHand: 10, reserved: 0 });
+    await sales.next(rest, "invoice");
+    expect(await a.stock()).toBe(10);
+  });
+
+  it("takes a partial delivery out once when it is invoiced from the order", async () => {
+    const a = await article(20);
+    const order = await sales.order(a.id, 10);
+    await sales.next(order, "delivery", 4);
+    await sales.next(order, "invoice", 4);
+    expect(await a.level()).toMatchObject({ onHand: 16, reserved: 6 });
+    await sales.next(order, "invoice", 6); // everything invoiced, ahead of the delivery
+    expect(await a.level()).toMatchObject({ onHand: 10, reserved: 0 });
+    await sales.next(order, "delivery", 6);
+    expect(await a.stock()).toBe(10);
+  });
+
+  it("keeps delivered goods out when the invoice made before the BL is cancelled", async () => {
+    const a = await article(20);
+    const order = await sales.order(a.id, 10);
+    const invoice = await sales.next(order, "invoice");
+    const bl = await sales.next(order, "delivery", 7);
+    expect(await a.stock()).toBe(10);
+    await sales.cancel(invoice);
+    expect(await a.stock()).toBe(13); // the 7 delivered stay out, the 3 others come back
+    const moves = (await admin.get(`/stock/movements?q=${a.sku}`)).data.items.filter((m: any) => m.reference === bl.number);
+    expect(moves.map((m: any) => m.quantity)).toEqual([-7_000]);
+    await sales.cancel(bl);
+    expect(await a.stock()).toBe(20);
+  });
+
+  it("puts goods back when their BL is cancelled, and takes them out again with the next one", async () => {
+    const a = await article(20);
+    const order = await sales.order(a.id, 10);
+    const bl = await sales.next(order, "delivery", 4);
+    await sales.next(order, "invoice");
+    expect(await a.stock()).toBe(10);
+    await sales.cancel(bl);
+    expect(await a.stock()).toBe(14);
+    await sales.next(order, "delivery", 4);
+    expect(await a.stock()).toBe(10);
+  });
+
+  it("brings a partial receipt in once, whichever way it is invoiced, and keeps the average cost", async () => {
+    for (const fromReceipt of [true, false]) {
+      const a = await article(0);
+      const order = await purchases.order(a.id, 10);
+      const receipt = await purchases.next(order, "receipt", 4);
+      await purchases.next(fromReceipt ? receipt : order, "invoice", 4);
+      expect(await a.level()).toMatchObject({ onHand: 4, cost: 50_000 });
+      await purchases.next(order, "receipt", 6, 60_000);
+      expect(await a.level()).toMatchObject({ onHand: 10, cost: 56_000 });
+    }
+  });
+
+  it("keeps received goods in when the supplier invoice made before the receipt is cancelled", async () => {
+    const a = await article(0);
+    const order = await purchases.order(a.id, 10);
+    const invoice = await purchases.next(order, "invoice", undefined, 70_000);
+    await purchases.next(order, "receipt");
+    expect(await a.level()).toMatchObject({ onHand: 10, cost: 70_000 });
+    // sold meanwhile: cancelling the invoice must not be refused for goods that stay
+    await sales.next(await sales.order(a.id, 10), "delivery");
+    await purchases.cancel(invoice);
+    expect(await a.level()).toMatchObject({ onHand: 0, cost: 50_000 }); // the receipt's own price
   });
 });
 

@@ -304,9 +304,12 @@ export function onOrderQuantities(tx: Tx = db, defaultWarehouseId = 0) {
   const rows = tx.all<{ variantId: number; warehouseId: number; qty: number }>(sql`
     select l.variant_id as variantId,
            coalesce(json_extract(d.ext, '$.stock.warehouseId'), ${defaultWarehouseId}) as warehouseId,
+           -- received and invoiced units are the same ones: the larger of the two, not their sum
            sum(max(0, l.quantity - coalesce((
-             select sum(c.quantity) from purchase_document_lines c join purchase_documents cd on cd.id = c.document_id
-             where c.source_line_id = l.id and cd.type in ('receipt', 'invoice') and cd.status <> 'cancelled'
+             select max(q) from (
+               select sum(c.quantity) as q from purchase_document_lines c join purchase_documents cd on cd.id = c.document_id
+               where c.source_line_id = l.id and cd.type in ('receipt', 'invoice') and cd.status <> 'cancelled' group by cd.type
+             )
            ), 0))) as qty
     from purchase_document_lines l join purchase_documents d on d.id = l.document_id
     where d.type = 'order' and d.status = 'validated' and l.variant_id is not null

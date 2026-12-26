@@ -20,8 +20,9 @@ export function createApp() {
   app.use("*", secureHeaders({ contentSecurityPolicy: undefined }));
 
   // Reject cross-site form posts: mutations must be JSON (SameSite cookie + this = CSRF-safe).
+  // DELETE has no body and no Content-Type; another site can't send one without a CORS preflight.
   app.use("/api/*", async (c, next) => {
-    if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method) && !c.req.header("content-type")?.includes("application/json")) {
+    if (!["GET", "HEAD", "OPTIONS", "DELETE"].includes(c.req.method) && !c.req.header("content-type")?.includes("application/json")) {
       if (c.req.header("content-length") !== "0" && c.req.raw.body) {
         throw new AppError(415, "unsupported_media_type", "Content-Type application/json requis.");
       }

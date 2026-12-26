@@ -278,9 +278,11 @@ Rules:
   - an invoice takes them out only for what nothing upstream already took out (counter sale),
     and only if *Paramètres → Stock* allows it
   - a credit note (avoir) brings them back, unless "Retour en stock" is unticked
-  - cancelling a document reverses its movements
   - each unit of a line leaves the stock once, whichever of BL or invoice comes first, across the
-    whole devis → BC → BL/facture chain
+    whole devis → BC → BL/facture chain: what has left is the larger of the delivered and the
+    invoiced quantity (order 10, BL 4, invoice of those 4 → 4 out)
+  - cancelling a document reverses its movements; when an invoice validated before the BL is
+    cancelled, the BL that stands takes its goods over in the ledger
 - **Reserved** = validated orders not yet delivered or invoiced. **Available** = on hand − reserved.
 - **Operations**, all drafts until validated (then numbered `AJ26-…`, `TR26-…`, `INV26-…` and immutable):
   - adjustment: signed changes with a reason (casse, perte, stock initial…)
@@ -294,6 +296,7 @@ Rules:
   - a receipt (bon de réception) brings the goods in
   - a supplier invoice brings in only what no receipt of its chain brought in, if
     *Paramètres → Stock* allows it
+  - receipts and supplier invoices follow the same rules as BL and invoices (once per unit, cancellation)
   - a supplier credit note sends goods back, unless "Retour de marchandise" is unticked
 - **Valuation** uses the weighted average cost (CMP, `stock_costs`), and needs `products.costs.view`.
   - The CMP is company-wide (all warehouses).

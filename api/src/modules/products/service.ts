@@ -75,7 +75,7 @@ export function unitCosts(variantIds: number[], tx: Tx = db): Map<number, UnitCo
 
 /**
  * Resolves the unit price of a variant in a price list for a quantity at a date.
- * Explicit prices win (variant-specific over product-wide, highest qty break that applies);
+ * Explicit prices win (variant-specific over product-wide, highest qty break that applies, promotion over usual price);
  * otherwise falls back to the list's basis (another list or the purchase cost) with its adjustment.
  */
 export function resolvePrice(
@@ -109,7 +109,11 @@ export function resolvePrice(
         or(isNull(productPrices.validTo), gte(productPrices.validTo, date)),
       ),
     )
-    .orderBy(sql`${productPrices.variantId} is null`, desc(productPrices.minQty))
+    .orderBy(
+      sql`${productPrices.variantId} is null`, desc(productPrices.minQty),
+      // a promotion (dated) beats the usual price, whichever was entered first; then the latest one to start
+      sql`${productPrices.validFrom} is null and ${productPrices.validTo} is null`, desc(productPrices.validFrom), asc(productPrices.id),
+    )
     .limit(1)
     .get();
   if (explicit) return make(explicit.price, list.pricesIncludeTax, "explicit");
