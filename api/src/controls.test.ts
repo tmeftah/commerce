@@ -315,6 +315,103 @@ describe("data safety", () => {
   });
 });
 
+describe("security", () => {
+  let manager: Client;
+  let plain: number; // a role the manager may give
+  let strong: number; // one they may not
+  const user = (username: string, extra = {}) => ({ username, name: username, roleIds: [] as number[], password: "un-bon-secret", ...extra });
+  const login = async (username: string, password: string, forwarded: string) =>
+    (await app.request("http://test/api/auth/login", { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": forwarded }, body: JSON.stringify({ username, password }) })).status;
+
+  beforeAll(async () => {
+    const role = async (name: string, permissions: string[]) => ok(await admin.post("/core/roles", { name, permissions })).id as number;
+    const keys: string[] = (await admin.get("/core/permissions")).data.flatMap((m: any) => m.permissions.map((p: any) => p.key));
+    const own = await role("Gestion des comptes", [...keys.filter((k) => /^core\.(users|roles)\./.test(k)), "products.items.view"]);
+    plain = await role("Lecture articles", ["products.items.view"]);
+    strong = await role("Tout le stock", ["stock.*"]);
+    ok(await admin.post("/core/users", user("gestion", { roleIds: [own] })));
+    manager = await session("gestion", "un-bon-secret");
+  });
+
+  it("lets nobody give rights they don't have", async () => {
+    const me = (await manager.get("/auth/me")).data.user;
+    const myRoles = (await admin.get(`/core/users/${me.id}`)).data.roleIds;
+    const mine = user("gestion", { roleIds: myRoles, password: "" });
+    expect((await manager.put(`/core/users/${me.id}`, { ...mine, isSuperadmin: true })).status).toBe(403);
+    expect((await manager.put(`/core/users/${me.id}`, { ...mine, roleIds: [...myRoles, strong] })).status).toBe(403);
+    expect((await manager.post("/core/users", user("complice", { isSuperadmin: true }))).status).toBe(403);
+    expect((await manager.post("/core/users", user("complice", { roleIds: [strong] }))).status).toBe(403);
+    expect((await manager.post("/core/roles", { name: "Trop", permissions: ["sales.*"] })).status).toBe(403);
+    const ownRole = (await manager.get(`/core/roles/${myRoles[0]}`)).data;
+    expect((await manager.put(`/core/roles/${myRoles[0]}`, { ...ownRole, permissions: [...ownRole.permissions, "products.costs.view"] })).status).toBe(403);
+    const list = (await manager.get("/core/roles")).data.items;
+    expect(list.find((r: any) => r.id === plain).grantable).toBe(true);
+    expect(list.find((r: any) => r.id === strong).grantable).toBe(false);
+    // what they hold can be given, and a role can be narrowed
+    ok(await manager.post("/core/users", user("lecteur", { roleIds: [plain] })));
+    ok(await manager.put(`/core/roles/${strong}`, { name: "Tout le stock", permissions: ["stock.operations.view"] }));
+    ok(await admin.put(`/core/roles/${strong}`, { name: "Tout le stock", permissions: ["stock.*"] }));
+  });
+
+  it("protects administrators and stronger accounts from other managers", async () => {
+    const root = (await admin.get("/auth/me")).data.user;
+    expect((await manager.put(`/core/users/${root.id}`, user("admin", { isSuperadmin: true }))).status).toBe(403);
+    expect((await manager.put(`/core/users/${root.id}`, user("admin", { isActive: false, password: "" }))).status).toBe(403);
+    expect((await manager.del(`/core/users/${root.id}`)).status).toBe(403);
+    const { id } = ok(await admin.post("/core/users", user("magasin2", { roleIds: [strong] })));
+    expect((await manager.put(`/core/users/${id}`, user("magasin2", { roleIds: [strong] }))).status).toBe(403);
+    ok(await manager.put(`/core/users/${id}`, user("magasin2", { name: "Autre nom", roleIds: [strong], password: "" })));
+    expect((await admin.post("/core/users", user("magasin2"))).status).toBe(409);
+  });
+
+  it("limits wrong passwords whatever address is claimed", async () => {
+    ok(await admin.post("/core/users", user("cible")));
+    // the visitor changes the first address, the proxy adds the real one at the end; all sent at once
+    const first = await Promise.all(Array.from({ length: 12 }, (_, i) => login("cible", "faux", `10.0.0.${i}, 41.1.1.1`)));
+    expect(first.filter((s) => s === 401)).toHaveLength(8);
+    expect(first.filter((s) => s === 429)).toHaveLength(4);
+    expect(await login("cible", "un-bon-secret", "41.1.1.2")).toBe(200);
+    // many addresses: the account's own limit stops them
+    const many = await Promise.all(Array.from({ length: 35 }, (_, i) => login("cible", "faux", `41.2.2.${i}`)));
+    expect(many.filter((s) => s === 401)).toHaveLength(30);
+    expect(await login("cible", "un-bon-secret", "41.3.3.3")).toBe(429);
+  });
+
+  it("disconnects the other devices when the password changes", async () => {
+    ok(await admin.post("/core/users", user("deux")));
+    const [here, there] = [await session("deux", "un-bon-secret"), await session("deux", "un-bon-secret")];
+    expect((await here.put("/auth/password", { current: "un-bon-secret", next: "deux2026" })).status).toBe(422);
+    expect((await here.put("/auth/password", { current: "un-bon-secret", next: "motdepasse" })).status).toBe(422);
+    ok(await here.put("/auth/password", { current: "un-bon-secret", next: "encore-meilleur" }));
+    expect((await here.get("/auth/me")).status).toBe(200);
+    expect((await there.get("/auth/me")).status).toBe(401);
+    for (let i = 0; i < 8; i++) await here.put("/auth/password", { current: "faux", next: "encore-un-autre" });
+    expect((await here.put("/auth/password", { current: "encore-meilleur", next: "encore-un-autre" })).status).toBe(429);
+  });
+
+  it("sends no purchase cost to those who may not see it", async () => {
+    const list = (await clerk.get("/products/options")).data.priceLists[0];
+    expect(list).toMatchObject({ basis: null, baseListId: null, adjustmentBp: null, floorAtCost: null, floorMarginBp: null });
+    expect((await clerk.get("/products/price-lists")).status).toBe(403);
+    const { productId } = (await admin.get("/products/lookup?q=PEINT-ACR-BLA")).data.items[0];
+    const sheet = ok(await clerk.get(`/products/items/${productId}`));
+    expect(sheet).not.toHaveProperty("search");
+    expect(sheet.variants[0].cost).toBeUndefined();
+    expect(sheet.resolvedPrices.length).toBeGreaterThan(0);
+    for (const p of sheet.resolvedPrices) for (const k of ["source", "floored"]) expect(p).not.toHaveProperty(k);
+    expect((await admin.get(`/products/items/${productId}`)).data.resolvedPrices[0]).toHaveProperty("source");
+  });
+
+  it("converts only documents the user may see", async () => {
+    const quote = ok(await sale("quote", [line(service)]));
+    expect((await clerk.post("/sales/documents/convert", { type: "order", sourceIds: [quote.id] })).status).toBe(403);
+  });
+
+  it("refuses oversized requests", async () => {
+    expect((await admin.post("/core/roles", { name: "x".repeat(3 * 1024 * 1024) })).status).toBe(413);
+  });
+});
+
 describe("late stock counts", () => {
   let wh: number;
   const at = async (sku: string) => (await admin.get(`/stock/levels?q=${sku}&warehouseId=${wh}`)).data.items.find((i: any) => i.sku === sku)?.onHand ?? 0;

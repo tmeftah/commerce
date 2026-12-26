@@ -19,7 +19,7 @@ export function ChoosePasswordPage() {
     <div className="flex h-full items-center justify-center bg-bg px-4">
       <div className="w-full max-w-[400px]">
         <h1 className="text-center text-[17px] font-semibold tracking-[-0.02em]">Choisissez votre mot de passe</h1>
-        <p className="mb-6 mt-1 text-center text-[12.5px] text-fg-muted">Le compte @{me?.user.username} utilise encore le mot de passe d'installation.</p>
+        <p className="mb-6 mt-1 text-center text-[12.5px] text-fg-muted">Le compte @{me?.user.username} utilise encore un mot de passe provisoire.</p>
         <form onSubmit={submit} className="flex flex-col gap-3.5 rounded-xl border border-border bg-panel p-6 shadow-soft">
           <Field label="Mot de passe actuel" error={errors.current}>
             <Input type="password" autoFocus autoComplete="current-password" value={v.current} onChange={(e) => set("current", e.target.value)} />

@@ -579,7 +579,7 @@ function PriceListBlock({
   rows: { p: PriceForm; i: number }[];
   variants: VariantForm[];
   unit?: string;
-  resolved?: { ht: number; ttc: number; source: string; floored?: boolean };
+  resolved?: { ht: number; ttc: number; source?: string; floored?: boolean };
   /** HT → TTC multiplier (TVA, with FODEC when the product is subject to it). */
   effectiveBp: number;
   /** Cost price a typed price falls below, if it does (null when the cost is unknown or not visible). */
@@ -594,11 +594,13 @@ function PriceListBlock({
   const below = rows.map(({ p }) => belowCost(p));
   const belowCount = below.filter(Boolean).length;
   const worst = below.reduce<UnitCost | null>((w, c) => (c && (!w || c.cost > w.cost) ? c : w), null);
+  const adjustment = pl.adjustmentBp ?? 0;
   const floor = pl.basis !== "manual" && pl.floorAtCost ? `, jamais sous le coût${pl.floorMarginBp ? ` + ${formatRate(pl.floorMarginBp)}` : ""}` : "";
   const rule =
-    pl.basis === "list" && base ? `Sinon : ${base.name} ${pl.adjustmentBp >= 0 ? "+" : "−"}${formatRate(Math.abs(pl.adjustmentBp))}${floor}`
-    : pl.basis === "cost" ? `Sinon : coût d'achat ${pl.adjustmentBp >= 0 ? "+" : "−"}${formatRate(Math.abs(pl.adjustmentBp))}${floor}`
-    : "Prix manuel uniquement";
+    pl.basis === "list" && base ? `Sinon : ${base.name} ${adjustment >= 0 ? "+" : "−"}${formatRate(Math.abs(adjustment))}${floor}`
+    : pl.basis === "cost" ? `Sinon : coût d'achat ${adjustment >= 0 ? "+" : "−"}${formatRate(Math.abs(adjustment))}${floor}`
+    : pl.basis === "manual" ? "Prix manuel uniquement"
+    : "";
   return (
     <div className="rounded-lg border border-border">
       <div className="flex h-10 items-center gap-3 border-b border-border bg-subtle/40 px-3">
@@ -607,7 +609,7 @@ function PriceListBlock({
         <span className="text-[11.5px] text-fg-subtle">{rule}</span>
         <span className="ml-auto text-[12px] text-fg-muted">
           {resolved ? (
-            <>Prix appliqué : <span className="tnum font-medium text-fg">{formatAmount(pl.pricesIncludeTax ? resolved.ttc : resolved.ht)}</span>{resolved.source !== "explicit" && <span className="text-fg-subtle"> ({resolved.floored ? "relevé au prix plancher" : "calculé"})</span>}</>
+            <>Prix appliqué : <span className="tnum font-medium text-fg">{formatAmount(pl.pricesIncludeTax ? resolved.ttc : resolved.ht)}</span>{resolved.source && resolved.source !== "explicit" && <span className="text-fg-subtle"> ({resolved.floored ? "relevé au prix plancher" : "calculé"})</span>}</>
           ) : null}
         </span>
       </div>

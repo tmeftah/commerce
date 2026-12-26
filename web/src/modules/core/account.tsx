@@ -11,7 +11,7 @@ export function AccountPage() {
   const { values: v, set, errors } = form;
   const save = useSave((b: { current: string; next: string }) => api.put("/auth/password", b), {
     form,
-    success: "Mot de passe modifié",
+    success: "Mot de passe modifié. Les autres appareils sont déconnectés.",
     onSuccess: () => form.reset({ current: "", next: "", confirm: "" }),
   });
   const submit = (e: React.FormEvent) => {

@@ -179,6 +179,7 @@ const documentsRoutes = new Hono<AppEnv>()
     const user = c.get("user");
     const input = await body(c, purchaseConvertInput);
     assertDoc(user, input.type, "edit");
+    for (const id of input.sourceIds) assertDoc(user, getDoc(id).type, "view"); // the new document shows their lines and prices
     const id = db.transaction((tx) => {
       const id = convertPurchases(tx, input.sourceIds, input.type, input.date ?? localToday(), user.id);
       audit(user, "convert", "purchases.document", id, `${PURCHASE_LABELS[input.type].one} depuis ${input.sourceIds.length} document(s)`, { sourceIds: input.sourceIds }, tx);
@@ -190,6 +191,7 @@ const documentsRoutes = new Hono<AppEnv>()
     const user = c.get("user");
     const src = loadPurchase(idParam(c));
     if (!src) throw notFound();
+    assertDoc(user, src.type, "view");
     assertDoc(user, src.type, "edit");
     const id = db.transaction((tx) => {
       const id = writePurchase(

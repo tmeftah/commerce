@@ -68,8 +68,8 @@ make prod         # creates .env from .env.example if missing, builds, starts on
 ```
 
 **Before going live:**
-1. In `.env`, set `ADMIN_PASSWORD`. An account still on a default password must choose another one
-   at its next login.
+1. In `.env`, set `ADMIN_PASSWORD`. The administrator chooses another one at the first login, and so
+   does any account whose password is easy to guess (`demo1234`, `admin123`, the username…).
 2. In *Paramètres → Société*, enter the matricule fiscal. Invoices and credit notes can't be
    validated without it.
 3. In `.env`, set `BACKUP_COPY_PATH` to a folder on another disk or a network share.
@@ -155,6 +155,18 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
 - **New client from a document.** When the search finds nobody, « Créer le client » opens the card
   with the name filled in and the next free code; saving selects it and the document keeps its
   lines. Suppliers work the same way on purchases. It needs the permission to manage them.
+
+### Accounts and rights
+
+- **Nobody gives more than they have.** Someone who manages users or roles can only hand out the
+  rights they hold. Administrator accounts are changed by administrators only, and the password of
+  an account with more rights can't be reset by someone with fewer.
+- **Wrong passwords.** After 8 attempts from one address (30 from anywhere) on the same account,
+  login waits 10 minutes. The proxy must add the visitor's address to `X-Forwarded-For` (Traefik does).
+- **New password.** Changing it disconnects the account's other devices.
+- **Purchase costs.** Without *Voir les prix d'achat*, the app does not send costs, suppliers, or how
+  a price list is calculated (those who manage price lists still see that). Purchase documents show their prices to whoever may view them.
+- **CSV exports.** A text that Excel would run as a formula gets a `'` in front; the import removes it.
 
 ### Products
 
@@ -490,7 +502,7 @@ make test   # shared maths (vitest) + API integration tests on a throwaway SQLit
 `api/src/controls.test.ts` covers the business controls: double billing, sales at a loss or free,
 late stock counts, credit notes (limits, dates, rounding, stock, TVA), turnover, closing, concurrent edits, credit notes used on other invoices, credit
 limit, duplicate cheques and supplier invoices, CMP after a cancellation, deletion of used products,
-default passwords and backup copies.
+default passwords, rights given by managers, login limits, hidden costs and backup copies.
 
 `api/src/demo.test.ts` plays five months of the demo, so that a new rule can't silently break it.
 

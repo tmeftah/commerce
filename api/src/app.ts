@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { logger } from "hono/logger";
 import { secureHeaders } from "hono/secure-headers";
 import { serveStatic } from "@hono/node-server/serve-static";
@@ -12,12 +13,20 @@ import { AppError } from "./lib/errors";
 import { resolveModules } from "./modules/registry";
 import type { AppEnv, SearchHit } from "./modules/types";
 
+const MB = 1024 * 1024;
+
 export function createApp() {
   const modules = resolveModules();
   const app = new Hono<AppEnv>();
 
   if (!config.isProd) app.use("/api/*", logger());
   app.use("*", secureHeaders({ contentSecurityPolicy: undefined }));
+
+  const tooLarge = () => { throw new AppError(413, "too_large", "Données trop volumineuses."); };
+  const [normal, imports] = [bodyLimit({ maxSize: 2 * MB, onError: tooLarge }), bodyLimit({ maxSize: 64 * MB, onError: tooLarge })];
+  // only a signed-in user may send a whole file of products
+  app.use("/api/products/import", requireAuth);
+  app.use("/api/*", (c, next) => (c.req.path === "/api/products/import" ? imports : normal)(c, next));
 
   // Reject cross-site form posts: mutations must be JSON (SameSite cookie + this = CSRF-safe).
   // DELETE has no body and no Content-Type; another site can't send one without a CORS preflight.

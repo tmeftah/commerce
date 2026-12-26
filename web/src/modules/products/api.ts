@@ -15,13 +15,16 @@ export interface PriceList {
 }
 export interface SupplierLite { id: number; code: string; name: string }
 
+/** How the price is calculated is null for a user who may not see costs. */
+export type PriceListOption = Omit<PriceList, "basis" | "adjustmentBp" | "floorAtCost" | "floorMarginBp"> & { [K in "basis" | "adjustmentBp" | "floorAtCost" | "floorMarginBp"]: PriceList[K] | null };
+
 export interface CatalogOptions {
   categories: Category[];
   brands: Brand[];
   units: Unit[];
   taxRates: TaxRate[];
   attributes: Attribute[];
-  priceLists: PriceList[];
+  priceLists: PriceListOption[];
   suppliers: SupplierLite[];
 }
 
@@ -99,5 +102,5 @@ export interface ProductDetail extends ProductForm {
   hasVariants: boolean;
   updatedAt: string;
   createdAt: string;
-  resolvedPrices: { variantId: number; priceListId: number; ht: number; ttc: number; taxBp: number; source: string; floored?: boolean }[];
+  resolvedPrices: { variantId: number; priceListId: number; ht: number; ttc: number; taxBp: number; source?: string; floored?: boolean }[];
 }

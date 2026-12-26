@@ -1,4 +1,4 @@
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq, gt, lt, ne } from "drizzle-orm";
 import type { Context, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { config } from "../config";
@@ -10,7 +10,20 @@ import { rolePermissions, sessions, userRoles, users } from "./schema";
 
 export const SESSION_COOKIE = "sid";
 
+/**
+ * Address of the visitor. Behind a proxy it is the last one of X-Forwarded-For, added by the proxy itself:
+ * the ones before it are whatever the visitor sent.
+ */
+export function clientIp(c: Context): string | null {
+  const forwarded = c.req.header("x-forwarded-for")?.split(",").at(-1)?.trim();
+  return forwarded || ((c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming?.socket?.remoteAddress ?? null);
+}
+
+/** Closes the other sessions of an account (password changed: whoever knew the old one is out). */
+export const destroyOtherSessions = (userId: number, keepId: string) => db.delete(sessions).where(and(eq(sessions.userId, userId), ne(sessions.id, keepId))).run();
+
 export function createSession(c: Context, userId: number) {
+  db.delete(sessions).where(lt(sessions.expiresAt, new Date())).run();
   const token = newToken();
   const expiresAt = new Date(Date.now() + config.sessionDays * 86400_000);
   db.insert(sessions)
@@ -18,7 +31,7 @@ export function createSession(c: Context, userId: number) {
       id: sha256(token),
       userId,
       expiresAt,
-      ip: c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ?? null,
+      ip: clientIp(c),
       userAgent: c.req.header("user-agent")?.slice(0, 300) ?? null,
     })
     .run();

@@ -2,6 +2,8 @@
  * Reads a CSV or .xlsx file in the browser into rows of cells. The parsers are loaded on demand,
  * so they don't weigh on the rest of the app.
  */
+import { unprotect } from "@/lib/csv";
+
 export type Cell = string | number | boolean | null;
 export interface Sheet {
   name: string;
@@ -42,7 +44,7 @@ export async function readImportFile(file: File): Promise<Sheet[]> {
     const text = decode(await file.arrayBuffer());
     const res = Papa.parse<string[]>(text, { skipEmptyLines: "greedy", delimitersToGuess: [";", ",", "\t", "|"] });
     if (!res.data.length) throw new FileFormatError("Le fichier est vide.");
-    return [{ name: file.name, rows: res.data.map((r) => r.map((c) => (c === "" ? null : c))) }];
+    return [{ name: file.name, rows: res.data.map((r) => r.map((c) => (c === "" ? null : unprotect(c)))) }];
   }
   throw new FileFormatError("Format non reconnu : choisissez un fichier .csv ou .xlsx.");
 }

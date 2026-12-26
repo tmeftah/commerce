@@ -54,15 +54,15 @@ export async function runSeed() {
   if (db.select({ n: count() }).from(users).get()!.n === 0) {
     const username = (process.env.ADMIN_USERNAME ?? "admin").toLowerCase();
     const password = process.env.ADMIN_PASSWORD ?? "admin1234";
-    db.insert(users).values({ username, name: "Administrateur", passwordHash: await hashPassword(password), isSuperadmin: true }).run();
+    db.insert(users).values({ username, name: "Administrateur", passwordHash: await hashPassword(password), isSuperadmin: true, mustChangePassword: config.isProd }).run();
     console.log(`Created superadmin "${username}"${process.env.ADMIN_PASSWORD ? "" : ` with default password "${password}" — change it!`}`);
   }
   if (config.isProd) await flagDefaultPasswords();
 }
 
-/** Administrators still on a default password must replace it at their next visit (production only). */
+/** Accounts still on a password shipped with the app must replace it at their next visit (production only). */
 export async function flagDefaultPasswords() {
-  for (const u of db.select().from(users).where(eq(users.isSuperadmin, true)).all()) {
+  for (const u of db.select().from(users).where(eq(users.isActive, true)).all()) {
     if (u.mustChangePassword) continue;
     for (const p of DEFAULT_PASSWORDS) {
       if (await verifyPassword(p, u.passwordHash)) db.update(users).set({ mustChangePassword: true }).where(eq(users.id, u.id)).run();

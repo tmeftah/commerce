@@ -191,6 +191,7 @@ const documentsRoutes = new Hono<AppEnv>()
     const user = c.get("user");
     const input = await body(c, convertInput);
     assertDoc(user, input.type, "edit");
+    for (const id of input.sourceIds) assertDoc(user, getDoc(id).type, "view"); // the new document shows their lines and prices
     const id = db.transaction((tx) => {
       const id = convertDocuments(tx, input.sourceIds, input.type, input.date ?? localToday(), user.id);
       audit(user, "convert", "sales.document", id, `${DOCUMENT_LABELS[input.type].one} depuis ${input.sourceIds.length} document(s)`, { sourceIds: input.sourceIds }, tx);

@@ -61,12 +61,15 @@ function UserDialog({ id, onClose }: { id: number | null; onClose: () => void })
   const form = useForm(empty);
   const { values: v, set, errors } = form;
   const user = useQuery({ queryKey: ["/core/users", id], queryFn: () => api.get<typeof empty & { id: number }>(`/core/users/${id}`), enabled: !!id });
-  const roles = useQuery({ queryKey: ["/core/roles"], queryFn: () => api.get<{ items: { id: number; name: string; description: string | null }[] }>("/core/roles") });
+  const roles = useQuery({ queryKey: ["/core/roles"], queryFn: () => api.get<{ items: { id: number; name: string; description: string | null; grantable: boolean }[] }>("/core/roles") });
 
   useEffect(() => {
     if (user.data) form.reset({ ...empty, ...user.data, email: user.data.email ?? "", password: "" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user.data]);
+
+  /** An administrator's account, seen by someone who isn't one. */
+  const locked = v.isSuperadmin && !me?.user.isSuperadmin;
 
   const save = useSave((body: typeof empty) => (id ? api.put(`/core/users/${id}`, body) : api.post("/core/users", body)), {
     form,
@@ -84,7 +87,7 @@ function UserDialog({ id, onClose }: { id: number | null; onClose: () => void })
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>Annuler</Button>
-          <Button variant="primary" type="submit" loading={save.isPending} shortcut="mod+enter">Enregistrer</Button>
+          <Button variant="primary" type="submit" loading={save.isPending} disabled={locked} title={locked ? "Seul un administrateur peut modifier ce compte." : undefined} shortcut="mod+enter">Enregistrer</Button>
         </>
       }
     >
@@ -109,10 +112,10 @@ function UserDialog({ id, onClose }: { id: number | null; onClose: () => void })
             <Checkbox
               key={r.id}
               checked={v.roleIds.includes(r.id)}
-              disabled={v.isSuperadmin}
+              disabled={v.isSuperadmin || locked || (!r.grantable && !v.roleIds.includes(r.id))}
               onChange={(c) => set("roleIds", c ? [...v.roleIds, r.id] : v.roleIds.filter((x) => x !== r.id))}
               label={r.name}
-              hint={r.description}
+              hint={!r.grantable && !v.roleIds.includes(r.id) ? "Donne des droits que vous n'avez pas : seul un administrateur peut l'attribuer." : r.description}
             />
           ))}
           {!roles.data?.items.length && <span className="text-[12.5px] text-fg-subtle">Aucun rôle défini.</span>}

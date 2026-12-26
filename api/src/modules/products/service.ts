@@ -94,6 +94,13 @@ export function resolvePrice(variantId: number, priceListId: number, qty = 1000,
   return regular && regular.ht > price.ht ? { ...price, regularHt: regular.ht, regularTtc: regular.ttc, promoUntil: until! } : price;
 }
 
+/** A price raised to the floor can be the cost itself: only those who may see costs are told where a price comes from. */
+export function publicPrice<T extends Partial<ResolvedPrice> | null>(price: T, costs: boolean): T {
+  if (!price || costs) return price;
+  const { source: _s, floored: _f, ...rest } = price;
+  return rest as T;
+}
+
 export interface Promotion {
   regularHt: number;
   regularTtc: number;
@@ -306,11 +313,12 @@ export function loadProduct(id: number, opts: { costs: boolean }) {
 
   // resolved prices of every variant in every active list, for the overview
   const lists = db.select({ id: priceLists.id }).from(priceLists).where(eq(priceLists.isActive, true)).all();
-  const resolved = vs.flatMap((v) => lists.map((l) => ({ variantId: v.id, ...resolvePrice(v.id, l.id) })).filter((r) => r.ht != null));
+  const resolved = vs.flatMap((v) => lists.map((l) => ({ variantId: v.id, ...publicPrice(resolvePrice(v.id, l.id), !!opts.costs) })).filter((r) => r.ht != null));
   const actual = opts.costs ? unitCosts(vs.map((v) => v.id)) : null;
 
+  const { search: _search, ...product } = p; // holds the names and references of the suppliers
   return {
-    ...p,
+    ...product,
     attributes: attrs,
     variants: vs.map((v) => ({
       id: v.id, sku: v.sku, name: v.name, isDefault: v.isDefault, isActive: v.isActive, weightGrams: v.weightGrams,

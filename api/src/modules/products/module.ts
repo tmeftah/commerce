@@ -13,7 +13,7 @@ import type { ApiModule, AppEnv } from "../types";
 import {
   attributeValues, attributes, barcodes, brands, categories, priceLists, products, suppliers, taxRates, units, variants,
 } from "./schema";
-import { bestCost, currentPromotions, defaultPriceListId, loadProduct, resolvePrice, saveProduct, searchWords, unitCosts, variantUsage } from "./service";
+import { bestCost, currentPromotions, defaultPriceListId, loadProduct, publicPrice, resolvePrice, saveProduct, searchWords, unitCosts, variantUsage } from "./service";
 import { importInput, productInput, resolvePricesInput, unitCostsInput } from "./validation";
 import { getImportJob, jobView, startImportJob } from "./import";
 import { seedProducts, seedProductsDemo } from "./seed";
@@ -328,7 +328,9 @@ const catalogRoutes = new Hono<AppEnv>()
       units: db.select().from(units).orderBy(asc(units.name)).all(),
       taxRates: db.select().from(taxRates).where(eq(taxRates.isActive, true)).orderBy(asc(taxRates.rateBp)).all(),
       attributes: attrs.map((a) => ({ ...a, values: vals.filter((v) => v.attributeId === a.id) })),
-      priceLists: db.select().from(priceLists).where(eq(priceLists.isActive, true)).orderBy(desc(priceLists.isDefault), asc(priceLists.position), asc(priceLists.name)).all(),
+      priceLists: db.select().from(priceLists).where(eq(priceLists.isActive, true)).orderBy(desc(priceLists.isDefault), asc(priceLists.position), asc(priceLists.name)).all()
+        // price − margin = cost: how a list is calculated is for those who may see costs
+        .map((l) => (can(user, PP.costs) || can(user, PP.catalog) ? l : { ...l, basis: null, baseListId: null, adjustmentBp: null, floorAtCost: null, floorMarginBp: null })),
       suppliers: can(user, PP.costs)
         ? db.select({ id: suppliers.id, code: suppliers.code, name: suppliers.name }).from(suppliers).where(eq(suppliers.isActive, true)).orderBy(asc(suppliers.name)).all()
         : [],
@@ -386,7 +388,7 @@ const catalogRoutes = new Hono<AppEnv>()
     },
   }))
   .route("/price-lists", crud({
-    table: priceLists, entity: "products.price_list", input: priceListInput, viewPerm: [PP.view, PP.prices], managePerm: PP.catalog,
+    table: priceLists, entity: "products.price_list", input: priceListInput, viewPerm: PP.costs, managePerm: PP.catalog,
     orderBy: [priceLists.position, priceLists.name], label: (r) => r.name, afterWrite: singleDefault(priceLists),
   }));
 
@@ -456,7 +458,7 @@ export const productsModule: ApiModule = {
         const id = idParam(c);
         const listId = Number(c.req.query("priceListId")) || defaultPriceListId();
         if (!listId) return c.json(null);
-        return c.json(resolvePrice(id, listId, Number(c.req.query("qty")) || 1000));
+        return c.json(publicPrice(resolvePrice(id, listId, Number(c.req.query("qty")) || 1000), can(c.get("user"), PP.costs)));
       }),
   search: (database, q, user) => {
     const hits = [];

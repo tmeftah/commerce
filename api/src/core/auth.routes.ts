@@ -5,27 +5,34 @@ import { z } from "zod";
 import { db } from "../db/client";
 import { AppError, unauthorized, validationError } from "../lib/errors";
 import { body } from "../lib/http";
-import { DEFAULT_PASSWORDS, hashPassword, sha256, verifyPassword } from "../lib/password";
+import { hashPassword, isWeakPassword, sha256, verifyNothing, verifyPassword } from "../lib/password";
 import { enabledModules } from "../modules/state";
 import type { AppEnv, AuthUser } from "../modules/types";
-import { createSession, destroySession, requireAuth, SESSION_COOKIE } from "./auth";
+import { clientIp, createSession, destroyOtherSessions, destroySession, requireAuth, SESSION_COOKIE } from "./auth";
 import { audit, DEFAULT_COMPANY, getSetting } from "./services";
 import { users } from "./schema";
 
-/* naive in-memory brute force protection: 8 failures / 10 min per ip+username */
-const failures = new Map<string, { count: number; until: number }>();
+/*
+ * Brute force protection, in memory: attempts per 10 minutes. The limit per account holds whatever
+ * address the visitor claims; the lower one per address keeps a stranger from locking the account quickly.
+ */
 const WINDOW = 10 * 60_000;
+const PER_ADDRESS = 8;
+const PER_ACCOUNT = 30;
+const attempts = new Map<string, { count: number; until: number }>();
 
-function checkThrottle(key: string) {
-  const f = failures.get(key);
-  if (f && f.count >= 8 && f.until > Date.now()) {
-    throw new AppError(429, "throttled", "Trop de tentatives. Réessayez dans quelques minutes.");
-  }
-}
-function recordFailure(key: string) {
-  const f = failures.get(key);
-  if (!f || f.until < Date.now()) failures.set(key, { count: 1, until: Date.now() + WINDOW });
-  else f.count++;
+/** Counts an attempt before the password is checked, so that parallel ones are counted too. */
+function attempt(limits: [key: string, max: number][]) {
+  const now = Date.now();
+  if (attempts.size > 5_000) for (const [k, a] of attempts) if (a.until <= now) attempts.delete(k);
+  const current = limits.map(([key, max]) => {
+    const a = attempts.get(key);
+    return { key, max, a: a && a.until > now ? a : { count: 0, until: now + WINDOW } };
+  });
+  if (current.some(({ a, max }) => a.count >= max)) throw new AppError(429, "throttled", "Trop de tentatives. Réessayez dans quelques minutes.");
+  for (const { key, a } of current) attempts.set(key, { ...a, count: a.count + 1 });
+  /** The password was right. */
+  return () => limits.forEach(([key]) => attempts.delete(key));
 }
 
 export function meResponse(user: AuthUser) {
@@ -39,15 +46,13 @@ export function meResponse(user: AuthUser) {
 
 export const authRoutes = new Hono<AppEnv>()
   .post("/login", async (c) => {
-    const input = await body(c, z.object({ username: z.string().trim().min(1), password: z.string().min(1) }));
-    const key = `${c.req.header("x-forwarded-for") ?? ""}|${input.username.toLowerCase()}`;
-    checkThrottle(key);
-    const u = db.select().from(users).where(eq(users.username, input.username.toLowerCase())).get();
-    if (!u || !u.isActive || !(await verifyPassword(input.password, u.passwordHash))) {
-      recordFailure(key);
-      throw unauthorized("Identifiant ou mot de passe incorrect.");
-    }
-    failures.delete(key);
+    const input = await body(c, z.object({ username: z.string().trim().min(1).max(100), password: z.string().min(1).max(200) }));
+    const username = input.username.toLowerCase();
+    const succeeded = attempt([[`${clientIp(c) ?? ""}|${username}`, PER_ADDRESS], [`account|${username}`, PER_ACCOUNT]]);
+    const u = db.select().from(users).where(eq(users.username, username)).get();
+    if (!u?.isActive) await verifyNothing(input.password);
+    if (!u?.isActive || !(await verifyPassword(input.password, u.passwordHash))) throw unauthorized("Identifiant ou mot de passe incorrect.");
+    succeeded();
     createSession(c, u.id);
     db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, u.id)).run();
     audit({ id: u.id } as AuthUser, "login", "core.user", u.id);
@@ -62,15 +67,19 @@ export const authRoutes = new Hono<AppEnv>()
   .put("/password", requireAuth, async (c) => {
     const input = await body(
       c,
-      z.object({ current: z.string().min(1, "Requis."), next: z.string().min(8, "8 caractères minimum.") }),
+      z.object({ current: z.string().min(1, "Requis."), next: z.string().min(8, "8 caractères minimum.").max(200, "200 caractères max.") }),
     );
     const user = c.get("user");
+    const succeeded = attempt([[`password|${user.id}`, PER_ADDRESS]]);
     const u = db.select().from(users).where(eq(users.id, user.id)).get()!;
     if (!(await verifyPassword(input.current, u.passwordHash))) {
       throw validationError({ current: "Mot de passe actuel incorrect." });
     }
-    if (DEFAULT_PASSWORDS.includes(input.next) || input.next === input.current) throw validationError({ next: "Choisissez un autre mot de passe." });
+    succeeded();
+    if (input.next === input.current) throw validationError({ next: "Choisissez un autre mot de passe." });
+    if (isWeakPassword(input.next, user.username)) throw validationError({ next: "Trop facile à deviner : choisissez un autre mot de passe." });
     db.update(users).set({ passwordHash: await hashPassword(input.next), mustChangePassword: false }).where(eq(users.id, user.id)).run();
+    destroyOtherSessions(user.id, user.sessionId);
     audit(user, "password", "core.user", user.id);
     return c.json({ ok: true });
   });

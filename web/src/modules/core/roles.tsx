@@ -3,6 +3,7 @@ import { useNavigate, useParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { ShieldCheck, Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { useForm, useSave } from "@/lib/form";
 import { useBack } from "@/lib/history";
 import { useHotkey } from "@/lib/hotkeys";
@@ -63,6 +64,7 @@ export function RoleEditor() {
   const id = idParam === "new" ? null : Number(idParam);
   const back = useBack("/admin/roles");
   const confirm = useConfirm();
+  const { can } = useAuth();
   const form = useForm(emptyRole);
   const { values: v, set, errors } = form;
   const role = useQuery({ queryKey: ["/core/roles", id], queryFn: () => api.get<typeof emptyRole>(`/core/roles/${id}`), enabled: !!id });
@@ -85,8 +87,12 @@ export function RoleEditor() {
 
   const has = (k: string) => v.permissions.includes(k);
   const toggle = (k: string, on: boolean) => set("permissions", on ? [...new Set([...v.permissions, k])] : v.permissions.filter((p) => p !== k));
+  /** Nobody gives a right they don't have (the server refuses it too). */
+  const before = role.data?.permissions ?? [];
+  const grantable = (k: string) => can(k) || before.includes(k) || before.includes(`${k.split(".")[0]}.*`);
+  const locked = (k: string) => !has(k) && !grantable(k);
   const toggleMany = (keys: string[], on: boolean) =>
-    set("permissions", on ? [...new Set([...v.permissions, ...keys])] : v.permissions.filter((p) => !keys.includes(p)));
+    set("permissions", on ? [...new Set([...v.permissions, ...keys.filter(grantable)])] : v.permissions.filter((p) => !keys.includes(p)));
 
   return (
     <div className="flex h-full flex-col">
@@ -131,12 +137,12 @@ export function RoleEditor() {
                     <span className="font-normal text-fg-subtle">— {m.description}</span>
                   </span>
                 }
-                actions={<Checkbox checked={all} onChange={(c) => { toggle(wildcard, c); if (c) toggleMany(keys, false); }} label={<span className="text-[12px]">Tout le module</span>} />}
+                actions={<Checkbox checked={all} disabled={locked(wildcard)} onChange={(c) => { toggle(wildcard, c); if (c) toggleMany(keys, false); }} label={<span className="text-[12px]">Tout le module</span>} />}
               >
                 <div className="grid gap-x-8 gap-y-5 md:grid-cols-2">
                   {groups.map((g) => {
                     const gp = m.permissions.filter((p) => p.group === g);
-                    const allGroup = gp.every((p) => has(p.key));
+                    const allGroup = gp.every((p) => has(p.key) || locked(p.key));
                     return (
                       <div key={g}>
                         <div className="mb-2 flex items-center justify-between">
@@ -149,7 +155,7 @@ export function RoleEditor() {
                         </div>
                         <div className="flex flex-col gap-2">
                           {gp.map((p) => (
-                            <Checkbox key={p.key} checked={all || has(p.key)} disabled={all} onChange={(c) => toggle(p.key, c)} label={p.label} hint={<code className="text-[10.5px]">{p.key}</code>} />
+                            <Checkbox key={p.key} checked={all || has(p.key)} disabled={all || locked(p.key)} onChange={(c) => toggle(p.key, c)} label={p.label} hint={<code className="text-[10.5px]">{p.key}</code>} />
                           ))}
                         </div>
                       </div>

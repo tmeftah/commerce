@@ -1,16 +1,17 @@
 import fs from "node:fs";
 import path from "node:path";
-import { and, asc, count, desc, eq, like, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, like, ne, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
+import { config } from "../config";
 import { db } from "../db/client";
 import { backupDatabase } from "../lib/backup";
-import { conflict, notFound, validationError } from "../lib/errors";
+import { conflict, forbidden, fromSqliteError, notFound, validationError } from "../lib/errors";
 import { body, idParam, localToday, pageQuery, paged, zOptDate, zOptStr, zStr } from "../lib/http";
-import { hashPassword } from "../lib/password";
+import { hashPassword, isWeakPassword } from "../lib/password";
 import { allPermissionKeys, enabledModules } from "../modules/state";
-import type { ApiModule, AppEnv } from "../modules/types";
-import { requirePerm } from "./auth";
+import type { ApiModule, AppEnv, AuthUser } from "../modules/types";
+import { can, loadPermissions, requirePerm } from "./auth";
 import { audit, closingSettings, DEFAULT_COMPANY, getSetting, setSetting } from "./services";
 import { auditLog, rolePermissions, roles, sessions, userRoles, users } from "./schema";
 
@@ -31,8 +32,16 @@ const userInput = z.object({
   isActive: z.boolean().default(true),
   isSuperadmin: z.boolean().default(false),
   roleIds: z.array(z.number().int()).default([]),
-  password: z.string().min(8, "8 caractères minimum.").optional().or(z.literal("").transform(() => undefined)),
+  password: z.string().min(8, "8 caractères minimum.").max(200, "200 caractères max.").optional().or(z.literal("").transform(() => undefined)),
 });
+
+const unique = <R>(fn: () => R): R => {
+  try {
+    return fn();
+  } catch (e) {
+    throw fromSqliteError(e) ?? e;
+  }
+};
 
 function userWithRoles(id: number) {
   const u = db
@@ -45,6 +54,27 @@ function userWithRoles(id: number) {
   const roleIds = db.select({ id: userRoles.roleId }).from(userRoles).where(eq(userRoles.userId, id)).all().map((r) => r.id);
   return { ...u, roleIds };
 }
+
+const holdsAll = (me: AuthUser, perms: Iterable<string>) => [...perms].every((p) => can(me, p));
+
+/** Managing users or roles must not be a way to get more rights: nobody gives what they don't have. */
+function assertMayManage(me: AuthUser, target: { id: number; isSuperadmin: boolean } | null, input: { isSuperadmin: boolean; roleIds: number[]; password?: string }) {
+  if (me.isSuperadmin) return;
+  if (target?.isSuperadmin) throw forbidden("Seul un administrateur peut modifier un compte administrateur.");
+  if (input.isSuperadmin) throw forbidden("Seul un administrateur peut nommer un administrateur.");
+  if (target && input.password && !holdsAll(me, loadPermissions(target.id))) {
+    throw forbidden("Ce compte a des droits que vous n'avez pas : seul un administrateur peut changer son mot de passe.");
+  }
+  const before = new Set(target ? db.select({ id: userRoles.roleId }).from(userRoles).where(eq(userRoles.userId, target.id)).all().map((r) => r.id) : []);
+  for (const roleId of input.roleIds) {
+    if (before.has(roleId)) continue;
+    const role = roleWithPerms(roleId);
+    if (!holdsAll(me, role.permissions)) throw forbidden(`Le rôle « ${role.name} » donne des droits que vous n'avez pas : seul un administrateur peut l'attribuer.`);
+  }
+}
+
+/** In production, a password that is easy to guess is only good for a first login. */
+const mustReplace = (password: string, username: string) => config.isProd && isWeakPassword(password, username);
 
 const usersRoutes = new Hono<AppEnv>()
   .use(requirePerm(P.users))
@@ -66,13 +96,15 @@ const usersRoutes = new Hono<AppEnv>()
   .post("/", async (c) => {
     const input = await body(c, userInput);
     if (!input.password) throw validationError({ password: "Requis." });
-    const hash = await hashPassword(input.password);
-    const id = db.transaction((tx) => {
-      const { id } = tx.insert(users).values({ ...input, passwordHash: hash }).returning({ id: users.id }).get();
+    const { password, roleIds: _r, ...fields } = input;
+    assertMayManage(c.get("user"), null, input);
+    const hash = await hashPassword(password!);
+    const id = unique(() => db.transaction((tx) => {
+      const { id } = tx.insert(users).values({ ...fields, passwordHash: hash, mustChangePassword: mustReplace(password!, input.username) }).returning({ id: users.id }).get();
       if (input.roleIds.length) tx.insert(userRoles).values(input.roleIds.map((roleId) => ({ userId: id, roleId }))).run();
       audit(c.get("user"), "create", "core.user", id, input.username, undefined, tx);
       return id;
-    });
+    }));
     return c.json(userWithRoles(id), 201);
   })
   .put("/:id", async (c) => {
@@ -82,21 +114,23 @@ const usersRoutes = new Hono<AppEnv>()
     if (id === me.id && (!input.isActive || (me.isSuperadmin && !input.isSuperadmin))) {
       throw conflict("Vous ne pouvez pas désactiver votre propre compte ou retirer vos droits administrateur.");
     }
+    assertMayManage(me, userWithRoles(id), input);
     const hash = input.password ? await hashPassword(input.password) : undefined;
-    db.transaction((tx) => {
+    unique(() => db.transaction((tx) => {
       const { password, roleIds, ...fields } = input;
-      const r = tx.update(users).set({ ...fields, ...(hash ? { passwordHash: hash, mustChangePassword: false } : {}) }).where(eq(users.id, id)).run();
+      const r = tx.update(users).set({ ...fields, ...(hash ? { passwordHash: hash, mustChangePassword: mustReplace(password!, input.username) } : {}) }).where(eq(users.id, id)).run();
       if (!r.changes) throw notFound();
       tx.delete(userRoles).where(eq(userRoles.userId, id)).run();
       if (roleIds.length) tx.insert(userRoles).values(roleIds.map((roleId) => ({ userId: id, roleId }))).run();
-      if (!input.isActive || hash) tx.delete(sessions).where(eq(sessions.userId, id)).run();
+      if (!input.isActive || hash) tx.delete(sessions).where(id === me.id ? and(eq(sessions.userId, id), ne(sessions.id, me.sessionId)) : eq(sessions.userId, id)).run();
       audit(me, "update", "core.user", id, input.username, undefined, tx);
-    });
+    }));
     return c.json(userWithRoles(id));
   })
   .delete("/:id", (c) => {
     const id = idParam(c);
     if (id === c.get("user").id) throw conflict("Vous ne pouvez pas supprimer votre propre compte.");
+    if (userWithRoles(id).isSuperadmin && !c.get("user").isSuperadmin) throw forbidden("Seul un administrateur peut modifier un compte administrateur.");
     // Users are deactivated, never deleted, to keep the audit trail meaningful.
     db.update(users).set({ isActive: false }).where(eq(users.id, id)).run();
     db.delete(sessions).where(eq(sessions.userId, id)).run();
@@ -126,40 +160,49 @@ function cleanPerms(perms: string[]) {
   return [...new Set(perms)].filter((p) => known.has(p) || (p.endsWith(".*") && modules.has(p.split(".")[0])));
 }
 
+function assertMayGrant(me: AuthUser, perms: string[], before: string[] = []) {
+  if (!holdsAll(me, perms.filter((p) => !before.includes(p) && !before.includes(`${p.split(".")[0]}.*`)))) throw forbidden("Vous ne pouvez donner que des droits que vous avez vous-même.");
+}
+
 const rolesRoutes = new Hono<AppEnv>()
   .get("/", requirePerm(P.roles, P.users), (c) => {
+    const me = c.get("user");
     const items = db
       .select({
         id: roles.id, name: roles.name, description: roles.description,
         userCount: sql<number>`(select count(*) from user_roles where role_id = ${roles.id})`,
         permissionCount: sql<number>`(select count(*) from role_permissions where role_id = ${roles.id})`,
       })
-      .from(roles).orderBy(asc(roles.name)).all();
+      .from(roles).orderBy(asc(roles.name)).all()
+      /** Whether the reader may give this role to someone. */
+      .map((r) => ({ ...r, grantable: me.isSuperadmin || holdsAll(me, roleWithPerms(r.id).permissions) }));
     return c.json({ items, total: items.length });
   })
   .get("/:id", requirePerm(P.roles), (c) => c.json(roleWithPerms(idParam(c))))
   .post("/", requirePerm(P.roles), async (c) => {
     const input = await body(c, roleInput);
-    const id = db.transaction((tx) => {
+    const perms = cleanPerms(input.permissions);
+    assertMayGrant(c.get("user"), perms);
+    const id = unique(() => db.transaction((tx) => {
       const { id } = tx.insert(roles).values({ name: input.name, description: input.description }).returning({ id: roles.id }).get();
-      const perms = cleanPerms(input.permissions);
       if (perms.length) tx.insert(rolePermissions).values(perms.map((permission) => ({ roleId: id, permission }))).run();
       audit(c.get("user"), "create", "core.role", id, input.name, { permissions: perms }, tx);
       return id;
-    });
+    }));
     return c.json(roleWithPerms(id), 201);
   })
   .put("/:id", requirePerm(P.roles), async (c) => {
     const id = idParam(c);
     const input = await body(c, roleInput);
-    db.transaction((tx) => {
+    const perms = cleanPerms(input.permissions);
+    assertMayGrant(c.get("user"), perms, roleWithPerms(id).permissions);
+    unique(() => db.transaction((tx) => {
       const r = tx.update(roles).set({ name: input.name, description: input.description }).where(eq(roles.id, id)).run();
       if (!r.changes) throw notFound();
       tx.delete(rolePermissions).where(eq(rolePermissions.roleId, id)).run();
-      const perms = cleanPerms(input.permissions);
       if (perms.length) tx.insert(rolePermissions).values(perms.map((permission) => ({ roleId: id, permission }))).run();
       audit(c.get("user"), "update", "core.role", id, input.name, { permissions: perms }, tx);
-    });
+    }));
     return c.json(roleWithPerms(id));
   })
   .delete("/:id", requirePerm(P.roles), (c) => {
