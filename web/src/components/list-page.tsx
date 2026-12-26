@@ -10,6 +10,7 @@ import { LoadError, loadFailed } from "./load-error";
 import { Button } from "./ui/button";
 import { Kbd } from "./ui/kbd";
 import { EmptyState, PageHeader } from "./ui/misc";
+import type { RowMenuDef } from "./row-menu";
 
 interface ListState {
   q: string;
@@ -77,6 +78,7 @@ export function ListPage<T>({
   footer,
   selected,
   onToggleSelect,
+  menu,
 }: {
   title: ReactNode;
   subtitle?: ReactNode;
@@ -95,6 +97,8 @@ export function ListPage<T>({
   footer?: ReactNode;
   selected?: Set<string | number>;
   onToggleSelect?: (r: T) => void;
+  /** Right-click menu of a row. */
+  menu?: (r: T) => RowMenuDef;
 }) {
   const search = useRef<HTMLInputElement>(null);
   const { active, setActive } = list;
@@ -174,7 +178,11 @@ export function ListPage<T>({
           )}
         </div>
       </div>
-      <div className={cn("min-h-0 flex-1 overflow-auto", list.query.isPlaceholderData && "opacity-70")}>
+      <div
+        className={cn("min-h-0 flex-1 overflow-auto", list.query.isPlaceholderData && "opacity-70")}
+        // around the rows: nothing, rather than the browser's menu
+        onContextMenu={menu && ((e) => !e.shiftKey && !(e.target as HTMLElement).closest("tbody") && e.preventDefault())}
+      >
         <DataTable
           rows={list.rows}
           columns={columns}
@@ -185,6 +193,7 @@ export function ListPage<T>({
           onActiveChange={setActive}
           selected={selected}
           onToggleSelect={onToggleSelect}
+          menu={menu}
           empty={failed ? <LoadError query={list.query} /> : (
             <EmptyState icon={emptyIcon} title={list.q ? "Aucun résultat" : emptyText ?? "Rien pour l'instant"}>
               {list.q ? `Aucun élément ne correspond à « ${list.q} ».` : onCreate ? <>Appuyez sur <Kbd>n</Kbd> pour créer le premier.</> : null}

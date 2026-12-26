@@ -1,6 +1,6 @@
 import { Link, useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Link2, Plus, X } from "lucide-react";
+import { AlertTriangle, HandCoins, Link2, Plus, ScrollText, X } from "lucide-react";
 import { formatAmount, INSTRUMENT_METHODS, NORMAL_DIRECTION, PAYMENT_METHOD_LABELS, type SettlementState } from "@app/shared";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -13,6 +13,7 @@ import { useConfirm } from "@/components/ui/dialog";
 import { Card } from "@/components/ui/misc";
 import { PartyLink } from "@/components/party-link";
 import type { SlotProps } from "@/modules/slots";
+import type { DocumentMenuEntry, WebModule } from "@/modules/types";
 import { invalidateMoney, KIND_SLUGS, MODULE_KIND, payPerm, viewPerms, type DocumentSettlement, type OpenDocument, type PartySummary } from "./api";
 import { InstrumentBadge, SettlementBadge } from "./components";
 
@@ -30,6 +31,26 @@ export function DocumentListPayment({ row }: SlotProps["documents.list.status"])
   return <SettlementBadge state={p.state} remaining={p.remaining} />;
 }
 
+/** Settling an invoice or a credit note: the word for it, and the screen where it is done. */
+function settlement(module: "sales" | "purchases", type: string, partyId: number | undefined, documentId: number) {
+  const kind = MODULE_KIND[module];
+  const refund = type === "credit_note";
+  return {
+    label: refund ? "Rembourser" : kind === "customer" ? "Encaisser" : "Régler",
+    to: `/payments/new/${KIND_SLUGS[kind]}?partyId=${partyId}&documentId=${documentId}${refund ? "&refund=1" : ""}`,
+  };
+}
+
+/** Payment and account statement in the menu of the sales / purchase lists. */
+export const paymentMenu: WebModule["documentMenu"] = ({ module, doc, can }) => {
+  const kind = MODULE_KIND[module];
+  const due = doc.payment as { remaining: number } | undefined;
+  const out: DocumentMenuEntry[] = [];
+  if (doc.status === "validated" && due && due.remaining > 0 && can(payPerm(kind, "edit"))) out.push({ id: "pay", group: "action", icon: HandCoins, shortcut: "e", ...settlement(module, doc.type, doc.partyId, doc.id) });
+  if (viewPerms(kind).some(can)) out.push({ id: "account", group: "party", label: "Relevé de compte", icon: ScrollText, shortcut: "s", to: `/payments/statement/${KIND_SLUGS[kind]}/${doc.partyId}` });
+  return out;
+};
+
 /** "Règlements" card at the bottom of a validated invoice or credit note. */
 export function DocumentPayments({ module, documentId, type, status }: SlotProps["documents.editor.footer"]) {
   const kind = MODULE_KIND[module];
@@ -45,7 +66,8 @@ export function DocumentPayments({ module, documentId, type, status }: SlotProps
   const canEdit = can(payPerm(kind, "edit"));
   const canPay = can(payPerm(kind, "edit")) && !!s && s.remaining > 0;
   const refund = type === "credit_note";
-  const go = () => s && navigate(`/payments/new/${KIND_SLUGS[kind]}?partyId=${s.partyId}&documentId=${documentId}${refund ? "&refund=1" : ""}`);
+  const { label: actionLabel, to } = settlement(module, type, s?.partyId, documentId);
+  const go = () => s && navigate(to);
   useHotkey("e", go, { enabled: canPay });
 
   // the other side of an imputation: open credit notes for an invoice, open invoices for a credit note
@@ -67,7 +89,6 @@ export function DocumentPayments({ module, documentId, type, status }: SlotProps
   if (relevant && loadFailed(q)) return <Card title={refund ? "Remboursement / imputation" : "Règlements"}><LoadError query={q} compact /></Card>;
   if (!relevant || !s) return null;
 
-  const actionLabel = refund ? "Rembourser" : kind === "customer" ? "Encaisser" : "Régler";
   return (
     <Card
       title={<span className="flex items-center gap-2">{refund ? "Remboursement / imputation" : "Règlements"} <SettlementBadge state={s.state} /></span>}

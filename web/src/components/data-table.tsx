@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MouseEvent as RowMouseEvent, type ReactNode } from "react";
+import { Ellipsis } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useHotkey } from "@/lib/hotkeys";
+import { RowHotkeys, RowMenu, type RowMenuDef } from "./row-menu";
 import { Spinner } from "./ui/button";
 
 export interface Column<T> {
@@ -14,7 +16,7 @@ export interface Column<T> {
 
 /**
  * Keyboard-first table: ↑/↓ or j/k move the cursor, Enter opens, Home/End jump.
- * The active row is kept in view and highlighted.
+ * The active row is kept in view and highlighted. `menu`: right-click, ⋯, or Shift+F10 on the active row.
  */
 export function DataTable<T>({
   rows,
@@ -30,6 +32,7 @@ export function DataTable<T>({
   dense,
   selected,
   onToggleSelect,
+  menu,
 }: {
   rows: T[];
   columns: Column<T>[];
@@ -45,6 +48,7 @@ export function DataTable<T>({
   /** Multi-selection (x / space toggles the active row). */
   selected?: Set<string | number>;
   onToggleSelect?: (row: T) => void;
+  menu?: (row: T) => RowMenuDef;
 }) {
   const [activeState, setActiveState] = useState(0);
   const active = activeProp ?? activeState;
@@ -72,6 +76,27 @@ export function DataTable<T>({
   useHotkey("end", () => setActive(rows.length - 1), { enabled });
   useHotkey("enter", () => rows[active] && onOpen?.(rows[active]), { enabled: enabled && !!onOpen });
   useHotkey(["x", "space"], () => rows[active] && onToggleSelect?.(rows[active]), { enabled: enabled && !!onToggleSelect });
+
+  /* ─────────── menu of a row ─────────── */
+
+  const [menuRow, setMenuRow] = useState<T | null>(null);
+  /** Text was selected before the press (some systems select a word on right-click). */
+  const hadSelection = useRef(false);
+  const openMenu = (i: number, at?: DOMRect) => {
+    const row = body.current?.children[i];
+    if (!row) return;
+    const r = row.getBoundingClientRect();
+    hadSelection.current = false;
+    row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: at ? at.right : r.left + 40, clientY: at ? at.bottom : r.bottom - 4 }));
+  };
+  const onRowMenu = (e: RowMouseEvent, i: number) => {
+    // the browser's own menu: on request (Shift), or to copy the text selected
+    if (e.shiftKey || (hadSelection.current && window.getSelection()?.toString())) return e.stopPropagation();
+    if (i !== active) setActive(i);
+    setMenuRow(rows[i]);
+  };
+  useHotkey(["contextmenu", "shift+f10"], () => openMenu(active), { enabled: enabled && !!menu });
+
   const cols: Column<T>[] = onToggleSelect
     ? [
         {
@@ -93,8 +118,63 @@ export function DataTable<T>({
       ]
     : columns;
 
+  const lines = (
+    <tbody ref={body}>
+      {rows.map((row, i) => (
+        <tr
+          key={rowKey(row)}
+          data-row
+          data-active={i === active || undefined}
+          onMouseDown={() => void (hadSelection.current = !!window.getSelection()?.toString())}
+          onContextMenu={menu && ((e) => onRowMenu(e, i))}
+          onMouseMove={() => i !== active && setActive(i)}
+          onClick={() => {
+            if (i !== active) setActive(i);
+            onOpen?.(row);
+          }}
+          data-selected={selected?.has(rowKey(row)) || undefined}
+          className={cn("group cursor-default data-[selected]:bg-subtle", onOpen && "cursor-pointer", rowClassName?.(row))}
+        >
+          {cols.map((c, ci) => (
+            <td
+              key={c.key}
+              className={cn(
+                "border-b border-border/70 px-3 first:pl-6 last:pr-6 group-data-[active]:bg-hover",
+                dense ? "h-8" : "h-10",
+                c.align === "right" && "text-right tnum",
+                c.align === "center" && "text-center",
+                (ci === 0 || (menu && ci === cols.length - 1)) && "relative",
+                c.className,
+              )}
+            >
+              {ci === 0 && <span className="absolute inset-y-1 left-0 w-[2px] rounded-r bg-fg opacity-0 group-data-[active]:opacity-100" />}
+              {c.cell(row)}
+              {menu && ci === cols.length - 1 && (
+                // in the margin of the row: takes no room from the columns
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  aria-label="Actions"
+                  title="Actions (clic droit)"
+                  className="absolute inset-y-0 right-0 my-auto flex size-6 items-center justify-center rounded text-fg-muted opacity-0 hover:bg-muted hover:text-fg group-data-[active]:opacity-100 pointer-coarse:opacity-100"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openMenu(i, e.currentTarget.getBoundingClientRect());
+                  }}
+                >
+                  <Ellipsis size={15} />
+                </button>
+              )}
+            </td>
+          ))}
+        </tr>
+      ))}
+    </tbody>
+  );
+
   return (
     <div className="relative">
+      {menu && enabled && rows[active] && <RowHotkeys menu={menu(rows[active])} />}
       <table className="w-full border-separate border-spacing-0 text-[12.5px]">
         <thead className="sticky top-0 z-10">
           <tr>
@@ -113,38 +193,7 @@ export function DataTable<T>({
             ))}
           </tr>
         </thead>
-        <tbody ref={body}>
-          {rows.map((row, i) => (
-            <tr
-              key={rowKey(row)}
-              data-active={i === active || undefined}
-              onMouseMove={() => i !== active && setActive(i)}
-              onClick={() => {
-                if (i !== active) setActive(i);
-                onOpen?.(row);
-              }}
-              data-selected={selected?.has(rowKey(row)) || undefined}
-              className={cn("group cursor-default data-[selected]:bg-subtle", onOpen && "cursor-pointer", rowClassName?.(row))}
-            >
-              {cols.map((c, ci) => (
-                <td
-                  key={c.key}
-                  className={cn(
-                    "border-b border-border/70 px-3 first:pl-6 last:pr-6 group-data-[active]:bg-hover",
-                    dense ? "h-8" : "h-10",
-                    c.align === "right" && "text-right tnum",
-                    c.align === "center" && "text-center",
-                    ci === 0 && "relative",
-                    c.className,
-                  )}
-                >
-                  {ci === 0 && <span className="absolute inset-y-1 left-0 w-[2px] rounded-r bg-fg opacity-0 group-data-[active]:opacity-100" />}
-                  {c.cell(row)}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
+        {menu ? <RowMenu menu={menuRow && menu(menuRow)}>{lines}</RowMenu> : lines}
       </table>
       {loading && !rows.length && (
         <div className="flex items-center justify-center py-16 text-fg-subtle">

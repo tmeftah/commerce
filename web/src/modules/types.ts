@@ -1,5 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
+import type { MenuDocument } from "@/components/document-menu";
+import type { DocModule } from "@/lib/document-actions";
 import type { SlotComponents } from "./slots";
 
 export interface NavItem {
@@ -35,6 +37,17 @@ export interface RouteDef {
   bare?: boolean;
 }
 
+/** Entry a module adds to the menu of a row in the sales / purchase lists. */
+export interface DocumentMenuEntry {
+  id: string;
+  /** With the actions on the document, or with the links to its customer / supplier. */
+  group: "action" | "party";
+  label: string;
+  icon: LucideIcon;
+  shortcut?: string;
+  to: string;
+}
+
 /** A front-end module: mirrors an API module and contributes navigation, routes and commands. */
 export interface WebModule {
   id: string; // must match the API module id
@@ -46,4 +59,5 @@ export interface WebModule {
   commands?: CommandDef[];
   /** UI contributed to other modules' screens (see slots.tsx). */
   slots?: SlotComponents;
+  documentMenu?: (x: { module: DocModule; doc: MenuDocument; can: (permission: string | string[]) => boolean }) => DocumentMenuEntry[];
 }

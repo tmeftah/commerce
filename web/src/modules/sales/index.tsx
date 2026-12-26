@@ -63,4 +63,6 @@ export const salesModule: WebModule = {
     { id: "new-customer", label: "Nouveau client", group: "Créer", icon: UserPlus, perm: "sales.customers.manage", to: "/customers/new", shortcut: "c c" },
   ],
   slots: { "party.links": CustomerLinks },
+  documentMenu: ({ module, doc, can }) =>
+    module === "sales" && can(viewCustomers) ? [{ id: "card", group: "party", label: "Fiche du client", icon: Users, shortcut: "f", to: `/customers/${doc.partyId}` }] : [],
 };

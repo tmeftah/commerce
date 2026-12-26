@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useSave } from "@/lib/form";
 import { formatDate, todayISO } from "@/lib/utils";
+import { selectionMenu, useDocumentMenu } from "@/components/document-menu";
 import { ListPage, useServerList } from "@/components/list-page";
 import { Button } from "@/components/ui/button";
 import { Slot } from "@/modules/slots";
@@ -48,6 +49,7 @@ export function PurchasesPage() {
     setParams(next, { replace: true });
   };
   const [selected, setSelected] = useState<Set<number>>(new Set());
+  const documentMenu = useDocumentMenu("purchases");
   useEffect(() => setSelected(new Set()), [type, status]);
 
   const convert = useSave((t: PurchaseType) => api.post<PurchaseDocument>("/purchases/documents/convert", { type: t, sourceIds: [...selected], date: todayISO() }), {
@@ -64,6 +66,7 @@ export function PurchasesPage() {
   const targets = flow.targets.filter((t) => can(purchasePerm(t, "edit")));
   const selectedRows = list.rows.filter((r) => selected.has(r.id));
   const selectionOk = selectedRows.length > 0 && selectedRows.every((r) => r.status === "validated") && new Set(selectedRows.map((r) => r.supplierId)).size === 1;
+  const blocked = selectionOk ? undefined : "Documents validés d'un même fournisseur uniquement";
   const toggle = (r: Row) => setSelected((s) => { const n = new Set(s); if (n.has(r.id)) n.delete(r.id); else n.add(r.id); return n; });
 
   return (
@@ -81,6 +84,11 @@ export function PurchasesPage() {
       emptyText="Aucun document"
       selected={targets.length ? selected : undefined}
       onToggleSelect={targets.length ? toggle : undefined}
+      menu={(r) =>
+        selected.size > 1 && selected.has(r.id)
+          ? selectionMenu("purchases", { count: selected.size, targets, blocked, convert: (t) => convert.mutate(t as PurchaseType), clear: () => setSelected(new Set()) })
+          : documentMenu({ ...r, partyId: r.supplierId })
+      }
       actions={
         selected.size > 0 && (
           <div className="flex items-center gap-2">
@@ -91,7 +99,7 @@ export function PurchasesPage() {
                 icon={<Shuffle size={13} />}
                 disabled={!selectionOk}
                 loading={convert.isPending}
-                title={selectionOk ? undefined : "Documents validés d'un même fournisseur uniquement"}
+                title={blocked}
                 onClick={() => convert.mutate(t)}
               >
                 {selected.size > 1 ? "Regrouper en" : "Transformer en"} {PURCHASE_LABELS[t].short.toLowerCase()}

@@ -6,7 +6,7 @@ import { PaymentsPage } from "./payments";
 import { PortfolioPage } from "./portfolio";
 import { PrintDeposit, PrintPayment, PrintStatement } from "./print";
 import { PaymentSettingsPage } from "./settings";
-import { AccountLink, CustomerExposure, DocumentListPayment, DocumentPayments } from "./slots";
+import { AccountLink, CustomerExposure, DocumentListPayment, DocumentPayments, paymentMenu } from "./slots";
 import { StatementPage } from "./statement";
 import { WithholdingsPage } from "./withholdings";
 
@@ -45,6 +45,7 @@ export const paymentsModule: WebModule = {
     { id: "payments-overdue", label: "Clients en retard de paiement", group: "Aller à", icon: ScrollText, perm: customer, to: "/payments/balances/clients?filter=overdue", keywords: "impayés échus relance balance âgée" },
     { id: "payments-deposit", label: "Chèques à remettre en banque", group: "Aller à", icon: FileStack, perm: customer, to: "/payments/portfolio?tab=receivable", keywords: "portefeuille bordereau remise" },
   ],
+  documentMenu: paymentMenu,
   slots: {
     "documents.list.status": DocumentListPayment,
     "documents.editor.footer": DocumentPayments,

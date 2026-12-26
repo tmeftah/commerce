@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useSave } from "@/lib/form";
 import { formatDate, todayISO } from "@/lib/utils";
+import { selectionMenu, useDocumentMenu } from "@/components/document-menu";
 import { ListPage, useServerList } from "@/components/list-page";
 import { Button } from "@/components/ui/button";
 import { Slot } from "@/modules/slots";
@@ -59,6 +60,7 @@ export function DocumentsPage() {
     setParams(next, { replace: true });
   };
   const [selected, setSelected] = useState<Set<number>>(new Set());
+  const documentMenu = useDocumentMenu("sales");
   useEffect(() => setSelected(new Set()), [type, status]);
 
   const convert = useSave((t: DocumentType) => api.post<SalesDocument>("/sales/documents/convert", { type: t, sourceIds: [...selected], date: todayISO() }), {
@@ -74,6 +76,7 @@ export function DocumentsPage() {
   const targets = DOCUMENT_FLOW[type].targets.filter((t) => can(docPerm(t, "edit")));
   const selectedRows = list.rows.filter((r) => selected.has(r.id));
   const selectionOk = selectedRows.length > 0 && selectedRows.every((r) => r.status === "validated") && new Set(selectedRows.map((r) => r.customerId)).size === 1;
+  const blocked = selectionOk ? undefined : "Documents validés d'un même client uniquement";
 
   return (
     <ListPage
@@ -90,6 +93,11 @@ export function DocumentsPage() {
       emptyText="Aucun document"
       selected={targets.length ? selected : undefined}
       onToggleSelect={targets.length ? (r) => setSelected((s) => { const n = new Set(s); if (n.has(r.id)) n.delete(r.id); else n.add(r.id); return n; }) : undefined}
+      menu={(r) =>
+        selected.size > 1 && selected.has(r.id)
+          ? selectionMenu("sales", { count: selected.size, targets, blocked, convert: (t) => convert.mutate(t as DocumentType), clear: () => setSelected(new Set()) })
+          : documentMenu({ ...r, partyId: r.customerId })
+      }
       actions={
         selected.size > 0 && (
           <div className="flex items-center gap-2">
@@ -100,7 +108,7 @@ export function DocumentsPage() {
                 icon={<Shuffle size={13} />}
                 disabled={!selectionOk}
                 loading={convert.isPending}
-                title={selectionOk ? undefined : "Documents validés d'un même client uniquement"}
+                title={blocked}
                 onClick={() => convert.mutate(t)}
               >
                 {selected.size > 1 ? "Regrouper en" : "Transformer en"} {DOCUMENT_LABELS[t].one.toLowerCase()}

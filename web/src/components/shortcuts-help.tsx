@@ -16,6 +16,7 @@ const GENERAL: [string, string][] = [
   ["arrowup", "Ligne précédente (ou k)"],
   ["enter", "Ouvrir la ligne sélectionnée"],
   ["pagedown", "Suite de la liste"],
+  ["shift+f10", "Menu des actions de la ligne (ou clic droit)"],
   ["x", "Sélectionner la ligne (regroupement)"],
   ["alt+1", "Aller à la section 1, 2, 3… (fiche produit)"],
   ["mod+enter", "Enregistrer / valider le formulaire"],

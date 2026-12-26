@@ -11,6 +11,7 @@ import {
 import { api, FormError, type Paged } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useValidationConfirm } from "@/lib/document-check";
+import { runDocumentAction, useDocumentQuestions, type DocumentAction } from "@/lib/document-actions";
 import { useForm, useSave } from "@/lib/form";
 import { LoadError, loadFailed } from "@/components/load-error";
 import { LinkBanner } from "@/components/link-banner";
@@ -90,6 +91,7 @@ function Editor() {
   /** Lines whose quantity changed, with the quantity their price was set for (see quantity breaks). */
   const qtyBasis = useRef(new Map<string, number>());
   const confirmValidation = useValidationConfirm();
+  const ask = useDocumentQuestions("sales");
 
   useEffect(() => {
     const d = doc.data;
@@ -305,11 +307,7 @@ function Editor() {
   );
 
   const action = useSave(
-    async ({ kind, body }: { kind: "validate" | "cancel" | "duplicate" | "delete" | "convert" | "close" | "reopen" | "link"; body?: unknown }) => {
-      if (kind === "delete") return api.del<SalesDocument>(`/sales/documents/${id}`);
-      if (kind === "convert") return api.post<SalesDocument>("/sales/documents/convert", body);
-      return api.post<SalesDocument>(`/sales/documents/${id}/${kind}`, body ?? {});
-    },
+    (a: DocumentAction) => runDocumentAction<SalesDocument>("sales", id, a),
     {
       once: true,
       // validation/cancellation may change stock figures shown during line entry
@@ -348,33 +346,22 @@ function Editor() {
     // the checks run on the server: save first, so that they see what is on screen
     if (form.dirty && !(await save.mutateAsync().catch(() => null))) return;
     if (form.unsaved()) return void toast.info("Des modifications ont été faites pendant l'enregistrement : enregistrez-les, puis validez.");
-    const ok = await confirmValidation(`/sales/documents/${id}`, {
-      title: `Valider ${DOCUMENT_LABELS[type].the} ?`,
-      message: "Un numéro définitif lui sera attribué et le document ne pourra plus être modifié.",
-    });
+    const ok = await ask.validate(id!, type);
     if (ok) action.mutate({ kind: "validate", body: { updatedAt: version.current } });
   };
 
   /* ─────────── invoice already validated: correct, cancel or avoir ─────────── */
 
   const canAvoir = !!doc.data?.targets.includes("credit_note") && can(docPerm("credit_note", "edit"));
-  /** True when the customer never got the invoice. If they did, only an avoir can change it. */
-  const notReceived = async (verb: string) => {
-    const answer = await confirm({
-      title: "Le client a-t-il déjà reçu cette facture ?",
-      message: `Sur papier, par e-mail ou en photo. S'il l'a reçue, faites un avoir : elle ne peut plus être ${verb}.`,
-      confirmLabel: "Non, pas encore",
-      other: { label: canAvoir ? "Oui : faire un avoir" : "Oui" },
-    });
-    if (answer === "other") {
-      if (canAvoir) action.mutate({ kind: "convert", body: { type: "credit_note", sourceIds: [id], date: todayISO() } });
-      else toast.info("Il faut un avoir : demandez-le à une personne qui a ce droit.");
-    }
-    return answer === "ok";
+  const makeAvoir = () => {
+    if (canAvoir) action.mutate({ kind: "convert", body: { type: "credit_note", sourceIds: [id], date: todayISO() } });
+    else toast.info("Il faut un avoir : demandez-le à une personne qui a ce droit.");
   };
   const canCorrect = type === "invoice" && status === "validated" && !correcting && can("sales.invoice.correct");
   const startCorrection = async () => {
-    if (await notReceived("corrigée")) setCorrecting(true);
+    const received = await ask.received("corrigée", canAvoir);
+    if (received === "yes") makeAvoir();
+    else if (received === "no") setCorrecting(true);
   };
   const stopCorrection = async () => {
     if (form.dirty && !(await confirm({ title: "Abandonner la correction ?", message: "La facture reste comme elle était.", danger: true, confirmLabel: "Abandonner" }))) return;
@@ -551,21 +538,20 @@ function Editor() {
                       ? <MenuItem icon={PackageOpen} onSelect={() => action.mutate({ kind: "reopen" })}>Rouvrir la commande</MenuItem>
                       : (
                         <MenuItem icon={PackageCheck} onSelect={async () => {
-                          const reason = await confirm({ title: "Solder cette commande ?", message: "Le reste ne sera plus livré : la marchandise n'est plus réservée. Ce qui est déjà livré ou facturé ne change pas. Vous pourrez rouvrir la commande.", prompt: { label: "Motif", required: true }, confirmLabel: "Solder" });
+                          const reason = await ask.close();
                           if (reason) action.mutate({ kind: "close", body: { reason } });
                         }}>Solder le reste</MenuItem>
                       ))}
                     {canCorrect && <MenuItem icon={PencilLine} shortcut="m" onSelect={() => void startCorrection()}>Corriger la facture</MenuItem>}
                     {d?.status === "validated" && can("sales.documents.cancel") && (
                       <MenuItem icon={Ban} danger onSelect={async () => {
-                        const invoice = type === "invoice";
-                        if (invoice && !(await notReceived("annulée"))) return;
-                        const reason = await confirm({ title: "Annuler ce document ?", message: "Le document reste dans l'historique avec le statut « Annulé ». Sa numérotation est conservée.", prompt: { label: "Motif d'annulation", required: true }, danger: true, confirmLabel: "Annuler le document" });
-                        if (reason) action.mutate({ kind: "cancel", body: { reason, ...(invoice ? { received: false } : {}) } });
+                        const answer = await ask.cancel(type, canAvoir);
+                        if (answer === "received") makeAvoir();
+                        else if (answer) action.mutate({ kind: "cancel", body: answer });
                       }}>Annuler le document</MenuItem>
                     )}
                     {d?.status === "draft" && can(docPerm(type, "edit")) && (
-                      <MenuItem icon={Trash2} danger onSelect={async () => (await confirm({ title: "Supprimer ce brouillon ?", danger: true, confirmLabel: "Supprimer" })) && action.mutate({ kind: "delete" })}>Supprimer le brouillon</MenuItem>
+                      <MenuItem icon={Trash2} danger onSelect={async () => (await ask.remove()) && action.mutate({ kind: "delete" })}>Supprimer le brouillon</MenuItem>
                     )}
                   </DropdownMenu.Content>
                 </DropdownMenu.Portal>

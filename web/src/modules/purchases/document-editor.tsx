@@ -9,7 +9,7 @@ import {
 } from "@app/shared";
 import { api, FormError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { useValidationConfirm } from "@/lib/document-check";
+import { runDocumentAction, useDocumentQuestions, type DocumentAction } from "@/lib/document-actions";
 import { useForm, useSave } from "@/lib/form";
 import { LoadError, loadFailed } from "@/components/load-error";
 import { LinkBanner } from "@/components/link-banner";
@@ -22,7 +22,6 @@ import { SupplierDialog } from "@/modules/products/suppliers";
 import { Slot } from "@/modules/slots";
 import { Button, Spinner } from "@/components/ui/button";
 import { Autocomplete } from "@/components/ui/combobox";
-import { useConfirm } from "@/components/ui/dialog";
 import { AmountInput, Checkbox, Field, Input, QtyInput, RateInput, Textarea, inputClass } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
 import { Card, EmptyState, PageHeader } from "@/components/ui/misc";
@@ -59,7 +58,6 @@ function Editor() {
   const id = idParam ? Number(idParam) : null;
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const confirm = useConfirm();
   const { can } = useAuth();
   const catalog = useCatalogOptions();
 
@@ -72,7 +70,7 @@ function Editor() {
   const version = useRef<string | null>(null);
   /** Id given by the first save, known here before the address changes. */
   const created = useRef<number | null>(null);
-  const confirmValidation = useValidationConfirm();
+  const ask = useDocumentQuestions("purchases");
 
   useEffect(() => {
     const d = doc.data;
@@ -149,11 +147,7 @@ function Editor() {
   );
 
   const action = useSave(
-    async ({ kind, body }: { kind: "validate" | "cancel" | "duplicate" | "delete" | "convert" | "close" | "reopen" | "link"; body?: unknown }) => {
-      if (kind === "delete") return api.del<ValidateResult>(`/purchases/documents/${id}`);
-      if (kind === "convert") return api.post<ValidateResult>("/purchases/documents/convert", body);
-      return api.post<ValidateResult>(`/purchases/documents/${id}/${kind}`, body ?? {});
-    },
+    (a: DocumentAction) => runDocumentAction<ValidateResult>("purchases", id, a),
     {
       // receipts change stock levels, costs and supplier prices shown elsewhere
       form: { setErrors: form.setErrors },
@@ -195,13 +189,9 @@ function Editor() {
       document.getElementById("supplier-ref")?.focus();
       return;
     }
-    const moves = type === "receipt" || type === "credit_note" || type === "invoice";
     if (form.dirty && !(await save.mutateAsync().catch(() => null))) return;
     if (form.unsaved()) return void toast.info("Des modifications ont été faites pendant l'enregistrement : enregistrez-les, puis validez.");
-    const ok = await confirmValidation(`/purchases/documents/${id}`, {
-      title: `Valider ${PURCHASE_LABELS[type].the} ?`,
-      message: `Un numéro définitif lui sera attribué et le document ne pourra plus être modifié.${moves ? " Le stock et le coût moyen seront mis à jour." : ""}`,
-    });
+    const ok = await ask.validate(id!, type);
     if (ok) action.mutate({ kind: "validate", body: { updatedAt: version.current } });
   };
 
@@ -306,22 +296,18 @@ function Editor() {
                       ? <MenuItem icon={PackageOpen} onSelect={() => action.mutate({ kind: "reopen" })}>Rouvrir la commande</MenuItem>
                       : (
                         <MenuItem icon={PackageCheck} onSelect={async () => {
-                          const reason = await confirm({ title: "Solder cette commande ?", message: "Le reste n'est plus attendu : le réapprovisionnement pourra le redemander. Ce qui est déjà reçu ou facturé ne change pas. Vous pourrez rouvrir la commande.", prompt: { label: "Motif", required: true }, confirmLabel: "Solder" });
+                          const reason = await ask.close();
                           if (reason) action.mutate({ kind: "close", body: { reason } });
                         }}>Solder le reste</MenuItem>
                       ))}
                     {d?.status === "validated" && can("purchases.documents.cancel") && (
                       <MenuItem icon={Ban} danger onSelect={async () => {
-                        const reason = await confirm({
-                          title: "Annuler ce document ?",
-                          message: "Le document reste dans l'historique avec le statut « Annulé ». Les mouvements de stock sont contre-passés.",
-                          prompt: { label: "Motif d'annulation", required: true }, danger: true, confirmLabel: "Annuler le document",
-                        });
-                        if (reason) action.mutate({ kind: "cancel", body: { reason } });
+                        const answer = await ask.cancel(type, false);
+                        if (answer && answer !== "received") action.mutate({ kind: "cancel", body: answer });
                       }}>Annuler le document</MenuItem>
                     )}
                     {d?.status === "draft" && can(purchasePerm(type, "edit")) && (
-                      <MenuItem icon={Trash2} danger onSelect={async () => (await confirm({ title: "Supprimer ce brouillon ?", danger: true, confirmLabel: "Supprimer" })) && action.mutate({ kind: "delete" })}>Supprimer le brouillon</MenuItem>
+                      <MenuItem icon={Trash2} danger onSelect={async () => (await ask.remove()) && action.mutate({ kind: "delete" })}>Supprimer le brouillon</MenuItem>
                     )}
                   </DropdownMenu.Content>
                 </DropdownMenu.Portal>
