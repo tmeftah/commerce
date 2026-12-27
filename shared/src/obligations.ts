@@ -43,7 +43,7 @@ export const OBLIGATIONS: Obligation[] = [
   {
     id: "tej", title: "Certificats de retenue à la source", to: "Plateforme TEJ", frequency: "Mensuelle", rule: "Avant la fin du mois qui suit le paiement",
     content: "Un certificat par paiement soumis à retenue : bénéficiaire, montants HT, TVA et TTC, taux, retenue.",
-    coverage: "partial", coverageNote: "Retenues listées et exportables ; fichier TEJ à venir", url: "/accounting/journals?kind=withheld",
+    coverage: "ready", coverageNote: "Fichier du mois et fichiers rectificatifs, à envoyer vous-même sur TEJ", url: "/accounting/tej",
     next: (today) => firstFrom(today, [0, 1].map((n) => periodEnd(shiftPeriod(today.slice(0, 7), n)))),
   },
   {

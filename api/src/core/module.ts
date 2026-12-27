@@ -12,6 +12,7 @@ import { hashPassword, isWeakPassword } from "../lib/password";
 import { allPermissionKeys, enabledModules } from "../modules/state";
 import type { ApiModule, AppEnv, AuthUser } from "../modules/types";
 import { can, loadPermissions, requirePerm } from "./auth";
+import { RADAR, radarRoutes } from "./radar";
 import { audit, closingSettings, DEFAULT_COMPANY, getSetting, setSetting } from "./services";
 import { auditLog, rolePermissions, roles, sessions, userRoles, users } from "./schema";
 
@@ -246,6 +247,8 @@ export const coreModule: ApiModule = {
   name: "Administration",
   description: "Utilisateurs, rôles, permissions, paramètres et journal d'activité.",
   permissions: [
+    { key: RADAR.view, label: "Voir le radar (chacun n'y voit que ce que ses autres droits permettent)", group: "Pilotage" },
+    { key: RADAR.manage, label: "Régler les seuils d'alerte du radar", group: "Pilotage" },
     { key: P.users, label: "Gérer les utilisateurs", group: "Utilisateurs" },
     { key: P.roles, label: "Gérer les rôles et permissions", group: "Utilisateurs" },
     { key: P.settings, label: "Modifier les paramètres de la société", group: "Paramètres" },
@@ -257,6 +260,7 @@ export const coreModule: ApiModule = {
       .route("/users", usersRoutes)
       .route("/roles", rolesRoutes)
       .route("/settings", settingsRoutes)
+      .route("/radar", radarRoutes)
       .get("/permissions", requirePerm(P.roles), (c) =>
         c.json(
           enabledModules().map((m) => ({ id: m.id, name: m.name, description: m.description, permissions: m.permissions })),

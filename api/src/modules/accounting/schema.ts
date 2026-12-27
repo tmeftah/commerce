@@ -1,5 +1,5 @@
-import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
-import type { Declaration, DeclarationInputs, MonthFigures } from "@app/shared";
+import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import type { Declaration, DeclarationInputs, MonthFigures, TejChanges } from "@app/shared";
 import { users } from "../../core/schema";
 import { id, timestamps } from "../../db/columns";
 
@@ -26,3 +26,21 @@ export const taxDeclarations = sqliteTable("tax_declarations", {
   reopened: integer("reopened").notNull().default(0),
   ...timestamps(),
 });
+
+/**
+ * A file made for the TEJ platform. Its content is kept: the accepted files, one after the other,
+ * say what TEJ knows of a month, and the next one only holds the differences.
+ */
+export const tejFiles = sqliteTable("tej_files", {
+  id: id(),
+  period: text("period").notNull(), // month of the payments, YYYY-MM
+  act: integer("act").notNull().$type<0 | 1>(), // 0 initial, 1 rectificative
+  name: text("name").notNull(),
+  content: text("content").notNull(),
+  changes: text("changes", { mode: "json" }).$type<TejChanges>().notNull(),
+  status: text("status", { enum: ["prepared", "accepted"] }).notNull().default("prepared"),
+  acceptedOn: text("accepted_on"),
+  reference: text("reference"),
+  createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+  ...timestamps(),
+}, (t) => [index("tej_files_period_idx").on(t.period)]);

@@ -14,6 +14,7 @@ import { assertNoBlock, listSome, previewIssues, type Issue } from "../issues";
 import type { ApiModule, AppEnv, AuthUser, PermissionDef } from "../types";
 import { replenish } from "./replenish";
 import { purchaseDocumentLines, purchaseDocuments } from "./schema";
+import { purchasesRadar } from "./radar";
 import { seedPurchasesDemo } from "./seed";
 import { convertPurchases, linkPurchase, priceDifferences, restoreSupplierPrices, DEFAULT_PURCHASE_SETTINGS, loadPurchase, purchaseSettings, supplierTerms, validatePurchase, writePurchase } from "./service";
 import { purchaseConvertInput, purchaseInput, purchaseSettingsInput, replenishInput } from "./validation";
@@ -356,5 +357,6 @@ export const purchasesModule: ApiModule = {
       }
       return out;
     },
+    "radar.report": ({ user, today, settings }) => (canDoc(user, "receipt", "view") ? purchasesRadar(today, settings) : { signals: [] }),
   },
 };

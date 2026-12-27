@@ -27,6 +27,7 @@ export const payments = sqliteTable(
     withholdingBp: integer("withholding_bp").notNull().default(0),
     withholding: integer("withholding").notNull().default(0),
     withholdingRef: text("withholding_ref"), // n° du certificat
+    withholdingCode: text("withholding_code"), // TEJ operation, suppliers only
     // cheque / traite
     instrumentNumber: text("instrument_number"),
     bank: text("bank"),

@@ -13,8 +13,10 @@ export function toCsv(rows: (string | number | null | undefined)[][]): string {
   return "\uFEFF" + rows.map((r) => r.map(esc).join(";")).join("\r\n");
 }
 
-export function download(name: string, content: string, type = "text/csv;charset=utf-8") {
-  const url = URL.createObjectURL(new Blob([content], { type }));
+export const download = (name: string, content: string, type = "text/csv;charset=utf-8") => saveBlob(name, new Blob([content], { type }));
+
+export function saveBlob(name: string, content: Blob) {
+  const url = URL.createObjectURL(content);
   const a = document.createElement("a");
   a.href = url;
   a.download = name;

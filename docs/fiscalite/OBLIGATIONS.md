@@ -10,7 +10,7 @@
 | Quoi | À qui | Quand | Dans l'application |
 |---|---|---|---|
 | **Déclaration mensuelle des impôts** | DGI | Le **20** du mois suivant pour une société en ligne ✅ | **Calculée** (salaires et importations à saisir) |
-| Certificats de retenue à la source | TEJ | Fin du mois qui suit le paiement ✅ | Liste prête, fichier TEJ à faire |
+| Certificats de retenue à la source | TEJ | Fin du mois qui suit le paiement ✅ | **Fichier XML prêt** (à envoyer vous-même) |
 | Ventes et achats en suspension de TVA | DGI | 28 jours après chaque trimestre ✅ | Ventes repérées, fichier à faire |
 | Salaires | CNSS | Le 15 du mois qui suit le trimestre 🟡 | Non géré |
 | Acomptes provisionnels (3 × 30 %) | DGI | 28 juin, 28 septembre, 28 décembre ✅ | Retenues subies connues |
@@ -54,6 +54,16 @@ Il est dû par les fabricants et à l'importation. **Un simple revendeur ne le f
 - Un minimum annuel est fixé par la commune selon les locaux ✅. L'application ne le calcule pas : ajoutez le complément dans « Autres taxes ».
 - La base TTC vient d'une doctrine ancienne, citée par une source secondaire 🟡.
 
+## Le dossier pour l'expert-comptable
+
+*Comptabilité → Dossier fiscal* réunit dans un fichier Excel tout ce que l'application sait d'un mois, d'un trimestre ou d'une année. Votre expert-comptable s'en sert pour préparer ou contrôler les déclarations.
+
+- **Synthèse** : les déclarations des mois, côte à côte. Un mois non déposé y est marqué « Provisoire ».
+- **Points à vérifier** : les mêmes contrôles que dans la déclaration, avec les documents concernés.
+- **Ventes et achats** : une ligne par facture ou avoir (en négatif), avec la base et la TVA de chaque taux.
+- **Retenues opérées et subies**, puis **règlements**. Un chèque impayé est dans une colonne à part.
+- **N'y sont pas** : salaires détaillés, amortissements, frais hors application, relevés de banque.
+
 ## 3. Retenues à la source sur vos paiements ✅
 
 | Paiement | Taux |
@@ -70,6 +80,17 @@ Il est dû par les fabricants et à l'importation. **Un simple revendeur ne le f
 - Pas de retenue sur l'eau, l'électricité, le téléphone, l'assurance, le leasing.
 - Une retenue oubliée coûte une amende du même montant, doublée en cas de récidive dans les 2 ans.
 - Le timbre fait-il partie de la base ? Aucun texte trouvé 🟡. Réglable dans *Paramètres → Règlements*.
+
+### Le fichier TEJ
+
+*Comptabilité → Certificats TEJ* prépare un fichier XML par mois, avec un certificat par règlement.
+
+1. **Complétez les fiches des fournisseurs** : TEJ exige le matricule fiscal (ou la CIN et la date de naissance), l'adresse, l'e-mail et le téléphone ✅. Un certificat incomplet reste hors du fichier.
+2. **Précisez la retenue habituelle** du fournisseur : elle fixe le taux et la nature déclarée (achat, honoraires, loyer…).
+3. **Préparez le fichier**, envoyez-le sur TEJ, puis indiquez s'il a été accepté.
+4. **Si un règlement change ensuite**, l'application prépare un fichier rectificatif qui ne contient que les ajouts, corrections et annulations.
+
+Le montant est réparti par taux de TVA d'après les factures réglées. Un timbre compris dans la base, ou un acompte sans facture, est déclaré sans TVA 🟡. Les fournisseurs non résidents et les retenues à 0 % se saisissent directement sur TEJ.
 
 **Retenues subies** (faites par vos clients) : elles se déduisent des acomptes, puis de l'impôt annuel. Seules celles enregistrées sur TEJ comptent ✅.
 

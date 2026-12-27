@@ -43,6 +43,7 @@ What to look at (search the customer code with `Ctrl K`):
 | Where | What it shows |
 |---|---|
 | Tableau de bord | Twelve months of revenue, best sellers, drafts |
+| Radar | What needs action, what to watch, money expected over six weeks |
 | Factures → draft of C0006 | Sale at a loss and free article: press *Valider* as `gerant` to see the warnings |
 | Bons de livraison → draft of C0004 | More than the stock: refused to `commercial`, `gerant` can confirm |
 | C0011 Chantiers du Littoral | Overdue invoices of several ages, a bounced cheque, credit limit exceeded, *relevé de compte* |
@@ -466,10 +467,32 @@ What has to be declared, when, and the official sources are in `docs/fiscalite/O
   reopened first, and the closing date goes back to what it was.
 - **Journals** (`g j`): sales, purchases, withholdings made and undergone, per month, with a CSV export. The
   declaration adds up these same rows.
+- **TEJ certificates** (`g r`): one XML file per month of payment, one certificate per supplier payment
+  (`shared/src/tej.ts`). Accepted files are kept: the next file of the month only holds additions, corrections and
+  cancellations. Certificates with missing supplier data stay out of the file. The user uploads it on TEJ.
+- **Dossier fiscal** (`g x`): one Excel file for a month, a quarter or a year (`api/src/modules/accounting/dossier.ts`):
+  the declarations side by side, points to check, sales, purchases, withholdings, payments. It is meant for the
+  accountant who prepares or checks the taxes; the app does not make accounting entries. `api/src/lib/xlsx.ts` writes it.
+- **Rights**, one per task: `accounting.declaration.view|edit|file|reopen`, `accounting.tej.file`,
+  `accounting.dossier.export`, `accounting.suppliers.fiscal`, `accounting.settings.manage`.
+  `accounting.suppliers.fiscal` completes what TEJ asks of a supplier (from the TEJ screen) without the right to
+  manage suppliers. Names stay readable, but links to screens the user may not open are not shown.
 - **Échéances fiscales:** every obligation with its next date (`shared/src/obligations.ts`). Religious holidays
   are not known: check the DGI calendar around them.
-- **Limits:** TVA counts at the invoice date, also for services and public customers; no TEJ file, no payroll,
-  no general ledger yet.
+- **Limits:** TVA counts at the invoice date, also for services and public customers; no payroll, no general
+  ledger.
+
+### Radar
+
+`g a`, and one line on the dashboard. It answers "is there something I have to do?": what needs action, what to
+watch, what was checked and is fine, the main figures, and the money due in and out over six weeks.
+
+- **Each module reports for itself** through the `radar.report` hook (`api/src/modules/*/radar.ts`); `core` adds the
+  backups and sorts. A new module only has to handle the hook.
+- **It opens nothing:** `core.radar.view` shows the screen, and every signal still needs the right to its own data
+  (the margin needs `products.costs.view`). `core.radar.manage` changes the thresholds, which are the same for all.
+- The migration gives both rights to an existing *Gérant* role, and the first to *Comptable*.
+- **Limits:** the margin uses today's costs, not those of the day of sale. The bank balance is not known.
 
 ## Adding a module
 
@@ -567,7 +590,7 @@ limit, duplicate cheques and supplier invoices, CMP after a cancellation, deleti
 default passwords, rights given by managers, login limits, hidden costs and backup copies.
 
 `api/src/accounting.test.ts` covers the tax declaration: calculation, deadlines and penalties, journals, filing,
-closing, reopening and rights.
+closing, reopening, the TEJ file, the Excel file and rights. `api/src/radar.test.ts` covers the radar, and that it shows nobody more than their rights.
 
 `api/src/demo.test.ts` plays five months of the demo, so that a new rule can't silently break it.
 

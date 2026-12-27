@@ -60,7 +60,9 @@ export function seedProductsDemo(db: DB) {
     db.select().from(attributeValues).where(eq(attributeValues.attributeId, attributeId)).all().find((v) => v.value === value)!.id;
 
   const sup = (code: string, name: string, city: string, mf: string) =>
-    db.insert(suppliers).values({ code, name, city, matriculeFiscal: mf, search: normalizeSearch(`${code} ${name} ${city}`) }).returning().get().id;
+    db.insert(suppliers).values({
+      code, name, city, matriculeFiscal: mf, address: "Zone industrielle", phone: `71 000 ${code.slice(1)}`, email: `${code.toLowerCase()}@example.com`, withholdingCode: "RS7_000002", search: normalizeSearch(`${code} ${name} ${city}`),
+    }).returning().get().id;
   const s1 = sup("F001", "Société Méditerranéenne d'Outillage", "Sfax", "1234567/A/M/000");
   const s2 = sup("F002", "Électro Distribution Tunisie", "Ben Arous", "7654321/B/M/000");
   const s3 = sup("F003", "Peintures du Cap Bon", "Nabeul", "1122334/C/M/000");

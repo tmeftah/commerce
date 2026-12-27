@@ -76,6 +76,13 @@ export const suppliers = sqliteTable("suppliers", {
   email: text("email"),
   address: text("address"),
   city: text("city"),
+  /** What is usually withheld from them: a TEJ operation, or "none". Null: not said. */
+  withholdingCode: text("withholding_code"),
+  /** Company or individual, when the matricule does not tell. */
+  taxCategory: text("tax_category", { enum: ["PM", "PP"] }),
+  /** Individuals without a matricule fiscal. */
+  cin: text("cin"),
+  birthDate: text("birth_date"),
   paymentTermsDays: integer("payment_terms_days").notNull().default(0),
   notes: text("notes"),
   isActive: bool("is_active").notNull().default(true),

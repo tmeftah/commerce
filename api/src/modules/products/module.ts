@@ -1,14 +1,14 @@
 import { and, asc, count, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
-import { DOCUMENT_TYPES, normalizeSearch, PURCHASE_TYPES } from "@app/shared";
+import { DOCUMENT_TYPES, NO_WITHHOLDING, normalizeSearch, PURCHASE_TYPES, tejOperation } from "@app/shared";
 import { can, requirePerm } from "../../core/auth";
 import { audit } from "../../core/services";
 import { db } from "../../db/client";
 import { nextCode } from "../../lib/codes";
 import { crud } from "../../lib/crud";
 import { conflict, fromSqliteError, notFound } from "../../lib/errors";
-import { body, idParam, pageQuery, paged, zDate, zInt, zOptId, zOptStr, zStr } from "../../lib/http";
+import { body, idParam, localToday, pageQuery, paged, zDate, zInt, zOptId, zOptStr, zStr } from "../../lib/http";
 import type { ApiModule, AppEnv } from "../types";
 import {
   attributeValues, attributes, barcodes, brands, categories, priceLists, products, suppliers, taxRates, units, variants,
@@ -224,19 +224,31 @@ const lookupRoutes = new Hono<AppEnv>().get("/", requirePerm(PP.view, "sales.doc
 
 /* ───────────────────────────── suppliers ───────────────────────────── */
 
-const supplierInput = z.object({
-  code: zStr(32).transform((s) => s.toUpperCase()),
-  name: zStr(200),
+const isBirthDate = (s: string) => /^(19|20)\d{2}-\d{2}-\d{2}$/.test(s) && s < localToday() && new Date(`${s}T00:00:00Z`).toJSON()?.slice(0, 10) === s;
+/** What the tax office wants to know of a supplier. The accountant may fill it in without managing suppliers. */
+export const supplierFiscalFields = {
   matriculeFiscal: zOptStr(32),
-  contactName: zOptStr(100),
   phone: zOptStr(50),
   email: zOptStr(200),
   address: zOptStr(500),
   city: zOptStr(100),
+  withholdingCode: zOptStr(20).refine((c) => !c || c === NO_WITHHOLDING || !!tejOperation(c), "Retenue inconnue."),
+  taxCategory: z.enum(["PM", "PP", ""]).nullish().transform((v) => v || null),
+  cin: zOptStr(20).refine((v) => !v || /^\d{8}$/.test(v), "8 chiffres."),
+  birthDate: zOptStr(10).refine((v) => !v || isBirthDate(v), "Date invalide."),
+};
+const supplierInput = z.object({
+  code: zStr(32).transform((s) => s.toUpperCase()),
+  name: zStr(200),
+  contactName: zOptStr(100),
+  ...supplierFiscalFields,
   paymentTermsDays: zInt().default(0),
   notes: zOptStr(5000),
   isActive: z.boolean().default(true),
 });
+
+type SupplierWords = { [K in "code" | "name" | "contactName" | "city" | "matriculeFiscal" | "phone"]?: string | null };
+export const supplierSearch = (s: SupplierWords) => normalizeSearch([s.code, s.name, s.contactName, s.city, s.matriculeFiscal, s.phone].join(" "));
 
 const suppliersRoutes = new Hono<AppEnv>()
   .get("/", requirePerm(PP.suppliersView, PP.suppliersManage, PP.costs), (c) => {
@@ -264,7 +276,7 @@ const suppliersRoutes = new Hono<AppEnv>()
       viewPerm: [PP.suppliersView, PP.costs],
       managePerm: PP.suppliersManage,
       label: (r) => `${r.code} · ${r.name}`,
-      toRow: (i) => ({ ...i, search: normalizeSearch([i.code, i.name, i.contactName, i.city, i.matriculeFiscal, i.phone].join(" ")) }),
+      toRow: (i) => ({ ...i, search: supplierSearch(i) }),
     }),
   );
 

@@ -4,7 +4,7 @@
 // clock set to that day. Numbers, stock, average costs, balances and the activity log are therefore
 // exactly what the application would have produced. The run is deterministic for a given day.
 import { and, count, eq } from "drizzle-orm";
-import { shiftPeriod } from "@app/shared";
+import { shiftPeriod, tejOperation } from "@app/shared";
 import { createApp } from "../app";
 import { sessions, users } from "../core/schema";
 import { newToken, sha256 } from "../lib/password";
@@ -87,9 +87,10 @@ const ITEMS: Item[] = [
 ];
 
 const SUPPLIERS = [
-  { code: "F004", name: "Visserie du Sahel", city: "Monastir", matriculeFiscal: "0000004/S/M/000", paymentTermsDays: 30, contactName: "Service commercial" },
+  { code: "F004", name: "Visserie du Sahel", city: "Monastir", matriculeFiscal: "0000004/S/M/000", paymentTermsDays: 30, contactName: "Service commercial", address: "Route de Sousse", phone: "73 000 004", email: "f004@example.com", withholdingCode: "RS7_000001" },
+  // no e-mail nor usual withholding: shows what TEJ asks for
   { code: "F005", name: "Matériaux Carthage", city: "Ben Arous", matriculeFiscal: "0000005/T/M/000", paymentTermsDays: 15 },
-  { code: "F006", name: "Sanitaires du Golfe", city: "Gabès", matriculeFiscal: "0000006/V/M/000", paymentTermsDays: 45 },
+  { code: "F006", name: "Sanitaires du Golfe", city: "Gabès", matriculeFiscal: "0000006/V/M/000", paymentTermsDays: 45, address: "Avenue de la Mer", phone: "75 000 006", email: "f006@example.com", withholdingCode: "RS7_000002" },
 ];
 
 interface Customer { code: string; name: string; city: string; list?: "GRO" | "REV"; terms?: number; discountBp?: number; limit?: number; kind?: "individual"; [k: string]: unknown }
@@ -497,13 +498,15 @@ async function play(start: string, today: string, now: number) {
   const paySupplier = async (supplierId: number, id: number) => {
     const left = await remaining("supplier", supplierId, id);
     if (!left) return;
-    // 1 % withheld from the threshold set by law
+    // withheld from the threshold set by law, at the supplier's usual rate
+    const code = db.select({ code: suppliers.withholdingCode }).from(suppliers).where(eq(suppliers.id, supplierId)).get()?.code;
+    const bp = tejOperation(code)?.bp ?? 100;
     const base = left >= 1_000_000 ? left : 0;
-    const amount = left - Math.round(base / 100);
+    const amount = left - Math.round((base * bp) / 10_000);
     const way = pick(["check", "check", "draft", "transfer"]);
     const due = way === "draft" ? plus(day, 30) : day;
     const p = await pay("supplier", supplierId, amount, way, {
-      ...(base ? { withholdingBase: base, withholdingBp: 100 } : {}),
+      ...(base ? { withholdingBase: base, withholdingBp: bp, withholdingCode: tejOperation(code) ? code : null } : {}),
       ...(way === "transfer" ? { reference: `VIR-${cheque++}` } : { instrumentNumber: String(7_000_000 + cheque++), bank: BANKS[0], dueDate: due }),
       allocations: [{ documentId: id, amount: left }],
     });

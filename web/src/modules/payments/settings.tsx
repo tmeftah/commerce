@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { Plus, X } from "lucide-react";
+import { operationOf, tejOperationsAt } from "@app/shared";
 import { api } from "@/lib/api";
 import { useForm, useSave } from "@/lib/form";
 import { useHotkey } from "@/lib/hotkeys";
@@ -67,11 +68,15 @@ export function PaymentSettingsPage() {
               />
             </div>
             <div className="mt-4 flex flex-col gap-2">
-              <span className="text-[12px] font-medium text-fg-muted">Taux proposés (le premier est utilisé par défaut)</span>
+              <span className="text-[12px] font-medium text-fg-muted">Taux proposés (le premier sert quand la fiche du fournisseur ne précise rien)</span>
               {v.withholdingRates.map((r, i) => (
-                <div key={i} className="grid grid-cols-[1fr_110px_32px] gap-2">
+                <div key={i} className="grid grid-cols-[1fr_96px_1fr_32px] gap-2">
                   <Input value={r.label} invalid={!!e[`withholdingRates.${i}.label`]} onChange={(ev) => set("withholdingRates", v.withholdingRates.map((x, j) => (j === i ? { ...x, label: ev.target.value } : x)))} />
-                  <RateInput value={r.bp} suffix="%" onValue={(n) => set("withholdingRates", v.withholdingRates.map((x, j) => (j === i ? { ...x, bp: n ?? 0 } : x)))} />
+                  <RateInput value={r.bp} suffix="%" onValue={(n) => set("withholdingRates", v.withholdingRates.map((x, j) => (j === i ? { ...x, bp: n ?? 0, code: null } : x)))} />
+                  <Select aria-label="Nature pour TEJ" value={operationOf(r.code, r.bp) ?? ""} onChange={(ev) => set("withholdingRates", v.withholdingRates.map((x, j) => (j === i ? { ...x, code: ev.target.value || null } : x)))}>
+                    <option value="">Nature TEJ à préciser</option>
+                    {tejOperationsAt(r.bp).map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+                  </Select>
                   <Button size="icon" variant="ghost" onClick={() => set("withholdingRates", v.withholdingRates.filter((_, j) => j !== i))} title="Retirer"><X size={14} /></Button>
                 </div>
               ))}

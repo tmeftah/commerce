@@ -1,7 +1,7 @@
 import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import {
-  agingBucket, AGING_BUCKETS, BP, formatAmount, INSTRUMENT_METHODS, NORMAL_DIRECTION, roundHalfUp, settlementState,
-  type AgingKey, type PartyKind, type PaymentDirection,
+  agingBucket, AGING_BUCKETS, BP, formatAmount, formatRate, INSTRUMENT_METHODS, NORMAL_DIRECTION, roundHalfUp, settlementState, tejOperation,
+  type AgingKey, type PartyKind, type PaymentDirection, type WithholdingRate,
 } from "@app/shared";
 import { users } from "../../core/schema";
 import { assertPostingDate, getSetting, nextSequence } from "../../core/services";
@@ -34,7 +34,7 @@ export interface PaymentSettings {
   prefixes: Record<PrefixKey, string>;
   /** Retenue à la source is proposed on supplier payments from this amount (TTC, millimes). */
   withholdingThreshold: number;
-  withholdingRates: { label: string; bp: number }[];
+  withholdingRates: WithholdingRate[];
   /** Whether the timbre fiscal counts in the base (and the threshold) of the retenue: companies differ. */
   withholdingOnStamp: boolean;
   /** What happens when a sales document takes a customer over their credit limit. */
@@ -48,10 +48,13 @@ export const DEFAULT_PAYMENT_SETTINGS: PaymentSettings = {
   prefixes: { customer_in: "RC", customer_out: "RBC", supplier_out: "RF", supplier_in: "RBF", deposit: "RB" },
   withholdingThreshold: 1_000_000,
   withholdingRates: [
-    { label: "Achats de biens et services", bp: 100 },
-    { label: "Honoraires (régime réel)", bp: 300 },
-    { label: "Honoraires, commissions, loyers", bp: 1000 },
-    { label: "Autres revenus", bp: 1500 },
+    { label: "Achats, société imposée à 20 %", bp: 100, code: "RS7_000002" },
+    { label: "Achats, cas général et personnes physiques", bp: 150, code: "RS7_000001" },
+    { label: "Achats, fournisseur imposé à 10 %", bp: 50, code: "RS7_000003" },
+    { label: "Honoraires, société ou régime réel", bp: 300, code: "RS2_000002" },
+    { label: "Honoraires hors régime réel, commissions", bp: 1000, code: "RS2_000001" },
+    { label: "Loyers", bp: 1000, code: "RS1_000002" },
+    { label: "Non-résidents", bp: 1500, code: "RS9_000001" },
   ],
   withholdingOnStamp: true,
   creditLimitMode: "warn",
@@ -239,12 +242,20 @@ export function computeWithholding(base: number, bp: number) {
   return bp > 0 ? roundHalfUp((base * bp) / BP) : 0;
 }
 
+/** The TEJ operation says what the rate is for: one that has another rate would declare something false. */
+export function assertOperation(code: string | null | undefined, bp: number): string | null {
+  if (!code) return null;
+  if (tejOperation(code)?.bp !== bp) throw validationError({ withholdingCode: `Cette nature de paiement n'a pas un taux de ${formatRate(bp)}.` });
+  return code;
+}
+
 export function writePayment(tx: Tx, input: PaymentInput, userId: number | null): number {
   const { partyKind: kind, direction, partyId } = input;
   assertParty(tx, kind, partyId);
   const normal = direction === NORMAL_DIRECTION[kind];
   const withholding = normal ? computeWithholding(input.withholdingBase, input.withholdingBp) : 0;
   if (normal && input.withholdingBp > 0 && input.withholdingBase <= 0) throw validationError({ withholdingBase: "Base de la retenue requise." });
+  const withholdingCode = withholding && kind === "supplier" ? assertOperation(input.withholdingCode, input.withholdingBp) : null;
   if (input.amount + withholding <= 0) throw validationError({ amount: "Montant requis." });
   const instrument = INSTRUMENT_METHODS.includes(input.method);
   if (instrument && !input.instrumentNumber) throw validationError({ instrumentNumber: "Numéro requis." });
@@ -259,7 +270,7 @@ export function writePayment(tx: Tx, input: PaymentInput, userId: number | null)
       partyKind: kind, direction, number: nextNumber(tx, `${kind}_${direction}` as PrefixKey, input.date),
       customerId: kind === "customer" ? partyId : null, supplierId: kind === "supplier" ? partyId : null,
       date: input.date, method: input.method, amount: input.amount,
-      withholdingBase: withholding ? input.withholdingBase : 0, withholdingBp: withholding ? input.withholdingBp : 0, withholding, withholdingRef: withholding ? input.withholdingRef : null,
+      withholdingBase: withholding ? input.withholdingBase : 0, withholdingBp: withholding ? input.withholdingBp : 0, withholding, withholdingRef: withholding ? input.withholdingRef : null, withholdingCode,
       instrumentNumber: input.method === "cash" ? null : input.instrumentNumber, bank: input.bank, drawer: instrument ? input.drawer : null,
       dueDate: instrument ? input.dueDate ?? input.date : null,
       instrumentStatus: instrument ? "pending" : "paid", paidAt: instrument ? null : input.date,
@@ -474,7 +485,7 @@ export function partySummary(tx: Tx, kind: PartyKind, partyId: number) {
 }
 
 /** Value (TTC) of goods delivered to a customer and not invoiced yet. */
-function unbilledDeliveries(tx: Tx, customerId: number): number {
+export function unbilledDeliveries(tx: Tx, customerId: number): number {
   const lines = tx.all<{ id: number; quantity: number; total: number }>(sql`
     select l.id, l.quantity, l.total from sales_document_lines l join sales_documents d on d.id = l.document_id
     where d.customer_id = ${customerId} and d.type = 'delivery' and d.status = 'validated' and l.quantity > 0 and l.total > 0

@@ -16,6 +16,7 @@ import { enrichRows, runHook, type SalesDocumentEvent } from "../hooks";
 import { assertNoBlock, listSome, previewIssues, zControlMode, type Issue } from "../issues";
 import type { ApiModule, AppEnv, AuthUser, PermissionDef } from "../types";
 import { customers, salesDocumentLines, salesDocuments } from "./schema";
+import { salesRadar } from "./radar";
 import { seedSales, seedSalesDemo } from "./seed";
 import { checkSalesRules, convertDocuments, linkDocument, DEFAULT_SALES_SETTINGS, loadDocument, rewriteInvoice, salesSettings, validateDocument, writeDocument } from "./service";
 import { convertInput, correctInput, customerInput, documentInput } from "./validation";
@@ -465,6 +466,8 @@ export const salesModule: ApiModule = {
       .get("/stats", (c) => c.json(stats(c.get("user")))),
   hooks: {
     "products.usage": (tx, variantIds) => tx.select({ n: count() }).from(salesDocumentLines).where(inArray(salesDocumentLines.variantId, variantIds)).get()!.n,
+    "radar.report": ({ user, today, settings }) =>
+      salesRadar({ invoices: canDoc(user, "invoice", "view"), deliveries: canDoc(user, "delivery", "view"), costs: can(user, "products.costs.view") }, today, settings),
   },
   search: (database, q, user) => {
     const hits = [];

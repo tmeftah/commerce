@@ -9,7 +9,7 @@ import { DataTable, type Column } from "@/components/data-table";
 import { LoadError, loadFailed } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
 import { Badge, EmptyState, PageHeader, Tabs } from "@/components/ui/misc";
-import { capital, useJournal, type JournalKind, type JournalRow, type WithholdingRow } from "./api";
+import { capital, useJournal, useMayOpen, type JournalKind, type JournalRow, type WithholdingRow } from "./api";
 
 const KINDS: { value: JournalKind; label: string }[] = [
   { value: "sales", label: "Ventes" },
@@ -61,6 +61,7 @@ const money = <T,>(key: string, header: string, of: (r: T) => number, width = "1
 
 function Documents({ kind, ...nav }: { kind: "sales" | "purchases" } & Nav) {
   const navigate = useNavigate();
+  const mayOpen = useMayOpen();
   const q = useJournal<JournalRow>(kind, nav.period);
   const rows = q.data?.items ?? [];
   const cols = useMemo(() => {
@@ -84,11 +85,12 @@ function Documents({ kind, ...nav }: { kind: "sales" | "purchases" } & Nav) {
     { key: "type", header: "Type", csv: (r) => (r.type === "invoice" ? "Facture" : "Avoir"), cell: () => null },
     ...(kind === "sales" ? [{ key: "att", header: "N° attestation", csv: (r: JournalRow) => (r.vatExempt ? r.exemptionRef : null), cell: () => null }] : []),
   ];
-  return <Journal q={q} rows={rows} cols={cols} extra={only} name={kind === "sales" ? "ventes" : "achats"} empty="Aucune facture validée ce mois-ci" onOpen={(r) => navigate(`/${kind}/${r.id}`)} {...nav} />;
+  return <Journal q={q} rows={rows} cols={cols} extra={only} name={kind === "sales" ? "ventes" : "achats"} empty="Aucune facture validée ce mois-ci" onOpen={mayOpen(`/${kind}/`) ? (r) => navigate(`/${kind}/${r.id}`) : undefined} {...nav} />;
 }
 
 function Withholdings({ kind, ...nav }: { kind: "withheld" | "suffered" } & Nav) {
   const navigate = useNavigate();
+  const mayOpen = useMayOpen();
   const q = useJournal<WithholdingRow>(kind, nav.period);
   const cols: Col<WithholdingRow>[] = [
     { key: "date", header: "Date", width: "92px", csv: (r) => formatDate(r.date), cell: (r) => <span className="tnum text-fg-muted">{formatDate(r.date)}</span> },
@@ -101,11 +103,11 @@ function Withholdings({ kind, ...nav }: { kind: "withheld" | "suffered" } & Nav)
     money("amount", "Retenue", (r) => r.amount, "120px"),
   ];
   const mf: Col<WithholdingRow> = { key: "mf", header: "Matricule fiscal", csv: (r) => r.matriculeFiscal, cell: () => null };
-  return <Journal q={q} rows={q.data?.items ?? []} cols={cols} extra={[mf]} name={kind === "withheld" ? "retenues-operees" : "retenues-subies"} empty="Aucune retenue ce mois-ci" onOpen={(r) => navigate(`/payments/${r.id}`)} {...nav} />;
+  return <Journal q={q} rows={q.data?.items ?? []} cols={cols} extra={[mf]} name={kind === "withheld" ? "retenues-operees" : "retenues-subies"} empty="Aucune retenue ce mois-ci" onOpen={mayOpen("/payments/") ? (r) => navigate(`/payments/${r.id}`) : undefined} {...nav} />;
 }
 
 function Journal<T extends { id: number }>({ q, rows, cols, extra, name, empty, onOpen, period, tabs, months }: {
-  q: ReturnType<typeof useJournal<T>>; rows: T[]; cols: Col<T>[]; /** Only in the file. */ extra: Col<T>[]; name: string; empty: string; onOpen: (r: T) => void;
+  q: ReturnType<typeof useJournal<T>>; rows: T[]; cols: Col<T>[]; /** Only in the file. */ extra: Col<T>[]; name: string; empty: string; onOpen?: (r: T) => void;
 } & Nav) {
   const [active, setActive] = useState(0);
   const total = (c: Col<T>) => rows.reduce((s, r) => s + c.sum!(r), 0);

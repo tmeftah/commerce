@@ -13,7 +13,7 @@ import { Button, Spinner } from "@/components/ui/button";
 import { Dialog, useConfirm } from "@/components/ui/dialog";
 import { AmountInput, Field, Input, Textarea } from "@/components/ui/input";
 import { Badge, Card, DescList, EmptyState, PageHeader } from "@/components/ui/misc";
-import { capital, DECLARATIONS, useDeclaration, type DeclarationView, type TaxCheck } from "./api";
+import { capital, DECLARATIONS, useDeclaration, useMayOpen, type DeclarationView, type TaxCheck } from "./api";
 import { DeclarationSheet, Information } from "./sheet";
 
 const isPeriod = (p: string) => /^20\d{2}-(0[1-9]|1[0-2])$/.test(p);
@@ -160,6 +160,7 @@ function Editor({ period }: { period: string }) {
 }
 
 function Checks({ checks }: { checks: TaxCheck[] }) {
+  const mayOpen = useMayOpen();
   return (
     <Card title="Contrôles avant dépôt" bodyClassName="p-0">
       {!checks.length && <p className="p-4 text-[12.5px] text-fg-muted">Rien à signaler.</p>}
@@ -169,7 +170,9 @@ function Checks({ checks }: { checks: TaxCheck[] }) {
           <div className="min-w-0 text-[12.5px]">
             <div className="font-medium">{c.title}</div>
             <div className="mt-0.5 text-[12px] text-fg-muted">{c.detail}</div>
-            {c.items.map((i) => <Link key={i.url + i.label} to={i.url} className="mt-1 block truncate text-[12px] underline decoration-border-strong underline-offset-2 hover:decoration-fg">{i.label}</Link>)}
+            {c.items.map((i) => (mayOpen(i.url)
+              ? <Link key={i.url + i.label} to={i.url} className="mt-1 block truncate text-[12px] underline decoration-border-strong underline-offset-2 hover:decoration-fg">{i.label}</Link>
+              : <div key={i.url + i.label} className="mt-1 truncate text-[12px] text-fg-muted">{i.label}</div>))}
           </div>
         </div>
       ))}

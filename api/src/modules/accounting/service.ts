@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import {
-  computeDeclaration, declarationDrift, DEFAULT_TAX_SETTINGS, emptyInputs, formatAmount, latePenalty, monthlyDeadline, periodEnd, periodLabel, shiftPeriod,
+  computeDeclaration, declarationDrift, DEFAULT_TAX_SETTINGS, emptyInputs, formatAmount, latePenalty, monthlyDeadline, NO_WITHHOLDING, periodEnd, periodLabel, shiftPeriod,
   type Declaration, type DeclarationInputs, type MonthFigures, type TaxGroup, type TaxSettings, type VatLine,
 } from "@app/shared";
 import { getSetting } from "../../core/services";
@@ -49,6 +49,8 @@ export interface WithholdingRow {
   matriculeFiscal: string | null;
   documents: string | null;
   certificate: string | null;
+  /** TEJ operation, when it was chosen. */
+  code: string | null;
   rateBp: number;
   base: number;
   amount: number;
@@ -88,7 +90,7 @@ export const withholdings = (kind: "customer" | "supplier", from: string, to: st
        (select group_concat(coalesce(sd.number, pd.supplier_reference, pd.number), ', ') from payment_allocations a
           left join sales_documents sd on a.module = 'sales' and sd.id = a.document_id
           left join purchase_documents pd on a.module = 'purchases' and pd.id = a.document_id where a.payment_id = p.id) as documents,
-       p.withholding_bp as rateBp, p.withholding_base as base, p.withholding as amount
+       p.withholding_code as code, p.withholding_bp as rateBp, p.withholding_base as base, p.withholding as amount
      from payments p left join customers c on c.id = p.customer_id left join suppliers s on s.id = p.supplier_id
      where p.party_kind = ? and p.withholding > 0 and p.status = 'validated' and p.instrument_status <> 'rejected' and p.date between ? and ?
      order by p.date, p.id`, kind, from, to);
@@ -210,15 +212,15 @@ export function taxChecks(period: string, f: MonthFigures, inputs: DeclarationIn
   const noCertificate = sales.filter((r) => r.type === "invoice" && r.vatExempt && !r.exemptionRef);
   if (noCertificate.length) add("warn", plural(noCertificate.length, "vente sans TVA sans n° d'attestation", "ventes sans TVA sans n° d'attestation"), "Une vente en suspension ou en exonération se justifie par l'attestation du client.", noCertificate.map((r) => ({ label: `${r.number} · ${r.partyName}`, url: `/sales/${r.id}` })));
 
-  const out = raw().all<{ id: number; number: string; name: string; amount: number; method: string; withholding: number; largest: number }>(
-    `select p.id, p.number, s.name, p.amount, p.method, p.withholding,
+  const out = raw().all<{ id: number; number: string; name: string; amount: number; method: string; withholding: number; usual: string | null; largest: number }>(
+    `select p.id, p.number, s.name, p.amount, p.method, p.withholding, s.withholding_code as usual,
        (select coalesce(max(d.total), 0) from payment_allocations a join purchase_documents d on d.id = a.document_id where a.payment_id = p.id and a.module = 'purchases') as largest from payments p join suppliers s on s.id = p.supplier_id
      where p.party_kind = 'supplier' and p.direction = 'out' and p.status = 'validated' and p.instrument_status <> 'rejected' and p.date between ? and ? order by p.date, p.id`, from, to);
   const link = (p: { id: number; number: string; name: string; amount: number }) => ({ label: `${p.number} · ${p.name} · ${formatAmount(p.amount)}`, url: `/payments/${p.id}` });
   const threshold = paymentSettings(tx).withholdingThreshold;
   // the threshold is reached by the payment or by the invoice it pays, even in small instalments
-  const bare = out.filter((p) => !p.withholding && Math.max(p.amount, p.largest) >= threshold);
-  if (bare.length) add("warn", plural(bare.length, "règlement fournisseur sans retenue à la source", "règlements fournisseurs sans retenue à la source"), `La retenue s'applique dès que la facture ou le règlement atteint ${formatAmount(threshold)} DT (sauf eau, électricité, téléphone, assurance, leasing…). Une retenue oubliée reste due par vous, avec une pénalité du même montant.`, bare.map(link));
+  const bare = out.filter((p) => !p.withholding && p.usual !== NO_WITHHOLDING && Math.max(p.amount, p.largest) >= threshold);
+  if (bare.length) add("warn", plural(bare.length, "règlement fournisseur sans retenue à la source", "règlements fournisseurs sans retenue à la source"), `La retenue s'applique dès que la facture ou le règlement atteint ${formatAmount(threshold)} DT (sauf eau, électricité, téléphone, assurance, leasing… : indiquez-le alors dans la fiche du fournisseur). Une retenue oubliée reste due par vous, avec une pénalité du même montant.`, bare.map(link));
   const cashOut = out.filter((p) => p.method === "cash" && p.amount >= s.cashThreshold);
   if (cashOut.length) add("warn", plural(cashOut.length, "fournisseur payé en espèces au-dessus du seuil", "fournisseurs payés en espèces au-dessus du seuil"), `Un achat réglé en espèces à partir de ${formatAmount(s.cashThreshold)} DT expose à une amende de 20 % du montant (2 000 DT au moins).`, cashOut.map(link));
   const cashIn = raw().all<{ id: number; number: string; name: string; amount: number }>(

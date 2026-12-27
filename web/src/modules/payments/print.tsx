@@ -1,7 +1,7 @@
 import { useEffect, type ReactNode } from "react";
 import { useParams, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import { amountToWords, formatAmount, formatRate, PAYMENT_LABELS, PAYMENT_METHOD_LABELS, type PaymentMethod } from "@app/shared";
+import { amountToWords, formatAmount, formatRate, operationOf, PAYMENT_LABELS, PAYMENT_METHOD_LABELS, tejOperation, type PaymentMethod } from "@app/shared";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { formatDate } from "@/lib/utils";
@@ -88,7 +88,7 @@ export function PrintPayment() {
   const c = me?.company ?? {};
 
   if (certificate) {
-    const rate = settings.data.withholdingRates.find((r) => r.bp === p.withholdingBp);
+    const nature = tejOperation(operationOf(p.withholdingCode, p.withholdingBp))?.label ?? settings.data.withholdingRates.find((r) => r.bp === p.withholdingBp && !r.code)?.label;
     return (
       <Sheet title="Certificat de retenue à la source" number={p.withholdingRef ?? p.number} date={p.date}>
         <div className="mt-6 grid grid-cols-2 gap-4">
@@ -108,7 +108,7 @@ export function PrintPayment() {
           <tbody>
             <tr>
               <td className="border border-neutral-300 px-2 py-2">
-                {rate?.label ?? "Retenue à la source"}
+                {nature ?? "Retenue à la source"}
                 {p.allocations.length > 0 && <div className="text-[9px] text-neutral-600">Factures : {p.allocations.map((a) => a.number).join(", ")}</div>}
               </td>
               <td className="border border-neutral-300 px-2 py-2 text-right tnum">{formatAmount(p.withholdingBase)}</td>

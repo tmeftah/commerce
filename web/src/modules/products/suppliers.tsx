@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useNavigate, useParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Truck } from "lucide-react";
+import { formatRate, NO_WITHHOLDING, TEJ_OPERATIONS, tejMatricule } from "@app/shared";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useForm, useSave } from "@/lib/form";
@@ -12,7 +13,7 @@ import { usePartyMenu } from "@/components/party-menu";
 import { ListPage, useServerList } from "@/components/list-page";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { Checkbox, Field, Input, IntInput, Textarea } from "@/components/ui/input";
+import { Checkbox, Field, Input, inputClass, IntInput, Select, Textarea } from "@/components/ui/input";
 import { Badge } from "@/components/ui/misc";
 
 interface Row {
@@ -61,8 +62,41 @@ export function SuppliersPage() {
 }
 
 const empty = {
-  code: "", name: "", matriculeFiscal: "", contactName: "", phone: "", email: "", address: "", city: "", paymentTermsDays: 0, notes: "", isActive: true,
+  code: "", name: "", matriculeFiscal: "", contactName: "", phone: "", email: "", address: "", city: "", withholdingCode: "", taxCategory: "", cin: "", birthDate: "", paymentTermsDays: 0, notes: "", isActive: true,
 };
+
+export interface SupplierFiscal { matriculeFiscal: string; withholdingCode: string; taxCategory: string; cin: string; birthDate: string }
+
+/** What the tax office wants to know of a supplier, besides their contact details. Also used from the TEJ screen. */
+export function SupplierFiscalFields({ values: v, set, errors }: { values: SupplierFiscal; set: (key: keyof SupplierFiscal, value: string) => void; errors: Record<string, string> }) {
+  const mf = tejMatricule(v.matriculeFiscal);
+  return (
+    <>
+      <Field label="Retenue à la source habituelle" error={errors.withholdingCode} className="col-span-2" hint="Proposée sur ses règlements. E-mail, téléphone et adresse sont obligatoires sur TEJ.">
+        <Select value={v.withholdingCode} onChange={(e) => set("withholdingCode", e.target.value)}>
+          <option value="">Non précisée</option>
+          {TEJ_OPERATIONS.map((o) => <option key={o.id} value={o.id}>{formatRate(o.bp)} — {o.label}</option>)}
+          <option value={NO_WITHHOLDING}>Aucune (eau, électricité, téléphone, assurance, leasing…)</option>
+        </Select>
+      </Field>
+      {mf && !mf.category && (
+        <Field label="Personne" error={errors.taxCategory} hint="Ce matricule ne le dit pas." className="col-span-2">
+          <Select value={v.taxCategory} onChange={(e) => set("taxCategory", e.target.value)}>
+            <option value="">À préciser</option>
+            <option value="PM">Morale (société)</option>
+            <option value="PP">Physique</option>
+          </Select>
+        </Field>
+      )}
+      {(!v.matriculeFiscal || v.cin) && (
+        <>
+          <Field label="CIN (personne sans matricule)" error={errors.cin}><Input className="font-mono" value={v.cin} onChange={(e) => set("cin", e.target.value)} invalid={!!errors.cin} /></Field>
+          <Field label="Date de naissance" error={errors.birthDate}><input type="date" className={inputClass} value={v.birthDate} onChange={(e) => set("birthDate", e.target.value)} /></Field>
+        </>
+      )}
+    </>
+  );
+}
 
 /** Also opened over a document, to create the supplier it is for: `initialName` and `onSaved`. */
 export function SupplierDialog({ id, onClose, readOnly, initialName = "", onSaved }: {
@@ -90,7 +124,7 @@ export function SupplierDialog({ id, onClose, readOnly, initialName = "", onSave
   }, [next.data]);
   const save = useSave((b: typeof empty) => (id ? api.put<{ id: number }>(`/products/suppliers/${id}`, b) : api.post<{ id: number }>("/products/suppliers", b)), {
     form,
-    invalidate: [["/products/suppliers"], ["/products/options"], ["/purchases/suppliers"], ["/payments/parties"]],
+    invalidate: [["/products/suppliers"], ["/accounting/tej"], ["/products/options"], ["/purchases/suppliers"], ["/payments/parties"]],
     success: "Fournisseur enregistré",
     onSuccess: (saved) => (onSaved ? onSaved(saved) : onClose()),
   });
@@ -134,6 +168,7 @@ export function SupplierDialog({ id, onClose, readOnly, initialName = "", onSave
         <Field label="Délai de paiement" error={errors.paymentTermsDays}>
           <IntInput value={v.paymentTermsDays} onValue={(n) => set("paymentTermsDays", n ?? 0)} suffix="jours" />
         </Field>
+        <SupplierFiscalFields values={v} set={(k, x) => set(k, x)} errors={errors} />
         <Field label="Notes" className="col-span-2">
           <Textarea value={v.notes ?? ""} onChange={(e) => set("notes", e.target.value)} rows={2} />
         </Field>

@@ -1,3 +1,5 @@
+import { saveBlob } from "./csv";
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -50,7 +52,20 @@ async function request<T>(method: string, path: string, body?: unknown, query?: 
   return data as T;
 }
 
+/** A file made by the server, saved under the name the server gives it. */
+async function downloadFile(path: string, query?: Query): Promise<void> {
+  const res = await fetch(url(path, query), { credentials: "same-origin" });
+  if (res.status === 401) onUnauthorized();
+  if (!res.ok) {
+    const e = (await res.json().catch(() => null))?.error ?? {};
+    throw new ApiError(res.status, e.code ?? "error", e.message ?? `Erreur ${res.status}`, e.fields ?? {});
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? "fichier";
+  saveBlob(name, await res.blob());
+}
+
 export const api = {
+  download: downloadFile,
   get: <T>(path: string, query?: Query) => request<T>("GET", path, undefined, query),
   post: <T>(path: string, body: unknown = {}) => request<T>("POST", path, body),
   put: <T>(path: string, body: unknown) => request<T>("PUT", path, body),

@@ -1,15 +1,21 @@
 import { and, eq, gt } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
-import { FILERS, formatAmount, periodEnd, periodLabel, type Filer } from "@app/shared";
-import { requirePerm } from "../../core/auth";
+import { buildTejXml, FILERS, formatAmount, periodEnd, periodLabel, tejFileName, type Filer } from "@app/shared";
+import { can, requirePerm } from "../../core/auth";
 import { assertFresh, audit, closingSettings, nextVersion, setSetting } from "../../core/services";
-import { db } from "../../db/client";
+import { db, type Tx } from "../../db/client";
 import { AppError, conflict, notFound, validationError } from "../../lib/errors";
-import { body, localToday, zDate, zInt, zOptStr, zStr } from "../../lib/http";
+import { body, idParam, localToday, zDate, zInt, zOptStr, zStr } from "../../lib/http";
+import { buildXlsx } from "../../lib/xlsx";
+import { supplierFiscalFields, supplierSearch } from "../products/module";
+import { suppliers } from "../products/schema";
 import type { ApiModule, AppEnv } from "../types";
-import { taxDeclarations } from "./schema";
+import { buildDossier, dossierLabel, dossierName, dossierPreview, periodsBetween } from "./dossier";
+import { accountingRadar } from "./radar";
+import { taxDeclarations, tejFiles } from "./schema";
 import { blockers, declarationRow, journal, loadDeclaration, taxSettings, withholdings, yearOverview } from "./service";
+import { tejFile, tejFilesOf, tejMonth } from "./tej";
 
 const AC = {
   view: "accounting.declaration.view",
@@ -17,8 +23,12 @@ const AC = {
   file: "accounting.declaration.file",
   reopen: "accounting.declaration.reopen",
   settings: "accounting.settings.manage",
+  tej: "accounting.tej.file",
+  suppliers: "accounting.suppliers.fiscal",
+  dossier: "accounting.dossier.export",
 };
 const ENTITY = "accounting.declaration";
+const TEJ_ENTITY = "accounting.tej";
 
 const baseAndVat = z.object({ base: zInt(), vat: zInt() });
 const inputsSchema = z.object({
@@ -141,6 +151,103 @@ const declarations = new Hono<AppEnv>()
     return c.json(loadDeclaration(period));
   });
 
+/** Certificates of the retenues à la source, for the TEJ platform. The user uploads the files there. */
+const tej = new Hono<AppEnv>()
+  .get("/files/:id", requirePerm(AC.view), (c) => {
+    const f = tejFile(idParam(c));
+    return c.json({ id: f.id, name: f.name, content: f.content });
+  })
+  .post("/files/:id/accept", requirePerm(AC.tej), async (c) => {
+    const id = idParam(c);
+    const input = await body(c, z.object({ acceptedOn: zDate, reference: zOptStr(100) }));
+    if (input.acceptedOn > localToday()) throw validationError({ acceptedOn: "La date de dépôt ne peut pas être dans le futur." });
+    const period = db.transaction((tx) => {
+      const f = tejFile(id, tx);
+      if (f.status === "accepted") throw conflict("Ce fichier est déjà marqué comme déposé.");
+      tx.update(tejFiles).set({ status: "accepted", ...input }).where(eq(tejFiles.id, id)).run();
+      audit(c.get("user"), "accept", TEJ_ENTITY, id, `Fichier TEJ ${f.name} déposé`, input, tx);
+      return f.period;
+    });
+    return c.json(tejMonth(period));
+  })
+  /** Refused by TEJ, or never sent. Only the latest: the later ones are built on it. */
+  .post("/files/:id/discard", requirePerm(AC.tej), (c) => {
+    const id = idParam(c);
+    const period = db.transaction((tx) => {
+      const f = tejFile(id, tx);
+      if (tejFilesOf(f.period, tx).at(-1)!.id !== id) throw conflict("Un fichier plus récent existe pour ce mois : retirez-le d'abord.");
+      tx.delete(tejFiles).where(eq(tejFiles.id, id)).run();
+      audit(c.get("user"), "discard", TEJ_ENTITY, id, `Fichier TEJ ${f.name} retiré`, { status: f.status, acceptedOn: f.acceptedOn, reference: f.reference, content: f.content }, tx);
+      return f.period;
+    });
+    return c.json(tejMonth(period));
+  })
+  .get("/:period", requirePerm(AC.view), (c) => c.json(tejMonth(periodParam(c.req.param("period")))))
+  .post("/:period/prepare", requirePerm(AC.tej), async (c) => {
+    const period = periodParam(c.req.param("period"));
+    const { version } = await body(c, z.object({ version: z.string() }));
+    db.transaction((tx) => {
+      const m = tejMonth(period, tx);
+      if (m.pending) throw conflict("Un fichier est déjà prêt pour ce mois : marquez-le comme déposé, ou retirez-le.");
+      if (!m.declarant) throw conflict(m.declarantIssue!);
+      if (!m.next) throw conflict("Il n'y a rien à envoyer pour ce mois.");
+      if (m.next.version !== version) throw new AppError(409, "stale", "Des règlements ont changé depuis l'affichage. Vérifiez la liste avant de préparer le fichier.");
+      const { act, changes } = m.next;
+      const name = tejFileName(m.declarant, period, act);
+      const content = buildTejXml(m.declarant, period, act, changes);
+      const { id } = tx.insert(tejFiles).values({ period, act, name, content, changes, createdBy: c.get("user").id }).returning({ id: tejFiles.id }).get();
+      audit(c.get("user"), "create", TEJ_ENTITY, id, `Fichier TEJ ${name} préparé`, { add: changes.add.map((x) => x.ref), modify: changes.modify.map((x) => x.ref), cancel: changes.cancel }, tx);
+    });
+    return c.json(tejMonth(period), 201);
+  });
+
+/** Completing a supplier for the tax office, for someone who does not manage suppliers. */
+const fiscalSchema = z.object(supplierFiscalFields);
+const FISCAL = {
+  id: suppliers.id, code: suppliers.code, name: suppliers.name, contactName: suppliers.contactName, matriculeFiscal: suppliers.matriculeFiscal, phone: suppliers.phone, email: suppliers.email,
+  address: suppliers.address, city: suppliers.city, withholdingCode: suppliers.withholdingCode, taxCategory: suppliers.taxCategory, cin: suppliers.cin, birthDate: suppliers.birthDate,
+};
+function fiscalSupplier(id: number, tx: Tx = db) {
+  const s = tx.select(FISCAL).from(suppliers).where(eq(suppliers.id, id)).get();
+  if (!s) throw notFound("Fournisseur introuvable.");
+  return s;
+}
+const fiscal = new Hono<AppEnv>()
+  .get("/:id/fiscal", requirePerm(AC.suppliers), (c) => c.json(fiscalSupplier(idParam(c))))
+  .put("/:id/fiscal", requirePerm(AC.suppliers), async (c) => {
+    const id = idParam(c);
+    const input = await body(c, fiscalSchema);
+    db.transaction((tx) => {
+      const before = fiscalSupplier(id, tx);
+      tx.update(suppliers).set({ ...input, search: supplierSearch({ ...before, ...input }) }).where(eq(suppliers.id, id)).run();
+      const changed = (Object.keys(input) as (keyof typeof input)[]).filter((k) => before[k] !== input[k]);
+      audit(c.get("user"), "update", "products.supplier", id, `${before.code} · ${before.name} : identité fiscale`, Object.fromEntries(changed.map((k) => [k, { before: before[k], after: input[k] }])), tx);
+    });
+    return c.json(fiscalSupplier(id));
+  });
+
+const MAX_MONTHS = 12;
+/** Months of the dossier, both included. */
+function rangeQuery(q: Record<string, string | undefined>): [string, string] {
+  const [from, to] = [periodParam(q.from), periodParam(q.to)];
+  if (from > to) throw validationError({ to: "La fin est avant le début." });
+  if (periodsBetween(from, to).length > MAX_MONTHS) throw validationError({ to: `${MAX_MONTHS} mois au plus.` });
+  return [from, to];
+}
+/** The figures of some months in one workbook, for the accountant who prepares or checks the taxes. */
+const dossier = new Hono<AppEnv>()
+  .get("/", requirePerm(AC.dossier), (c) => c.json(dossierPreview(...rangeQuery(c.req.query()))))
+  .get("/file", requirePerm(AC.dossier), (c) => {
+    const [from, to] = rangeQuery(c.req.query());
+    const data = buildXlsx(buildDossier(from, to).sheets);
+    audit(c.get("user"), "export", "accounting.dossier", null, `Dossier fiscal ${dossierLabel(from, to)}`, { from, to });
+    return c.body(data, 200, {
+      "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "Content-Disposition": `attachment; filename="${dossierName(from, to)}"`,
+      "Cache-Control": "no-store",
+    });
+  });
+
 export const accountingModule: ApiModule = {
   id: "accounting",
   name: "Comptabilité",
@@ -150,12 +257,18 @@ export const accountingModule: ApiModule = {
     { key: AC.view, label: "Voir les déclarations et les journaux (ventes, achats, retenues)", group: "Déclarations" },
     { key: AC.edit, label: "Compléter une déclaration (salaires, importations…)", group: "Déclarations" },
     { key: AC.file, label: "Marquer une déclaration comme déposée (clôture le mois)", group: "Déclarations" },
+    { key: AC.tej, label: "Préparer et suivre le fichier TEJ des retenues", group: "Déclarations" },
+    { key: AC.suppliers, label: "Compléter l'identité fiscale des fournisseurs (matricule, coordonnées, retenue)", group: "Déclarations" },
+    { key: AC.dossier, label: "Télécharger le dossier fiscal (Excel) pour l'expert-comptable", group: "Déclarations" },
     { key: AC.settings, label: "Paramètres fiscaux (échéance, taux)", group: "Déclarations" },
     { key: AC.reopen, label: "Rouvrir une déclaration déposée (rouvre le mois)", group: "Réservé à l'administrateur" },
   ],
   routes: () =>
     new Hono<AppEnv>()
       .route("/declarations", declarations)
+      .route("/tej", tej)
+      .route("/dossier", dossier)
+      .route("/suppliers", fiscal)
       .get("/journal/:kind", requirePerm(AC.view), (c) => {
         const period = periodParam(c.req.query("period"));
         const [from, to] = [`${period}-01`, periodEnd(period)];
@@ -172,4 +285,7 @@ export const accountingModule: ApiModule = {
         audit(c.get("user"), "update", "accounting.settings", null, "Paramètres fiscaux", { before, after: input });
         return c.json(taxSettings());
       }),
+  hooks: {
+    "radar.report": ({ user, today, settings }) => (can(user, AC.view) ? accountingRadar(today, settings) : { signals: [] }),
+  },
 };

@@ -1,6 +1,6 @@
 // Cross-module extension points. A module emits a hook; any enabled module may handle it,
 // so modules never import each other's internals (e.g. sales doesn't know about stock).
-import type { DocumentType, PurchaseType } from "@app/shared";
+import type { DocumentType, PurchaseType, RadarPart, RadarSettings } from "@app/shared";
 import type { Tx } from "../db/client";
 import type { Issue } from "./issues";
 import { enabledModules } from "./state";
@@ -67,6 +67,11 @@ export interface HookMap {
   "products.costs": (tx: Tx, variantIds: number[]) => Map<number, number>;
   /** How many documents / operations use any of these variants (they can then only be archived). */
   "products.usage": (tx: Tx, variantIds: number[]) => number;
+  /**
+   * What the module reports on the radar. It must keep to what `user` may see: having the radar does
+   * not open anything else. Report a check that finds nothing too, as "ok".
+   */
+  "radar.report": (ctx: { user: AuthUser; today: string; settings: RadarSettings }) => RadarPart;
 }
 
 export type HookHandlers = { [K in keyof HookMap]?: HookMap[K] };

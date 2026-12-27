@@ -10,6 +10,7 @@ import { LoadError, loadFailed } from "@/components/load-error";
 import { Card, EmptyState, PageHeader } from "@/components/ui/misc";
 import { Kbd } from "@/components/ui/kbd";
 import { TYPE_SLUGS } from "../sales/api";
+import { RadarStrip } from "./radar";
 
 interface Stats {
   month?: { net: number; total: number; n: number };
@@ -32,6 +33,7 @@ export function Dashboard() {
       <PageHeader title={`${hour < 18 ? "Bonjour" : "Bonsoir"}, ${me?.user.name.split(" ")[0]}`} subtitle={new Intl.DateTimeFormat("fr-FR", { dateStyle: "full" }).format(new Date())} />
       <div className="min-h-0 flex-1 overflow-auto px-6 py-5">
         <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
+          <RadarStrip />
           {loadFailed(stats) && <LoadError query={stats} />}
           {s?.month && (
             <div className="grid grid-cols-3 gap-4">

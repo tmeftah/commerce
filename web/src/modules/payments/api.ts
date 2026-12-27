@@ -1,5 +1,5 @@
 import { useQuery, type QueryClient } from "@tanstack/react-query";
-import type { AgingKey, InstrumentStatus, PartyKind, PaymentDirection, PaymentMethod, SettlementState } from "@app/shared";
+import type { AgingKey, InstrumentStatus, PartyKind, PaymentDirection, PaymentMethod, SettlementState, WithholdingRate } from "@app/shared";
 import { api } from "@/lib/api";
 
 /** URL segment per party kind. */
@@ -16,7 +16,7 @@ export interface PaymentSettings {
   numberFormat: string;
   prefixes: Record<"customer_in" | "customer_out" | "supplier_out" | "supplier_in" | "deposit", string>;
   withholdingThreshold: number;
-  withholdingRates: { label: string; bp: number }[];
+  withholdingRates: WithholdingRate[];
   withholdingOnStamp: boolean;
   creditLimitMode: "off" | "warn" | "block";
   banks: string[];
@@ -60,6 +60,7 @@ export interface Payment {
   withholdingBp: number;
   withholding: number;
   withholdingRef: string | null;
+  withholdingCode: string | null;
   instrumentNumber: string | null;
   bank: string | null;
   drawer: string | null;

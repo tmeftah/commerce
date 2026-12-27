@@ -12,9 +12,10 @@ import { suppliers } from "../products/schema";
 import { customers } from "../sales/schema";
 import type { ApiModule, AppEnv, AuthUser } from "../types";
 import { paymentAllocations, paymentDeposits, payments } from "./schema";
+import { paymentsRadar } from "./radar";
 import { seedPaymentsDemo } from "./seed";
 import {
-  assertNotRefunded, refundLinkedSql, checkCreditLimit, DEFAULT_PAYMENT_SETTINGS, documentSettlement, imputeCreditNote, imputeOn, instrumentAction, listSettlements, loadPayment,
+  assertNotRefunded, assertOperation, refundLinkedSql, checkCreditLimit, DEFAULT_PAYMENT_SETTINGS, documentSettlement, imputeCreditNote, imputeOn, instrumentAction, listSettlements, loadPayment,
   assertUnsettled, MODULE_OF, onDocumentCancelled, openDocuments, partyBalances, partyStatement, partySummary, paymentSettings, setAllocations, targetType, writePayment,
   type DocModule,
 } from "./service";
@@ -199,12 +200,13 @@ const paymentRoutes = new Hono<AppEnv>()
     const p = loadPayment(idParam(c));
     if (!p) throw notFound("Règlement introuvable.");
     assertKind(user, p.partyKind, "edit");
-    const { withholdingRef } = await body(c, certificateInput);
+    const { withholdingRef, withholdingCode } = await body(c, certificateInput);
     if (p.status !== "validated") throw conflict("Ce règlement est annulé.");
     if (!p.withholding) throw conflict("Ce règlement n'a pas de retenue à la source.");
     db.transaction((tx) => {
-      tx.update(payments).set({ withholdingRef }).where(eq(payments.id, p.id)).run();
-      audit(user, "update", "payments.payment", p.id, `${payLabel(p)} : certificat de retenue`, { before: p.withholdingRef, after: withholdingRef }, tx);
+      const code = withholdingCode === undefined || p.partyKind === "customer" ? p.withholdingCode : assertOperation(withholdingCode, p.withholdingBp);
+      tx.update(payments).set({ withholdingRef, withholdingCode: code }).where(eq(payments.id, p.id)).run();
+      audit(user, "update", "payments.payment", p.id, `${payLabel(p)} : certificat de retenue`, { before: { number: p.withholdingRef, code: p.withholdingCode }, after: { number: withholdingRef, code } }, tx);
     });
     return c.json(loadPayment(p.id));
   })
@@ -269,7 +271,9 @@ export const paymentsModule: ApiModule = {
         // the sales editor shows the customer's balance and credit limit to whoever edits sales documents
         const salesEditor = kind === "customer" && DOCUMENT_TYPES.some((t) => can(user, `sales.${t}.edit`));
         if (!salesEditor) assertKind(user, kind, "view");
-        return c.json({ ...partySummary(db, kind, idParam(c)), creditLimitMode: paymentSettings().creditLimitMode });
+        const id = idParam(c);
+        const withholdingCode = kind === "supplier" ? db.select({ code: suppliers.withholdingCode }).from(suppliers).where(eq(suppliers.id, id)).get()?.code ?? null : null;
+        return c.json({ ...partySummary(db, kind, id), withholdingCode, creditLimitMode: paymentSettings().creditLimitMode });
       })
       /** Documents a new payment can settle. */
       .get("/open/:kind/:id", (c) => {
@@ -433,5 +437,6 @@ export const paymentsModule: ApiModule = {
     "purchases.document.cancelled": (tx, doc) => onDocumentCancelled(tx, "purchases", doc.id, doc.type),
     "sales.documents.list": (rows) => listSettlements("sales", rows),
     "purchases.documents.list": (rows) => listSettlements("purchases", rows),
+    "radar.report": ({ user, today, settings }) => paymentsRadar(viewableKinds(user), today, settings),
   },
 };

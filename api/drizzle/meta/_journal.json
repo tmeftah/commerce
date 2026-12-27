@@ -85,6 +85,13 @@
       "when": 1798409160509,
       "tag": "0011_accounting_init",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1798411752387,
+      "tag": "0012_fiscal_files",
+      "breakpoints": true
     }
   ]
 }

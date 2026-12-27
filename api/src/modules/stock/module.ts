@@ -11,6 +11,7 @@ import { body, idParam, pageQuery, paged, sentVersion } from "../../lib/http";
 import { products, units, variants } from "../products/schema";
 import type { ApiModule, AppEnv, AuthUser } from "../types";
 import { stockCosts, stockLevels, stockMovements, stockOperationLines, stockOperations, warehouses, MOVEMENT_KINDS, type MovementKind } from "./schema";
+import { stockRadar } from "./radar";
 import { seedStock, seedStockDemo } from "./seed";
 import {
   DEFAULT_STOCK_SETTINGS, defaultWarehouseId, loadOperation, OPERATION_LABELS, onPurchaseDocumentCancelled, onPurchaseDocumentValidated, repriceReceipts, onSalesDocumentCancelled, onSalesDocumentValidated,
@@ -368,6 +369,7 @@ export const stockModule: ApiModule = {
   seed: seedStock,
   seedDemo: seedStockDemo,
   hooks: {
+    "radar.report": ({ user }) => (can(user, SK.levels) ? stockRadar() : { signals: [] }),
     "sales.document.validated": (tx, doc, user, issues) => onSalesDocumentValidated(tx, doc, user, issues),
     "sales.document.cancelled": (tx, doc, user) => onSalesDocumentCancelled(tx, doc, user),
     "purchases.document.validated": (tx, doc, user, issues) => {
