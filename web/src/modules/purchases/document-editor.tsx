@@ -37,6 +37,7 @@ interface Header {
   supplierId: number | null;
   date: string;
   dueDate: string | null;
+  receivedOn: string | null;
   supplierReference: string;
   notes: string;
   internalNotes: string;
@@ -65,7 +66,7 @@ function Editor() {
 
   const doc = useQuery({ queryKey: ["/purchases/documents", id], queryFn: () => api.get<PurchaseDocument>(`/purchases/documents/${id}`), enabled: !!id });
   const type: PurchaseType | null = id ? doc.data?.type ?? null : purchaseTypeFromSlug(typeSlug);
-  const form = useForm<Header>({ supplierId: (!idParam && Number(params.get("supplierId"))) || null, date: todayISO(), dueDate: null, supplierReference: "", notes: "", internalNotes: "", applyStamp: true, lines: [], ext: {} });
+  const form = useForm<Header>({ supplierId: (!idParam && Number(params.get("supplierId"))) || null, date: todayISO(), dueDate: null, receivedOn: null, supplierReference: "", notes: "", internalNotes: "", applyStamp: true, lines: [], ext: {} });
   const { values: v, set, errors } = form;
   const loadedFor = useRef<string | null>(null);
   /** `updatedAt` of what is on screen: the server refuses to overwrite a more recent save. */
@@ -86,7 +87,7 @@ function Editor() {
     loadedFor.current = loadKey(d);
     version.current = d.updatedAt;
     form.reset({
-      supplierId: d.supplierId, date: d.date, dueDate: d.dueDate, supplierReference: d.supplierReference ?? "", notes: d.notes ?? "", internalNotes: d.internalNotes ?? "",
+      supplierId: d.supplierId, date: d.date, dueDate: d.dueDate, receivedOn: d.receivedOn, supplierReference: d.supplierReference ?? "", notes: d.notes ?? "", internalNotes: d.internalNotes ?? "",
       applyStamp: d.type !== "invoice" || d.stamp > 0, lines: d.lines.map((l) => ({ ...l, key: newKey() })), ext: d.ext ?? {},
     });
   };
@@ -114,7 +115,7 @@ function Editor() {
   /* ─────────── persistence ─────────── */
 
   const payload = () => ({
-    type, supplierId: v.supplierId, date: v.date, dueDate: v.dueDate, supplierReference: v.supplierReference || null,
+    type, supplierId: v.supplierId, date: v.date, dueDate: v.dueDate, receivedOn: v.receivedOn, supplierReference: v.supplierReference || null,
     notes: v.notes || null, internalNotes: v.internalNotes || null, applyStamp: v.applyStamp,
     lines: v.lines.map(({ key: _k, transformed: _t, id: _id, net: _n, ...l }) => l),
     ext: v.ext, updatedAt: id ?? created.current ? version.current : undefined,
@@ -421,6 +422,11 @@ function Editor() {
                 <Field label={flow?.supplierRefLabel ?? "Référence"} error={errors.supplierReference}>
                   <Input id="supplier-ref" className="font-mono" value={v.supplierReference} onChange={(e) => set("supplierReference", e.target.value)} invalid={!!errors.supplierReference} />
                 </Field>
+                {type === "invoice" && (
+                  <Field label="Date de réception" error={errors.receivedOn} hint={v.receivedOn ? "La TVA est déduite ce mois-là" : "Si elle est arrivée après sa date"}>
+                    <input type="date" className={inputClass} value={v.receivedOn ?? ""} onChange={(e) => set("receivedOn", e.target.value || null)} />
+                  </Field>
+                )}
                 {flow?.stamped ? (
                   <div className="flex items-end pb-1.5">
                     <Checkbox checked={v.applyStamp} onChange={(b) => set("applyStamp", b)} disabled={!editable} label={`Timbre fiscal (${formatAmount(DEFAULT_STAMP_MILLIMES)} DT)`} />

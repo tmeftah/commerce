@@ -22,6 +22,8 @@ export const purchaseInput = z.object({
   supplierId: zId,
   date: zDate,
   dueDate: zOptDate,
+  /** Invoices only: the day it arrived, when later than its date. */
+  receivedOn: zOptDate,
   supplierReference: zOptStr(100),
   notes: zOptStr(5000),
   internalNotes: zOptStr(5000),

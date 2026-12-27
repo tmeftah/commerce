@@ -380,6 +380,9 @@ Rules:
   - that supplier's price, discount and reference for each article (product-wide record, or
     the variant's own)
   - an order defaults to the supplier's minimum quantity
+- **Late invoices.** *Date de réception* on a supplier invoice moves its TVA to the month it arrived (journal,
+  declaration, dossier); empty means the invoice date. When the month of the invoice date is closed, the reception
+  date is required, and the goods the invoice brings in are recorded on that day.
 - **Supplier prices.** A validated receipt or invoice writes its price and discount back to the
   article's supplier record, and adds the supplier to the article if it wasn't one yet.
   *Paramètres → Achats* can turn this off.

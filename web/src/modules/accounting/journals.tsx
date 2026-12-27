@@ -70,7 +70,8 @@ function Documents({ kind, ...nav }: { kind: "sales" | "purchases" } & Nav) {
     const out: Col<JournalRow>[] = [
       { key: "date", header: "Date", width: "92px", csv: (r) => formatDate(r.date), cell: (r) => <span className="tnum text-fg-muted">{formatDate(r.date)}</span> },
       { key: "number", header: "N°", width: "130px", csv: (r) => r.number, cell: (r) => <span className="flex items-center gap-1.5 font-mono text-[12px]">{r.number}{r.type === "credit_note" && <Badge>Avoir</Badge>}</span> },
-      ...(kind === "purchases" ? [{ key: "ref", header: "N° fournisseur", width: "120px", csv: (r: JournalRow) => r.supplierReference, cell: (r: JournalRow) => mono(r.supplierReference) }] : []),
+      ...(kind === "purchases" ? [{ key: "ref", header: "N° fournisseur", width: "120px", csv: (r: JournalRow) => r.supplierReference, cell: (r: JournalRow) => mono(r.supplierReference) },
+        { key: "received", header: "Reçue le", width: "92px", csv: (r: JournalRow) => (r.receivedOn ? formatDate(r.receivedOn) : null), cell: (r: JournalRow) => <span className="tnum text-fg-muted">{r.receivedOn ? formatDate(r.receivedOn) : "—"}</span> }] : []),
       { key: "party", header: kind === "sales" ? "Client" : "Fournisseur", csv: (r) => r.partyName, cell: (r) => <div className="min-w-[130px] py-1 leading-tight"><div className="font-medium">{r.partyName}</div><div className="font-mono text-[11px] text-fg-subtle">{r.matriculeFiscal ?? "sans matricule fiscal"}</div></div> },
       ...rates.flatMap((bp): Col<JournalRow>[] => (bp
         ? [money(`b${bp}`, `HT ${formatRate(bp)}`, (r) => signed(r, group(r, bp)?.base ?? 0)), money(`t${bp}`, `TVA ${formatRate(bp)}`, (r) => signed(r, group(r, bp)?.amount ?? 0), "104px")]

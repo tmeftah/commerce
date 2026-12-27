@@ -52,6 +52,7 @@ export interface JournalRow {
   partyName: string;
   matriculeFiscal: string | null;
   supplierReference: string | null;
+  receivedOn: string | null;
   vatExempt: boolean;
   exemptionRef: string | null;
   taxGroups: TaxGroup[];

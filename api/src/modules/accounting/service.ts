@@ -16,6 +16,12 @@ export const taxSettings = (tx: Tx = db) => getSetting<TaxSettings>("accounting"
 
 /* ───────────────────────────── journals ───────────────────────────── */
 
+/**
+ * Day that decides the month of a purchase. An invoice is needed to deduct its TVA (art. 9-I-2 of the code):
+ * one that came late counts from the day it arrived.
+ */
+export const DEDUCTED_ON = "coalesce(d.received_on, d.date)";
+
 /** One validated invoice or credit note, as in the sales and purchase journals. Amounts are positive. */
 export interface JournalRow {
   id: number;
@@ -25,6 +31,8 @@ export interface JournalRow {
   partyId: number;
   partyName: string;
   matriculeFiscal: string | null;
+  /** Supplier invoices: the day it arrived, when typed. */
+  receivedOn: string | null;
   /** The supplier's own number. */
   supplierReference: string | null;
   /** Sold without TVA to an exempt customer. */
@@ -66,7 +74,7 @@ export function journal(kind: "sales" | "purchases", from: string, to: string): 
   const rows = kind === "sales"
     ? raw().all<RawJournal>(
         `select d.id, d.type, d.number, d.date, d.customer_id as partyId, coalesce(json_extract(d.customer_snapshot, '$.name'), c.name) as partyName,
-           coalesce(nullif(json_extract(d.customer_snapshot, '$.matriculeFiscal'), ''), nullif(c.matricule_fiscal, '')) as matriculeFiscal, null as supplierReference,
+           coalesce(nullif(json_extract(d.customer_snapshot, '$.matriculeFiscal'), ''), nullif(c.matricule_fiscal, '')) as matriculeFiscal, null as supplierReference, null as receivedOn,
            coalesce(json_extract(d.customer_snapshot, '$.vatExempt'), c.vat_exempt) as vatExempt,
            coalesce(nullif(json_extract(d.customer_snapshot, '$.exemptionRef'), ''), nullif(c.exemption_ref, '')) as exemptionRef, c.kind = 'company' as isCompany,
            d.tax_groups as taxGroups, d.net, d.fodec, d.tax, d.stamp, d.total,
@@ -75,10 +83,10 @@ export function journal(kind: "sales" | "purchases", from: string, to: string): 
          where d.type in ('invoice', 'credit_note') and d.status = 'validated' and d.date between ? and ? order by d.date, d.type desc, d.number`, from, to)
     : raw().all<RawJournal>(
         `select d.id, d.type, d.number, d.date, d.supplier_id as partyId, coalesce(json_extract(d.supplier_snapshot, '$.name'), s.name) as partyName,
-           coalesce(nullif(json_extract(d.supplier_snapshot, '$.matriculeFiscal'), ''), nullif(s.matricule_fiscal, '')) as matriculeFiscal, d.supplier_reference as supplierReference,
+           coalesce(nullif(json_extract(d.supplier_snapshot, '$.matriculeFiscal'), ''), nullif(s.matricule_fiscal, '')) as matriculeFiscal, d.supplier_reference as supplierReference, d.received_on as receivedOn,
            0 as vatExempt, null as exemptionRef, 1 as isCompany, d.tax_groups as taxGroups, d.net, d.fodec, d.tax, d.stamp, d.total, 0 as fodecBase
          from purchase_documents d join suppliers s on s.id = d.supplier_id
-         where d.type in ('invoice', 'credit_note') and d.status = 'validated' and d.date between ? and ? order by d.date, d.type desc, d.number`, from, to);
+         where d.type in ('invoice', 'credit_note') and d.status = 'validated' and ${DEDUCTED_ON} between ? and ? order by ${DEDUCTED_ON}, d.type desc, d.number`, from, to);
   return rows.map((r) => ({ ...r, taxGroups: JSON.parse(r.taxGroups) as TaxGroup[], vatExempt: !!r.vatExempt, isCompany: !!r.isCompany }));
 }
 
@@ -181,7 +189,7 @@ export function taxChecks(period: string, f: MonthFigures, inputs: DeclarationIn
     `select d.id, d.type, c.name, d.total, 'sales' as module from sales_documents d join customers c on c.id = d.customer_id
        where d.type in ('invoice', 'credit_note') and d.status = 'draft' and d.date between ? and ?
      union all select d.id, d.type, s.name, d.total, 'purchases' from purchase_documents d join suppliers s on s.id = d.supplier_id
-       where d.type in ('invoice', 'credit_note') and d.status = 'draft' and d.date between ? and ?`, from, to, from, to);
+       where d.type in ('invoice', 'credit_note') and d.status = 'draft' and ${DEDUCTED_ON} between ? and ?`, from, to, from, to);
   if (drafts.length) {
     add("warn", plural(drafts.length, "facture ou avoir en brouillon", "factures ou avoirs en brouillon"), "Ils ne sont pas comptés. Une fois le mois déclaré, ils ne pourront plus être validés à cette date.",
       drafts.map((d) => ({ label: `${d.name} · ${formatAmount(d.total)}`, url: `/${d.module}/${d.id}` })));

@@ -58,6 +58,7 @@ export function PrintPurchase() {
             <div className="mt-1 font-mono text-[12px]">{d.number ?? `BROUILLON #${d.id}`}</div>
             <div className="mt-1">Date : {formatDate(d.date)}</div>
             {flow.hasDueDate && d.dueDate && <div>{flow.dueDateLabel} : {formatDate(d.dueDate)}</div>}
+            {d.receivedOn && <div>Reçue le : {formatDate(d.receivedOn)}</div>}
             {d.supplierReference && <div>{flow.supplierRefLabel} : {d.supplierReference}</div>}
           </div>
         </div>

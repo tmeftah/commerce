@@ -29,7 +29,7 @@ function journalSheet(kind: "sales" | "purchases", rows: JournalRow[]): Sheet {
     name: sales ? "Ventes" : "Achats", filter: true,
     columns: [
       date(), { header: "Type", width: 9 }, { header: "N°", width: 16 },
-      ...(sales ? [] : [{ header: "N° du fournisseur", width: 18 }]),
+      ...(sales ? [] : [{ header: "N° du fournisseur", width: 18 }, date("Reçue le")]),
       { header: sales ? "Client" : "Fournisseur", width: 32 }, { header: "Matricule fiscal", width: 20 },
       ...(sales ? [{ header: "Régime", width: 16 }, { header: "N° d'attestation", width: 18 }] : []),
       money("HT"), money("FODEC"),
@@ -40,7 +40,7 @@ function journalSheet(kind: "sales" | "purchases", rows: JournalRow[]): Sheet {
       const sign = r.type === "credit_note" ? -1 : 1;
       const group = (bp: number, of: "base" | "amount") => sign * r.taxGroups.reduce((s, g) => s + (g.rateBp === bp ? g[of] : 0), 0) || null;
       return [
-        r.date, TYPES[r.type], r.number, ...(sales ? [] : [r.supplierReference]), r.partyName, r.matriculeFiscal,
+        r.date, TYPES[r.type], r.number, ...(sales ? [] : [r.supplierReference, r.receivedOn]), r.partyName, r.matriculeFiscal,
         ...(sales ? [r.vatExempt ? "Sans TVA" : "Taxé", r.vatExempt ? r.exemptionRef : null] : []),
         sign * r.net, sign * r.fodec || null, ...rates.flatMap((bp) => [group(bp, "base"), group(bp, "amount")]), group(0, "base"), sign * r.tax || null, sign * r.stamp || null, sign * r.total,
       ];

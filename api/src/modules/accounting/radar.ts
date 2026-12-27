@@ -3,7 +3,7 @@ import { formatAmount, periodEnd, periodLabel, shiftDate, shiftPeriod, upcomingO
 import { db } from "../../db/client";
 import { raw } from "../../db/raw";
 import { taxDeclarations } from "./schema";
-import { loadDeclaration, taxSettings } from "./service";
+import { DEDUCTED_ON, loadDeclaration, taxSettings } from "./service";
 import { tejMonth } from "./tej";
 
 /** Reported from the declaration and the TEJ file themselves. */
@@ -12,7 +12,7 @@ const REPORTED = ["monthly", "tej"];
 const active = (period: string) =>
   !!raw().get(
     `select 1 from sales_documents where type in ('invoice', 'credit_note') and status = 'validated' and date between ? and ?
-     union all select 1 from purchase_documents where type in ('invoice', 'credit_note') and status = 'validated' and date between ? and ?
+     union all select 1 from purchase_documents d where type in ('invoice', 'credit_note') and status = 'validated' and ${DEDUCTED_ON} between ? and ?
      union all select 1 from payments where withholding > 0 and status = 'validated' and date between ? and ? limit 1`, ...[1, 2, 3].flatMap(() => [`${period}-01`, periodEnd(period)]));
 
 /**

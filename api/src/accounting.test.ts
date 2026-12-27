@@ -1,6 +1,6 @@
 // The monthly tax declaration: figures against documents, manual entries, filing, closing, reopening.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { computeDeclaration, DEFAULT_TAX_SETTINGS, emptyInputs, latePenalty, monthlyDeadline, nextWorkingDay, shiftPeriod, type MonthFigures } from "@app/shared";
+import { computeDeclaration, DEFAULT_TAX_SETTINGS, emptyInputs, latePenalty, monthlyDeadline, nextWorkingDay, periodEnd, shiftPeriod, type MonthFigures } from "@app/shared";
 import { session, startApp, stopApp, type Client } from "./test-app";
 
 let admin: Client;
@@ -191,6 +191,51 @@ describe("filing", () => {
     const d = (await compta.get(`/accounting/declarations/${m2}`)).data;
     expect((await compta.post(`/accounting/declarations/${m2}/file`, { filedOn: today, reference: null, total: d.declaration.total, vatCredit: d.declaration.vat.credit })).status).toBe(200);
     expect((await compta.post(`/accounting/declarations/${m2}/reopen`, { reason: "x" })).status).toBe(403);
+  });
+});
+
+describe("supplier invoice that arrives late", () => {
+  let closing: any;
+  const vat = async (p: string) => (await decl(p)).figures.purchases.invoiced.reduce((s: number, g: any) => s + g.vat, 0);
+  const refs = async (p: string) => (await admin.get(`/accounting/journal/purchases?period=${p}`)).data.items.map((r: any) => r.supplierReference);
+  const draft = async (more: object) => (await admin.post("/purchases/documents", { type: "invoice", supplierId: supplier.id, lines: [line(1_000_000, 1900)], ...more }));
+  beforeAll(async () => { closing = (await admin.get("/core/settings/closing")).data; });
+  afterAll(async () => { await admin.put("/core/settings/closing", closing); });
+
+  it("has its TVA deducted in the month it arrives, not in that of its date", async () => {
+    await admin.put("/core/settings/closing", { ...closing, closedUntil: null });
+    const before = [await vat(m2), await vat(m1)];
+    await post("purchases", "invoice", `${m2}-28`, supplier.id, [line(1_000_000, 1900)], { supplierReference: "LATE-1", receivedOn: `${m1}-20` });
+    expect([await vat(m2), await vat(m1)]).toEqual([before[0], before[1] + 190_000]);
+    expect(await refs(m2)).not.toContain("LATE-1");
+    expect(await refs(m1)).toContain("LATE-1");
+  });
+
+  it("is accepted when only the month of its date is closed, and its goods enter the open month", async () => {
+    await admin.put("/core/settings/closing", { ...closing, closedUntil: periodEnd(m2) });
+    const p = await admin.post("/products/items", { sku: "LATE-SKU", name: "Article en retard", type: "stock", variants: [{ sku: "LATE-SKU" }] });
+    const variantId = p.data?.variants?.[0]?.id ?? null;
+    const d = await draft({ date: `${m2}-28`, supplierReference: "LATE-2", lines: [line(1_000_000, 1900, { variantId })] });
+    const refused = await admin.post(`/purchases/documents/${d.data.id}/validate`);
+    expect(refused.data.error.fields.receivedOn).toBeTruthy();
+    expect((await admin.put(`/purchases/documents/${d.data.id}`, { ...d.data, receivedOn: `${m1}-20` })).status).toBe(200);
+    const ok = await admin.post(`/purchases/documents/${d.data.id}/validate`);
+    expect(ok.status, JSON.stringify(ok.data)).toBe(200);
+    expect(ok.data).toMatchObject({ date: `${m2}-28`, receivedOn: `${m1}-20` });
+    expect(variantId, JSON.stringify(p.data)).toBeTruthy();
+    const { raw } = await import("./db/raw"); // after startApp: it opens the database
+    const moves = raw().all<{ date: string }>("select date from stock_movements where source_type = 'purchases' and source_id = ?", d.data.id);
+    expect(moves).toEqual([{ date: `${m1}-20` }]);
+    const cancelled = await admin.post(`/purchases/documents/${d.data.id}/cancel`, { reason: "Erreur" });
+    expect(cancelled.status, JSON.stringify(cancelled.data)).toBe(200);
+    expect(await refs(m1)).not.toContain("LATE-2");
+  });
+
+  it("is refused before its date, in the future, or in a closed month", async () => {
+    expect((await draft({ date: `${m1}-10`, receivedOn: `${m1}-09` })).data.error.fields.receivedOn).toBeTruthy();
+    const validate = async (n: string, receivedOn: string) => admin.post(`/purchases/documents/${(await draft({ date: `${m2}-10`, supplierReference: n, receivedOn })).data.id}/validate`);
+    expect((await validate("LATE-3", `${shiftPeriod(thisMonth, 1)}-01`)).data.error.fields.receivedOn).toBeTruthy();
+    expect((await validate("LATE-4", `${m2}-12`)).status).toBe(409);
   });
 });
 

@@ -72,6 +72,11 @@ export interface ClosingSettings {
 }
 export const closingSettings = (tx: Tx = db) => getSetting<ClosingSettings>("closing", { closedUntil: null }, tx);
 
+export function isClosed(date: string, tx: Tx = db) {
+  const { closedUntil } = closingSettings(tx);
+  return !!closedUntil && date <= closedUntil;
+}
+
 /** Refuses to post in (or take out of) a closed period. */
 export function assertOpenPeriod(date: string, tx: Tx = db) {
   const { closedUntil } = closingSettings(tx);

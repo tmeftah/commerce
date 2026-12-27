@@ -16,7 +16,7 @@ import { replenish } from "./replenish";
 import { purchaseDocumentLines, purchaseDocuments } from "./schema";
 import { purchasesRadar } from "./radar";
 import { seedPurchasesDemo } from "./seed";
-import { convertPurchases, linkPurchase, priceDifferences, restoreSupplierPrices, DEFAULT_PURCHASE_SETTINGS, loadPurchase, purchaseSettings, supplierTerms, validatePurchase, writePurchase } from "./service";
+import { convertPurchases, linkPurchase, priceDifferences, restoreSupplierPrices, DEFAULT_PURCHASE_SETTINGS, loadPurchase, purchaseSettings, supplierTerms, purchasePostingDate, validatePurchase, writePurchase } from "./service";
 import { purchaseConvertInput, purchaseInput, purchaseSettingsInput, replenishInput } from "./validation";
 
 type DocAction = "view" | "edit" | "validate";
@@ -37,11 +37,12 @@ function getDoc(id: number) {
 }
 
 function documentEvent(tx: Tx, id: number): PurchaseDocumentEvent {
-  return tx
-    .select({ id: purchaseDocuments.id, type: purchaseDocuments.type, number: purchaseDocuments.number, date: purchaseDocuments.date, supplierId: purchaseDocuments.supplierId, ext: purchaseDocuments.ext })
+  const { receivedOn, ...doc } = tx
+    .select({ id: purchaseDocuments.id, type: purchaseDocuments.type, number: purchaseDocuments.number, date: purchaseDocuments.date, receivedOn: purchaseDocuments.receivedOn, supplierId: purchaseDocuments.supplierId, ext: purchaseDocuments.ext })
     .from(purchaseDocuments)
     .where(eq(purchaseDocuments.id, id))
     .get()!;
+  return { ...doc, date: purchasePostingDate({ date: doc.date, receivedOn }, tx) };
 }
 
 function runValidation(tx: Tx, d: { id: number; type: PurchaseType }, user: AuthUser, issues: Issue[], version: string | null) {
@@ -248,7 +249,7 @@ const documentsRoutes = new Hono<AppEnv>()
       const id = writePurchase(
         tx,
         {
-          type: src.type, supplierId: src.supplierId, date: localToday(), dueDate: null, supplierReference: null, notes: src.notes, internalNotes: null,
+          type: src.type, supplierId: src.supplierId, date: localToday(), dueDate: null, receivedOn: null, supplierReference: null, notes: src.notes, internalNotes: null,
           applyStamp: src.type !== "invoice" || src.stamp > 0, ext: src.ext,
           lines: src.lines.map((l) => ({ sourceLineId: null, variantId: l.variantId, sku: l.sku, supplierSku: l.supplierSku, description: l.description, unit: l.unit, quantity: l.quantity, unitPrice: l.unitPrice, discountBp: l.discountBp, taxBp: l.taxBp, fodec: l.fodec })),
         },

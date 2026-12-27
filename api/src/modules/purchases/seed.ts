@@ -25,7 +25,7 @@ export function seedPurchasesDemo(db: DB) {
   db.transaction((tx) => {
     const order = writePurchase(
       tx,
-      { type: "order", supplierId: f1, date, dueDate: null, supplierReference: "OFFRE-2026-118", notes: "Livraison au dépôt principal.", internalNotes: null, applyStamp: false, lines: [line(f1, "MART-500", 20), line(f1, "PERC-GSB13", 6)] },
+      { type: "order", supplierId: f1, date, dueDate: null, receivedOn: null, supplierReference: "OFFRE-2026-118", notes: "Livraison au dépôt principal.", internalNotes: null, applyStamp: false, lines: [line(f1, "MART-500", 20), line(f1, "PERC-GSB13", 6)] },
       null,
     );
     validatePurchase(tx, order, null);
@@ -36,7 +36,7 @@ export function seedPurchasesDemo(db: DB) {
     writePurchase(
       tx,
       {
-        type: "receipt", supplierId: f1, date, dueDate: null, supplierReference: "BL-55821", notes: null, internalNotes: null, applyStamp: false,
+        type: "receipt", supplierId: f1, date, dueDate: null, receivedOn: null, supplierReference: "BL-55821", notes: null, internalNotes: null, applyStamp: false,
         lines: lines.map((l) => ({ ...l, quantity: l.sku === "MART-500" ? 12_000 : l.quantity })),
       },
       null,
@@ -47,7 +47,7 @@ export function seedPurchasesDemo(db: DB) {
 
     writePurchase(
       tx,
-      { type: "order", supplierId: f3, date, dueDate: null, supplierReference: null, notes: null, internalNotes: null, applyStamp: false, lines: [line(f3, "PEINT-ACR-BLA", 10), line(f3, "PEINT-ACR-GRI", 10)] },
+      { type: "order", supplierId: f3, date, dueDate: null, receivedOn: null, supplierReference: null, notes: null, internalNotes: null, applyStamp: false, lines: [line(f3, "PEINT-ACR-BLA", 10), line(f3, "PEINT-ACR-GRI", 10)] },
       null,
     );
   });

@@ -3,12 +3,12 @@ import {
   computeDocument, DEFAULT_FODEC_BP, DEFAULT_STAMP_MILLIMES, formatAmount, formatQty, PURCHASE_FLOW, PURCHASE_LABELS, type PurchaseType,
 } from "@app/shared";
 import { users } from "../../core/schema";
-import { assertFresh, assertPostingDate, getSetting, nextSequence, nextVersion } from "../../core/services";
+import { assertFresh, assertPostingDate, isClosed, getSetting, nextSequence, nextVersion } from "../../core/services";
 import { db, type Tx } from "../../db/client";
 import { assertNotClosed, ChainQuota, checkCreditNote, correctedPrice, isPriceCorrection, linkLines, openQuantitySql, trimCreditNote } from "../../lib/chain";
 import { nextFreeNumber } from "../../lib/numbering";
 import { conflict, notFound, validationError } from "../../lib/errors";
-import { frDate } from "../../lib/http";
+import { frDate, localToday } from "../../lib/http";
 import { productSuppliers, products, suppliers, units, variants } from "../products/schema";
 import { purchaseDocumentLines, purchaseDocumentLinks, purchaseDocuments, type PriceChange, type SupplierSnapshot } from "./schema";
 import type { PurchaseInput } from "./validation";
@@ -172,11 +172,13 @@ export function writePurchase(tx: Tx, input: PurchaseInput, userId: number | nul
 
   const flow = PURCHASE_FLOW[input.type];
   if (flow.hasDueDate && input.dueDate && input.dueDate < input.date) throw validationError({ dueDate: "Antérieure à la date du document." });
+  if (input.type === "invoice" && input.receivedOn && input.receivedOn < input.date) throw validationError({ receivedOn: "Antérieure à la date de la facture." });
   assertNewReference(tx, input, existingId);
   const totals = computeDocument(lines, { fodecBp: DEFAULT_FODEC_BP, stamp: flow.stamped && input.applyStamp ? DEFAULT_STAMP_MILLIMES : 0 });
   const row = {
     type: input.type, supplierId: input.supplierId, date: input.date,
     dueDate: !flow.hasDueDate ? null : input.dueDate ?? (input.type === "invoice" ? addDays(input.date, supplier.paymentTermsDays) : null),
+    receivedOn: input.type === "invoice" ? input.receivedOn : null,
     supplierReference: input.supplierReference, notes: input.notes, internalNotes: input.internalNotes,
     gross: totals.gross, discount: totals.discount, net: totals.net, fodec: totals.fodec, tax: totals.tax, stamp: totals.stamp, total: totals.total, taxGroups: totals.taxGroups,
     ...(input.ext !== undefined ? { ext: input.ext } : {}),
@@ -226,12 +228,24 @@ function assertNewReference(tx: Tx, doc: { type: PurchaseType; supplierId: numbe
 
 /* ───────────────────────────── validate ───────────────────────────── */
 
+/**
+ * Day a document is recorded at: its own date, or the day it arrived when its date is in a closed period.
+ * A late invoice then changes nothing in the months already declared.
+ */
+export const purchasePostingDate = (doc: { date: string; receivedOn: string | null }, tx: Tx) =>
+  doc.receivedOn && isClosed(doc.date, tx) ? doc.receivedOn : doc.date;
+
 export function validatePurchase(tx: Tx, id: number, userId: number | null, sentVersion?: string | null): { number: string; pricesUpdated: number } {
   const doc = tx.select().from(purchaseDocuments).where(eq(purchaseDocuments.id, id)).get();
   if (!doc) throw notFound("Document introuvable.");
   if (doc.status !== "draft") throw conflict("Ce document est déjà validé ou annulé.");
   assertFresh(tx, "purchases.document", id, doc.updatedAt, sentVersion);
-  assertPostingDate(doc.date, tx);
+  if (doc.receivedOn && doc.receivedOn > localToday()) throw validationError({ receivedOn: "Dans le futur." }, "La date de réception de la facture est dans le futur.");
+  const posting = purchasePostingDate(doc, tx);
+  if (doc.type === "invoice" && !doc.receivedOn && isClosed(posting, tx)) {
+    throw validationError({ receivedOn: "Indiquez quand la facture est arrivée." }, `La période du ${frDate(doc.date)} est clôturée. Si la facture est arrivée après, indiquez sa date de réception : sa TVA sera déduite ce mois-là.`);
+  }
+  assertPostingDate(posting, tx);
   const lines = tx.select({ sourceLineId: purchaseDocumentLines.sourceLineId, qty: purchaseDocumentLines.quantity, unitPrice: purchaseDocumentLines.unitPrice, discountBp: purchaseDocumentLines.discountBp }).from(purchaseDocumentLines).where(eq(purchaseDocumentLines.documentId, id)).all();
   if (!lines.length) throw conflict("Ajoutez au moins une ligne avant de valider.");
   if (lines.some((l) => l.qty <= 0)) throw conflict("Les quantités doivent être positives. Pour un retour, faites un avoir fournisseur.");
@@ -310,7 +324,7 @@ export function convertPurchases(tx: Tx, sourceIds: number[], type: PurchaseType
   const refs = sources.map((s) => s.number).filter(Boolean).join(", ");
   const id = writePurchase(
     tx,
-    { type, supplierId: first.supplierId, date, dueDate: null, supplierReference: null, notes: null, internalNotes: refs ? `Origine : ${refs}` : null, applyStamp: true, lines, ext: first.ext },
+    { type, supplierId: first.supplierId, date, dueDate: null, receivedOn: null, supplierReference: null, notes: null, internalNotes: refs ? `Origine : ${refs}` : null, applyStamp: true, lines, ext: first.ext },
     userId,
   );
   tx.insert(purchaseDocumentLinks).values(sources.map((s) => ({ sourceId: s.id, targetId: id }))).run();

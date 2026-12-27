@@ -69,7 +69,7 @@ export function replenish(tx: Tx, opts: { warehouseId?: number | null; variantId
   for (const [supplierId, g] of bySupplier) {
     const id = writePurchase(
       tx,
-      { type: "order", supplierId, date: localToday(), dueDate: null, supplierReference: null, notes: null, internalNotes: "Réapprovisionnement automatique (articles sous le seuil)", applyStamp: false, lines: g.lines, ext: { stock: { warehouseId: wh } } },
+      { type: "order", supplierId, date: localToday(), dueDate: null, receivedOn: null, supplierReference: null, notes: null, internalNotes: "Réapprovisionnement automatique (articles sous le seuil)", applyStamp: false, lines: g.lines, ext: { stock: { warehouseId: wh } } },
       userId,
     );
     created.push({ id, supplierName: g.name, lines: g.lines.length });

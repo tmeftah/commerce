@@ -44,6 +44,7 @@ Autres dates de la déclaration mensuelle : le **28** pour une société qui dé
 - **Avoirs clients** : ils se déduisent dans le mois de l'avoir ; le mois de la facture n'est pas rouvert (texte ✅, choix de la ligne 🟡).
 - **Crédit de TVA** : il se reporte sans limite de durée trouvée dans le code ✅. Il ne réduit pas les autres taxes.
 - **Déduction** : il faut une facture conforme, avec le matricule fiscal du fournisseur ✅.
+- **Facture fournisseur arrivée en retard** : il faut disposer de la facture pour déduire (article 9, I-2) ✅. Sa TVA se déduit donc dans le mois où elle arrive, pas dans celui de sa date 🟡. Indiquez la « Date de réception » sur la facture ; sans elle, l'application retient la date de la facture.
 
 ### FODEC
 
@@ -118,7 +119,7 @@ Le montant est réparti par taux de TVA d'après les factures réglées. Un timb
 3. Quel taux de retenue pour chaque fournisseur : 1 % ou 1,5 % ?
 4. Le timbre entre-t-il dans la base de la retenue ?
 5. Un avoir porte-t-il un timbre ? Une note de 2004 dit oui, d'autres sources disent non.
-6. Une facture fournisseur arrivée après le dépôt du mois : dans quel mois déduire sa TVA ?
+6. Une facture fournisseur arrivée en retard : confirmez-vous la déduction de sa TVA dans le mois de réception ? Et si elle arrive le mois suivant, mais avant le dépôt de la déclaration ?
 7. Quel est le minimum annuel de TCL de vos locaux ?
 
 ## Sources officielles

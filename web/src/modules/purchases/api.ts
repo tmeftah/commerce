@@ -68,6 +68,7 @@ export interface PurchaseDocument {
   ext?: Record<string, unknown>;
   date: string;
   dueDate: string | null;
+  receivedOn: string | null;
   supplierReference: string | null;
   notes: string | null;
   internalNotes: string | null;

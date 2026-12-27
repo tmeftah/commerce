@@ -34,6 +34,8 @@ export const purchaseDocuments = sqliteTable(
     supplierSnapshot: text("supplier_snapshot", { mode: "json" }).$type<SupplierSnapshot>(),
     date: text("date").notNull(),
     dueDate: text("due_date"),
+    /** Invoices: the day it arrived, when later than its date. Its TVA is deducted in that month. */
+    receivedOn: text("received_on"),
     /** The supplier's own number (their invoice / delivery note / quotation). */
     supplierReference: text("supplier_reference"),
     notes: text("notes"), // printed (purchase order)

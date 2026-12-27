@@ -1,0 +1,1 @@
+ALTER TABLE `purchase_documents` ADD `received_on` text;
