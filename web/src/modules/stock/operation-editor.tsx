@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, CheckCircle2, Trash2, X } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { formatQty } from "@app/shared";
 import { api, errorMessage, type Paged } from "@/lib/api";
@@ -10,6 +10,7 @@ import { useForm, useSave } from "@/lib/form";
 import { useBack, useFreshKey } from "@/lib/history";
 import { useHotkey } from "@/lib/hotkeys";
 import { cn, formatDateTime, todayISO } from "@/lib/utils";
+import { LineButtons, useLineMenu, type LineEdit } from "@/components/line-menu";
 import { LineSearch, type LookupItem } from "@/modules/products/line-search";
 import { LoadError, loadFailed } from "@/components/load-error";
 import { Button, Spinner } from "@/components/ui/button";
@@ -224,6 +225,10 @@ function Editor() {
     const next = v.lines[i - 1] ?? v.lines[i + 1];
     setTimeout(() => (next ? document.querySelector<HTMLInputElement>(`[data-line="${next.key}"] [data-col=qty]`)?.focus() : document.getElementById("line-search")?.focus()), 0);
   };
+  const lineMenu = useLineMenu({ variantIds: useMemo(() => v.lines.map((l) => l.variantId), [v.lines]), warehouseId: v.warehouseId });
+  // an article has one line only: nothing to duplicate
+  const lineEdit = (l: Line): LineEdit => (editable ? { remove: () => removeLine(l.key) } : {});
+
   useEffect(() => {
     if (!focusKey) return;
     document.querySelector<HTMLInputElement>(`[data-line="${focusKey}"] [data-col=qty]`)?.focus();
@@ -325,12 +330,13 @@ function Editor() {
                   {type === "adjustment" && <><Th>En stock</Th><Th>Variation</Th><Th>Après</Th></>}
                   {type === "transfer" && <><Th>Dispo. origine</Th><Th>Quantité</Th></>}
                   {type === "count" && <><Th>Théorique</Th><Th>Compté</Th><Th>Écart</Th></>}
-                  <th className="w-[40px]" />
+                  <th className="w-[60px]" />
                 </tr>
               </thead>
               <tbody>
                 {v.lines.map((l, i) => {
                   const b = before(l);
+                  const subject = { variantId: l.variantId, sku: l.sku, label: l.label };
                   const err = errors[`lines.${i}.quantity`] ?? errors[`lines.${i}.variantId`];
                   const qtyCell = editable ? (
                     <QtyInput
@@ -353,7 +359,9 @@ function Editor() {
                       key={l.key}
                       data-line={l.key}
                       className={cn("group border-b border-border/70 focus-within:bg-subtle/60", err && "bg-danger/5")}
+                      onContextMenu={(e) => lineMenu.onContextMenu(e, subject, lineEdit(l))}
                       onKeyDown={(e) => {
+                        lineMenu.onKeyDown(e, subject, lineEdit(l));
                         if (editable && (e.metaKey || e.ctrlKey) && e.key === "Backspace") { e.preventDefault(); removeLine(l.key); }
                       }}
                     >
@@ -396,11 +404,7 @@ function Editor() {
                         </>
                       )}
                       <td className="pr-2 text-center">
-                        {editable && (
-                          <button tabIndex={-1} onClick={() => removeLine(l.key)} className="rounded p-1 text-fg-subtle opacity-0 hover:bg-hover hover:text-fg group-hover:opacity-100" title="Supprimer (⌘⌫)">
-                            <X size={13} />
-                          </button>
-                        )}
+                        <LineButtons onRemove={!editable ? undefined : () => removeLine(l.key)} onMenu={(b) => lineMenu.onDots(b, subject, lineEdit(l))} />
                       </td>
                     </tr>
                   );

@@ -379,6 +379,17 @@ describe("permissions", () => {
     expect(res.data[0].ht).not.toBe((await admin.get(`/products/variants/${drill.variantId}/price?qty=1000`)).data.ht);
   });
 
+  it("gives the article of document lines", async () => {
+    const drill = await variantId("PERC-GSB13");
+    const service = await variantId("SRV-POSE");
+    const r = await admin.get(`/products/variants/refs?ids=${drill.variantId},${service.variantId},abc,999999`);
+    expect(r.status).toBe(200);
+    expect(r.data).toHaveLength(2);
+    expect(r.data).toContainEqual({ variantId: drill.variantId, productId: drill.productId, type: "stock" });
+    expect(r.data).toContainEqual({ variantId: service.variantId, productId: service.productId, type: "service" });
+    expect((await admin.get("/products/variants/refs")).data).toEqual([]);
+  });
+
   it("refuses cost prices without products.costs.view", async () => {
     const drill = await variantId("PERC-GSB13");
     expect((await commercial.post("/products/costs", { variantIds: [drill.variantId] })).status).toBe(403);

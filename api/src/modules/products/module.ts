@@ -461,6 +461,12 @@ export const productsModule: ApiModule = {
         const costs = unitCosts(input.variantIds);
         return c.json([...costs].map(([variantId, x]) => ({ variantId, ...x })));
       })
+      /** The article of document lines, for the links to it. */
+      .get("/variants/refs", requirePerm(PP.view), (c) => {
+        const ids = (c.req.query("ids") ?? "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 500);
+        if (!ids.length) return c.json([]);
+        return c.json(db.select({ variantId: variants.id, productId: products.id, type: products.type }).from(variants).innerJoin(products, eq(products.id, variants.productId)).where(inArray(variants.id, ids)).all());
+      })
       .get("/variants/:id/price", requirePerm(PP.view, "sales.documents.create"), (c) => {
         const id = idParam(c);
         const listId = Number(c.req.query("priceListId")) || defaultPriceListId();

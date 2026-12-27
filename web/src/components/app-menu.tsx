@@ -87,7 +87,9 @@ function fieldEntries(el: Field): MenuEntry[] {
   return out;
 }
 
-let show: ((target: Element, x: number, y: number) => void) | null = null;
+let show: ((target: Element, x: number, y: number, own?: MenuEntry[][]) => void) | null = null;
+/** Opens the menu of something that has entries of its own, along with those of the field or text pointed at. */
+export const openAppMenuAt = (target: Element, x: number, y: number, own: MenuEntry[][]) => show?.(target, x, y, own);
 /** Opens the general menu for this right-click, in place of the browser's. */
 export function openAppMenu(e: MouseEvent) {
   e.preventDefault();
@@ -106,9 +108,13 @@ export function AppMenu() {
   const nav = useHistoryNav();
   const [menu, setMenu] = useState<Open | null>(null);
 
-  const build = (target: Element): MenuEntry[][] => {
+  const build = (target: Element, own?: MenuEntry[][]): MenuEntry[][] => {
     const field = fieldOf(target);
     const inField = field ? fieldEntries(field) : [];
+    if (own) {
+      const text = field ? null : textAt(target);
+      return [text ? [{ id: "copy", label: `Copier « ${short(text, 26)} »`, icon: Copy, run: () => void copyText(text) }] : inField, ...own].filter((g) => g.length);
+    }
     if (inField.length) return [inField];
 
     const groups: MenuEntry[][] = [];
@@ -141,7 +147,7 @@ export function AppMenu() {
     return groups.length ? groups : [[{ id: "copy", label: "Copier", icon: Copy, disabled: "Pointez ou sélectionnez un texte.", run: () => {} }]];
   };
 
-  const open = (target: Element, x: number, y: number) => {
+  const open = (target: Element, x: number, y: number, own?: MenuEntry[][]) => {
     if (target.closest("[data-app-menu], [role=menu], [role=listbox]")) return;
     const field = fieldOf(target);
     if (field && !field.matches(":disabled")) {
@@ -150,7 +156,7 @@ export function AppMenu() {
       const selected = selectionAt(x, y);
       if (selected) return setMenu({ x, y, groups: [[{ id: "copy", label: "Copier", icon: Copy, shortcut: "mod+c", run: () => void copyText(selected) }]] });
     }
-    setMenu({ x, y, groups: build(target) });
+    setMenu({ x, y, groups: build(target, own) });
   };
 
   const latest = useRef(open);

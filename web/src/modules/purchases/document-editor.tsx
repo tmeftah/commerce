@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { DropdownMenu } from "radix-ui";
-import { ArrowLeft, Ban, CheckCircle2, ChevronDown, Copy, GripVertical, PackageCheck, PackageOpen, Printer, Shuffle, Trash2, X } from "lucide-react";
+import { ArrowLeft, Ban, CheckCircle2, ChevronDown, Copy, GripVertical, PackageCheck, PackageOpen, Percent, Printer, Shuffle, Trash2 } from "lucide-react";
 import {
   computeDocument, DEFAULT_FODEC_BP, DEFAULT_STAMP_MILLIMES, formatAmount, formatQty, formatRate, PURCHASE_FLOW, PURCHASE_LABELS, STATUS_LABELS, type PurchaseType,
 } from "@app/shared";
@@ -17,6 +17,7 @@ import { useBack, useFreshKey } from "@/lib/history";
 import { useHotkey } from "@/lib/hotkeys";
 import { cn, formatDateTime, narrowStale, todayISO, useDebounced } from "@/lib/utils";
 import { useCatalogOptions } from "@/modules/products/api";
+import { LineButtons, useLineMenu, type LineEdit } from "@/components/line-menu";
 import { LineSearch, type LookupItem } from "@/modules/products/line-search";
 import { SupplierDialog } from "@/modules/products/suppliers";
 import { Slot } from "@/modules/slots";
@@ -251,6 +252,36 @@ function Editor() {
       return { ...f, lines };
     });
 
+  /** A copy just below, on its own: it no longer counts against the document the line came from. */
+  const duplicateLine = (l: Line) => {
+    const copy: Line = { ...l, key: newKey(), id: undefined, sourceLineId: null, transformed: undefined };
+    form.setValues((f) => {
+      const i = f.lines.findIndex((x) => x.key === l.key);
+      return { ...f, lines: [...f.lines.slice(0, i + 1), copy, ...f.lines.slice(i + 1)] };
+    });
+    setFocusKey(copy.key);
+  };
+  /** The discount of this line on all the others, which can be put back. */
+  const sameDiscount = (discountBp: number) => {
+    const before = new Map(v.lines.map((l) => [l.key, l.discountBp]));
+    const changed = v.lines.filter((l) => l.discountBp !== discountBp).length;
+    form.setValues((f) => ({ ...f, lines: f.lines.map((l) => ({ ...l, discountBp })) }));
+    toast.success(`Remise ${formatRate(discountBp)} sur ${changed} autre${changed > 1 ? "s" : ""} ligne${changed > 1 ? "s" : ""}`, {
+      action: { label: "Rétablir", onClick: () => form.setValues((f) => ({ ...f, lines: f.lines.map((l) => ({ ...l, discountBp: before.get(l.key) ?? l.discountBp })) })) },
+    });
+  };
+  const warehouseId = (v.ext.stock as { warehouseId?: number } | undefined)?.warehouseId;
+  const lineMenu = useLineMenu({ variantIds: useMemo(() => v.lines.map((l) => l.variantId), [v.lines]), warehouseId });
+  const lineEdit = (l: Line, i: number): LineEdit => (!editable ? {} : {
+    terms: l.discountBp && v.lines.some((x) => x.discountBp !== l.discountBp)
+      ? [{ id: "line-discount", label: `Remise ${formatRate(l.discountBp)} sur toutes les lignes`, icon: Percent, run: () => sameDiscount(l.discountBp) }]
+      : [],
+    duplicate: () => duplicateLine(l),
+    up: i > 0 ? () => { moveLine(l.key, -1); setFocusKey(l.key); } : undefined,
+    down: i < v.lines.length - 1 ? () => { moveLine(l.key, 1); setFocusKey(l.key); } : undefined,
+    remove: () => removeLine(l.key),
+  });
+
   useEffect(() => {
     if (!focusKey) return;
     document.querySelector<HTMLInputElement>(`[data-line="${focusKey}"] [data-col=qty]`)?.focus();
@@ -269,7 +300,6 @@ function Editor() {
   const labels = PURCHASE_LABELS[type];
   const transformedInto = (l: Line) => Object.entries(l.transformed ?? {}).filter(([, q]) => q);
   const sup = d && !editable && d.supplier ? d.supplier : supplier.data;
-  const warehouseId = (v.ext.stock as { warehouseId?: number } | undefined)?.warehouseId;
 
   return (
     <div className="flex h-full flex-col">
@@ -414,19 +444,22 @@ function Editor() {
                   <th className="w-[84px] px-2 text-right font-medium">Remise</th>
                   <th className="w-[76px] px-2 text-right font-medium">TVA</th>
                   <th className="w-[120px] px-2 text-right font-medium">Total HT</th>
-                  <th className="w-[40px]" />
+                  <th className="w-[60px]" />
                 </tr>
               </thead>
               <tbody>
                 {v.lines.map((l, i) => {
                   const t = totals.lines[i];
                   const ro = !editable;
+                  const subject = { variantId: l.variantId, sku: l.sku, label: l.description };
                   return (
                     <tr
                       key={l.key}
                       data-line={l.key}
                       className="group border-b border-border/70 focus-within:bg-subtle/60"
+                      onContextMenu={(e) => lineMenu.onContextMenu(e, subject, lineEdit(l, i))}
                       onKeyDown={(e) => {
+                        lineMenu.onKeyDown(e, subject, lineEdit(l, i));
                         if (ro) return;
                         if ((e.metaKey || e.ctrlKey) && e.key === "Backspace") { e.preventDefault(); removeLine(l.key); }
                         else if (e.altKey && e.key === "ArrowUp") { e.preventDefault(); moveLine(l.key, -1); }
@@ -486,11 +519,7 @@ function Editor() {
                       </td>
                       <td className="px-2 py-1.5 text-right font-medium tnum">{formatAmount(t?.net)}</td>
                       <td className="pr-2 text-center">
-                        {!ro && (
-                          <button tabIndex={-1} onClick={() => removeLine(l.key)} className="rounded p-1 text-fg-subtle opacity-0 hover:bg-hover hover:text-fg group-hover:opacity-100" title="Supprimer (⌘⌫)">
-                            <X size={13} />
-                          </button>
-                        )}
+                        <LineButtons onRemove={ro ? undefined : () => removeLine(l.key)} onMenu={(b) => lineMenu.onDots(b, subject, lineEdit(l, i))} />
                       </td>
                     </tr>
                   );
