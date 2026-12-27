@@ -5,7 +5,7 @@ price lists, variants), sales documents (devis → bon de commande → bon de li
 facture → avoir), stock (warehouses, movements, transfers, inventories) and purchases
 (commande fournisseur → réception → facture fournisseur → avoir, replenishment) and payments
 (encaissements, règlements fournisseurs, chèques et traites, retenue à la source, soldes et
-relevés). French UI, keyboard-first, REST API, SQLite, Docker.
+relevés) and accounting (déclaration mensuelle des impôts, journaux, échéances fiscales). French UI, keyboard-first, REST API, SQLite, Docker.
 
 ## Quick start
 
@@ -36,7 +36,7 @@ banks are invented.
 | `gerant` | Everything except users and roles |
 | `commercial` | Quotes, orders, deliveries, customers; no purchase prices |
 | `magasin` | Receipts, stock, inventories |
-| `compta` | Payments, cheques, balances, statements |
+| `compta` | Payments, cheques, balances, statements, tax declarations |
 
 What to look at (search the customer code with `Ctrl K`):
 
@@ -55,7 +55,8 @@ What to look at (search the customer code with `Ctrl K`):
 | Opérations | Transfers to the shop, breakage, monthly counts, one count in progress |
 | Achats | Order partly received (`OFFRE-118`), supplier credit note, 1 % withholding on payments |
 | Produits | Colours and sizes, barcodes, quantity prices, a promotion (`VISS-18V`), an archived article |
-| Société | A closed period: older documents can't be cancelled |
+| Déclarations | Every month filed but the last one: open it, enter the payroll, read the checks, *Marquer déposée* |
+| Société | A closed period: documents of the months declared can't be cancelled |
 | Journal d'activité | Who did what, on each day of the year |
 
 The story is in `api/src/db/demo.ts`. It calls the real API as each user, with the clock set to the
@@ -446,6 +447,30 @@ Rules:
   `payments.settings.manage`. New databases get a *Comptable* role; the migration grants
   `payments.*` to an existing *Gérant* role.
 
+### Accounting
+
+What has to be declared, when, and the official sources are in `docs/fiscalite/OBLIGATIONS.md` (in French).
+
+- **Monthly declaration** (`g n`). Withholdings, TVA, FODEC, timbre and TCL come from validated documents and
+  payments. Payroll, imports and expenses paid outside the app are typed in. The app prepares the figures; it
+  sends nothing to the tax office.
+  - the calculation is `computeDeclaration` in `shared/src/accounting.ts`: the API files with it, the screen
+    runs it while typing
+  - credit notes have their own TVA lines, in the month of the credit note
+  - a TVA credit goes to the next month and never reduces the other taxes; at least 30 DT is due
+- **Checks before filing:** drafts of the month, goods delivered but not invoiced, missing matricule fiscal,
+  supplier payments without withholding, large cash payments, FODEC charged to customers.
+- **Marquer déposée** freezes the figures and closes the month (*Clôture de période*): this is what stops
+  corrections of its invoices. If documents change all the same, the declaration shows filed and current amounts.
+- **Rouvrir** needs `accounting.declaration.reopen`, which `accounting.*` does not include. The latest month is
+  reopened first, and the closing date goes back to what it was.
+- **Journals** (`g j`): sales, purchases, withholdings made and undergone, per month, with a CSV export. The
+  declaration adds up these same rows.
+- **Échéances fiscales:** every obligation with its next date (`shared/src/obligations.ts`). Religious holidays
+  are not known: check the DGI calendar around them.
+- **Limits:** TVA counts at the invoice date, also for services and public customers; no TEJ file, no payroll,
+  no general ledger yet.
+
 ## Adding a module
 
 1. **API.** Create `api/src/modules/<id>/` with `schema.ts` (Drizzle tables) and
@@ -496,6 +521,7 @@ Press `?` in the app for the full list.
 | `g` then `s m i` | Go to stock, movements, stock operations |
 | `g` then `a r x y` | Go to purchase orders, receipts, supplier invoices, supplier avoirs |
 | `g` then `e t b w` | Go to encaissements, effets (cheques and traites), customer balances, retenues à la source |
+| `g` then `n j` | Go to tax declarations, journals |
 | `c` then `d k l f v`, `a r x y` | Create that document, from any screen (same second letter as `g`) |
 | `c` then `c o p e` | Create a client, supplier, product, encaissement |
 | `Ctrl Shift Enter` | Validate the document (a new one is saved first; the confirmation stays) |
@@ -539,6 +565,9 @@ make test   # shared maths (vitest) + API integration tests on a throwaway SQLit
 late stock counts, credit notes (limits, dates, rounding, stock, TVA), turnover, closing, concurrent edits, credit notes used on other invoices, credit
 limit, duplicate cheques and supplier invoices, CMP after a cancellation, deletion of used products,
 default passwords, rights given by managers, login limits, hidden costs and backup copies.
+
+`api/src/accounting.test.ts` covers the tax declaration: calculation, deadlines and penalties, journals, filing,
+closing, reopening and rights.
 
 `api/src/demo.test.ts` plays five months of the demo, so that a new rule can't silently break it.
 

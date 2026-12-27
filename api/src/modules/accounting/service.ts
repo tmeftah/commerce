@@ -1,0 +1,304 @@
+import { eq } from "drizzle-orm";
+import {
+  computeDeclaration, declarationDrift, DEFAULT_TAX_SETTINGS, emptyInputs, formatAmount, latePenalty, monthlyDeadline, periodEnd, periodLabel, shiftPeriod,
+  type Declaration, type DeclarationInputs, type MonthFigures, type TaxGroup, type TaxSettings, type VatLine,
+} from "@app/shared";
+import { getSetting } from "../../core/services";
+import { users } from "../../core/schema";
+import { db, type Tx } from "../../db/client";
+import { raw } from "../../db/raw";
+import { localToday } from "../../lib/http";
+import { listSome } from "../issues";
+import { paymentSettings } from "../payments/service";
+import { taxDeclarations } from "./schema";
+
+export const taxSettings = (tx: Tx = db) => getSetting<TaxSettings>("accounting", DEFAULT_TAX_SETTINGS, tx);
+
+/* ───────────────────────────── journals ───────────────────────────── */
+
+/** One validated invoice or credit note, as in the sales and purchase journals. Amounts are positive. */
+export interface JournalRow {
+  id: number;
+  type: "invoice" | "credit_note";
+  number: string;
+  date: string;
+  partyId: number;
+  partyName: string;
+  matriculeFiscal: string | null;
+  /** The supplier's own number. */
+  supplierReference: string | null;
+  /** Sold without TVA to an exempt customer. */
+  vatExempt: boolean;
+  exemptionRef: string | null;
+  isCompany: boolean;
+  taxGroups: TaxGroup[];
+  net: number;
+  fodec: number;
+  fodecBase: number;
+  tax: number;
+  stamp: number;
+  total: number;
+}
+
+export interface WithholdingRow {
+  id: number;
+  number: string;
+  date: string;
+  partyId: number;
+  partyName: string;
+  matriculeFiscal: string | null;
+  documents: string | null;
+  certificate: string | null;
+  rateBp: number;
+  base: number;
+  amount: number;
+}
+
+type RawJournal = Omit<JournalRow, "taxGroups" | "vatExempt" | "isCompany"> & { taxGroups: string; vatExempt: number; isCompany: number };
+
+/**
+ * The declaration adds up these very rows, so a journal always equals the figure it details.
+ * Raw statements run on the open connection, inside the caller's transaction if there is one.
+ */
+export function journal(kind: "sales" | "purchases", from: string, to: string): JournalRow[] {
+  const rows = kind === "sales"
+    ? raw().all<RawJournal>(
+        `select d.id, d.type, d.number, d.date, d.customer_id as partyId, coalesce(json_extract(d.customer_snapshot, '$.name'), c.name) as partyName,
+           coalesce(nullif(json_extract(d.customer_snapshot, '$.matriculeFiscal'), ''), nullif(c.matricule_fiscal, '')) as matriculeFiscal, null as supplierReference,
+           coalesce(json_extract(d.customer_snapshot, '$.vatExempt'), c.vat_exempt) as vatExempt,
+           coalesce(nullif(json_extract(d.customer_snapshot, '$.exemptionRef'), ''), nullif(c.exemption_ref, '')) as exemptionRef, c.kind = 'company' as isCompany,
+           d.tax_groups as taxGroups, d.net, d.fodec, d.tax, d.stamp, d.total,
+           (select coalesce(sum(l.net), 0) from sales_document_lines l where l.document_id = d.id and l.fodec = 1) as fodecBase
+         from sales_documents d join customers c on c.id = d.customer_id
+         where d.type in ('invoice', 'credit_note') and d.status = 'validated' and d.date between ? and ? order by d.date, d.type desc, d.number`, from, to)
+    : raw().all<RawJournal>(
+        `select d.id, d.type, d.number, d.date, d.supplier_id as partyId, coalesce(json_extract(d.supplier_snapshot, '$.name'), s.name) as partyName,
+           coalesce(nullif(json_extract(d.supplier_snapshot, '$.matriculeFiscal'), ''), nullif(s.matricule_fiscal, '')) as matriculeFiscal, d.supplier_reference as supplierReference,
+           0 as vatExempt, null as exemptionRef, 1 as isCompany, d.tax_groups as taxGroups, d.net, d.fodec, d.tax, d.stamp, d.total, 0 as fodecBase
+         from purchase_documents d join suppliers s on s.id = d.supplier_id
+         where d.type in ('invoice', 'credit_note') and d.status = 'validated' and d.date between ? and ? order by d.date, d.type desc, d.number`, from, to);
+  return rows.map((r) => ({ ...r, taxGroups: JSON.parse(r.taxGroups) as TaxGroup[], vatExempt: !!r.vatExempt, isCompany: !!r.isCompany }));
+}
+
+/** Withholdings that stand: same rule as the « Retenues à la source » screen (dates are payment dates). */
+export const withholdings = (kind: "customer" | "supplier", from: string, to: string) =>
+  raw().all<WithholdingRow>(
+    `select p.id, p.number, p.date, coalesce(p.customer_id, p.supplier_id) as partyId, coalesce(c.name, s.name) as partyName,
+       nullif(coalesce(c.matricule_fiscal, s.matricule_fiscal), '') as matriculeFiscal, nullif(p.withholding_ref, '') as certificate,
+       (select group_concat(coalesce(sd.number, pd.supplier_reference, pd.number), ', ') from payment_allocations a
+          left join sales_documents sd on a.module = 'sales' and sd.id = a.document_id
+          left join purchase_documents pd on a.module = 'purchases' and pd.id = a.document_id where a.payment_id = p.id) as documents,
+       p.withholding_bp as rateBp, p.withholding_base as base, p.withholding as amount
+     from payments p left join customers c on c.id = p.customer_id left join suppliers s on s.id = p.supplier_id
+     where p.party_kind = ? and p.withholding > 0 and p.status = 'validated' and p.instrument_status <> 'rejected' and p.date between ? and ?
+     order by p.date, p.id`, kind, from, to);
+
+/* ───────────────────────────── figures of a month ───────────────────────────── */
+
+function vatLines(rows: JournalRow[]): VatLine[] {
+  const by = new Map<number, VatLine>();
+  for (const g of rows.flatMap((r) => r.taxGroups)) {
+    if (!g.rateBp) continue;
+    const line = by.get(g.rateBp) ?? { rateBp: g.rateBp, base: 0, vat: 0 };
+    line.base += g.base;
+    line.vat += g.amount;
+    by.set(g.rateBp, line);
+  }
+  return [...by.values()].sort((a, b) => a.rateBp - b.rateBp);
+}
+const untaxed = (r: JournalRow) => r.taxGroups.reduce((s, g) => s + (g.rateBp ? 0 : g.base), 0);
+/** Invoices count for, credit notes against. */
+const net = (rows: JournalRow[], of: (r: JournalRow) => number) => rows.reduce((s, r) => s + (r.type === "invoice" ? 1 : -1) * of(r), 0);
+
+export function monthFigures(period: string): MonthFigures {
+  const [from, to] = [`${period}-01`, periodEnd(period)];
+  const [sales, purchases, suffered] = [journal("sales", from, to), journal("purchases", from, to), withholdings("customer", from, to)];
+  const of = (rows: JournalRow[], type: JournalRow["type"]) => rows.filter((r) => r.type === type);
+  const rates = new Map<number, MonthFigures["withheld"][number]>();
+  for (const w of withholdings("supplier", from, to)) {
+    const g = rates.get(w.rateBp) ?? { rateBp: w.rateBp, count: 0, base: 0, amount: 0 };
+    g.count++;
+    g.base += w.base;
+    g.amount += w.amount;
+    rates.set(w.rateBp, g);
+  }
+  return {
+    sales: {
+      invoiceCount: of(sales, "invoice").length,
+      creditCount: of(sales, "credit_note").length,
+      invoiced: vatLines(of(sales, "invoice")),
+      credited: vatLines(of(sales, "credit_note")),
+      suspended: net(sales, (r) => (r.vatExempt ? untaxed(r) : 0)),
+      exempt: net(sales, (r) => (r.vatExempt ? 0 : untaxed(r))),
+      fodecBase: net(sales, (r) => r.fodecBase),
+      fodec: net(sales, (r) => r.fodec),
+      stampCount: sales.filter((r) => r.stamp > 0).length,
+      stamp: sales.reduce((s, r) => s + r.stamp, 0),
+      turnover: net(sales, (r) => r.total - r.stamp),
+    },
+    purchases: {
+      invoiceCount: of(purchases, "invoice").length,
+      creditCount: of(purchases, "credit_note").length,
+      invoiced: vatLines(of(purchases, "invoice")),
+      credited: vatLines(of(purchases, "credit_note")),
+      untaxed: net(purchases, untaxed),
+    },
+    withheld: [...rates.values()].sort((a, b) => a.rateBp - b.rateBp),
+    suffered: {
+      count: suffered.length,
+      base: suffered.reduce((s, w) => s + w.base, 0),
+      amount: suffered.reduce((s, w) => s + w.amount, 0),
+      missing: suffered.filter((w) => !w.certificate).length,
+    },
+  };
+}
+
+/* ───────────────────────────── checks before filing ───────────────────────────── */
+
+export interface TaxCheck {
+  /** block: can't be filed; warn: probably wrong; info: to know. */
+  level: "block" | "warn" | "info";
+  title: string;
+  detail: string;
+  items: { label: string; url: string }[];
+}
+
+const MAX_ITEMS = 8;
+
+export function taxChecks(period: string, f: MonthFigures, inputs: DeclarationInputs, tx: Tx = db): TaxCheck[] {
+  const [from, to] = [`${period}-01`, periodEnd(period)];
+  const s = taxSettings(tx);
+  const checks: TaxCheck[] = [];
+  const add = (level: TaxCheck["level"], title: string, detail: string, items: TaxCheck["items"] = []) =>
+    checks.push({ level, title, detail, items: items.slice(0, MAX_ITEMS) });
+  const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
+
+  if (localToday() <= to) add("block", "Le mois n'est pas terminé", `La déclaration de ${periodLabel(period)} pourra être déposée à partir du mois suivant. Les montants affichés sont provisoires.`);
+
+  const drafts = raw().all<{ id: number; type: string; name: string; total: number; module: string }>(
+    `select d.id, d.type, c.name, d.total, 'sales' as module from sales_documents d join customers c on c.id = d.customer_id
+       where d.type in ('invoice', 'credit_note') and d.status = 'draft' and d.date between ? and ?
+     union all select d.id, d.type, s.name, d.total, 'purchases' from purchase_documents d join suppliers s on s.id = d.supplier_id
+       where d.type in ('invoice', 'credit_note') and d.status = 'draft' and d.date between ? and ?`, from, to, from, to);
+  if (drafts.length) {
+    add("warn", plural(drafts.length, "facture ou avoir en brouillon", "factures ou avoirs en brouillon"), "Ils ne sont pas comptés. Une fois le mois déclaré, ils ne pourront plus être validés à cette date.",
+      drafts.map((d) => ({ label: `${d.name} · ${formatAmount(d.total)}`, url: `/${d.module}/${d.id}` })));
+  }
+
+  // goods: the TVA is due at delivery (art. 5 of the code), whenever the invoice comes
+  const delivered = raw().all<{ id: number; number: string; name: string; total: number }>(
+    `select distinct d.id, d.number, c.name, d.total from sales_documents d join customers c on c.id = d.customer_id join sales_document_lines l on l.document_id = d.id
+     where d.type = 'delivery' and d.status = 'validated' and d.date between ? and ?
+       and not exists (select 1 from sales_document_lines s join sales_documents sd on sd.id = s.document_id where s.id = l.source_line_id and sd.type = 'invoice')
+       and l.quantity > (select coalesce(sum(i.quantity), 0) from sales_document_lines i join sales_documents di on di.id = i.document_id
+                          where i.source_line_id = l.id and di.type = 'invoice' and di.status = 'validated' and di.date <= ?)
+     order by d.date, d.id`, from, to, to);
+  if (delivered.length) {
+    add("warn", plural(delivered.length, "livraison du mois non facturée", "livraisons du mois non facturées"), "Pour des marchandises, la TVA est due dès la livraison. Facturez-les dans le mois, ou ajoutez leur TVA dans « TVA à reverser : autres régularisations ».",
+      delivered.map((d) => ({ label: `${d.number} · ${d.name} · ${formatAmount(d.total)}`, url: `/sales/${d.id}` })));
+  }
+
+  const sales = journal("sales", from, to);
+  const purchases = journal("purchases", from, to);
+  const noMf = sales.filter((r) => r.isCompany && !r.matriculeFiscal);
+  if (noMf.length) add("warn", plural(noMf.length, "facture à une société sans matricule fiscal", "factures à des sociétés sans matricule fiscal"), "Le matricule fiscal du client est obligatoire sur la facture.", noMf.map((r) => ({ label: `${r.number} · ${r.partyName}`, url: `/sales/${r.id}` })));
+  const supplierNoMf = purchases.filter((r) => r.tax > 0 && !r.matriculeFiscal);
+  if (supplierNoMf.length) {
+    add("warn", plural(supplierNoMf.length, "facture fournisseur sans matricule fiscal", "factures fournisseurs sans matricule fiscal"), "Sans facture conforme, la TVA n'est pas déductible. Complétez la fiche du fournisseur.",
+      supplierNoMf.map((r) => ({ label: `${r.supplierReference ?? r.number} · ${r.partyName} · TVA ${formatAmount(r.tax)}`, url: `/purchases/${r.id}` })));
+  }
+  const noCertificate = sales.filter((r) => r.type === "invoice" && r.vatExempt && !r.exemptionRef);
+  if (noCertificate.length) add("warn", plural(noCertificate.length, "vente sans TVA sans n° d'attestation", "ventes sans TVA sans n° d'attestation"), "Une vente en suspension ou en exonération se justifie par l'attestation du client.", noCertificate.map((r) => ({ label: `${r.number} · ${r.partyName}`, url: `/sales/${r.id}` })));
+
+  const out = raw().all<{ id: number; number: string; name: string; amount: number; method: string; withholding: number; largest: number }>(
+    `select p.id, p.number, s.name, p.amount, p.method, p.withholding,
+       (select coalesce(max(d.total), 0) from payment_allocations a join purchase_documents d on d.id = a.document_id where a.payment_id = p.id and a.module = 'purchases') as largest from payments p join suppliers s on s.id = p.supplier_id
+     where p.party_kind = 'supplier' and p.direction = 'out' and p.status = 'validated' and p.instrument_status <> 'rejected' and p.date between ? and ? order by p.date, p.id`, from, to);
+  const link = (p: { id: number; number: string; name: string; amount: number }) => ({ label: `${p.number} · ${p.name} · ${formatAmount(p.amount)}`, url: `/payments/${p.id}` });
+  const threshold = paymentSettings(tx).withholdingThreshold;
+  // the threshold is reached by the payment or by the invoice it pays, even in small instalments
+  const bare = out.filter((p) => !p.withholding && Math.max(p.amount, p.largest) >= threshold);
+  if (bare.length) add("warn", plural(bare.length, "règlement fournisseur sans retenue à la source", "règlements fournisseurs sans retenue à la source"), `La retenue s'applique dès que la facture ou le règlement atteint ${formatAmount(threshold)} DT (sauf eau, électricité, téléphone, assurance, leasing…). Une retenue oubliée reste due par vous, avec une pénalité du même montant.`, bare.map(link));
+  const cashOut = out.filter((p) => p.method === "cash" && p.amount >= s.cashThreshold);
+  if (cashOut.length) add("warn", plural(cashOut.length, "fournisseur payé en espèces au-dessus du seuil", "fournisseurs payés en espèces au-dessus du seuil"), `Un achat réglé en espèces à partir de ${formatAmount(s.cashThreshold)} DT expose à une amende de 20 % du montant (2 000 DT au moins).`, cashOut.map(link));
+  const cashIn = raw().all<{ id: number; number: string; name: string; amount: number }>(
+    `select p.id, p.number, c.name, p.amount from payments p join customers c on c.id = p.customer_id
+     where p.party_kind = 'customer' and p.direction = 'in' and p.method = 'cash' and p.status = 'validated' and p.amount >= ? and p.date between ? and ? order by p.date, p.id`, s.cashThreshold, from, to);
+  if (cashIn.length) add("info", plural(cashIn.length, "encaissement en espèces à signaler", "encaissements en espèces à signaler"), "À reprendre, avec l'identité du client, dans la déclaration annuelle de l'employeur.", cashIn.map(link));
+
+  if (f.sales.fodec) add("warn", "FODEC facturé à des clients", "Le FODEC est dû par les fabricants et à l'importation. Un revendeur ne le facture pas : si vous n'êtes pas fabricant, décochez-le sur les produits concernés. Ce qui a été facturé est repris dans la déclaration.");
+  const exported = f.sales.suspended + f.sales.exempt;
+  if (inputs.exports > Math.max(0, exported)) add("warn", "Exportations supérieures aux ventes sans TVA", `Vous indiquez ${formatAmount(inputs.exports)} d'exportations pour ${formatAmount(exported)} de ventes sans TVA.`);
+  if (f.suffered.missing) add("info", plural(f.suffered.missing, "retenue subie sans certificat", "retenues subies sans certificat"), "Sans certificat, elle ne pourra pas être déduite de votre impôt annuel.", [{ label: "Voir les certificats manquants", url: "/payments/withholdings?kind=clients&missing=1" }]);
+  if (!inputs.payrollGross) add("info", "Aucun salaire saisi", "L'application ne gère pas la paie. S'il y a des salariés, saisissez les salaires bruts et l'impôt retenu.");
+
+  const before = shiftPeriod(period, -1);
+  if (inputs.openingCredit == null && declarationRow(before, tx)?.status !== "filed") {
+    add("warn", `La déclaration de ${periodLabel(before)} n'est pas déposée dans l'application`, "Le crédit de TVA à reporter n'est pas connu : il est pris à 0. Déposez-la d'abord, ou saisissez le crédit du mois précédent.", [{ label: `Ouvrir ${periodLabel(before)}`, url: `/accounting/declarations/${before}` }]);
+  }
+  return checks;
+}
+
+/* ───────────────────────────── declaration ───────────────────────────── */
+
+export const declarationRow = (period: string, tx: Tx = db) => tx.select().from(taxDeclarations).where(eq(taxDeclarations.period, period)).get();
+
+/** TVA credit carried from the previous month, once that month is filed. */
+export function previousCredit(period: string, tx: Tx = db): number {
+  const row = declarationRow(shiftPeriod(period, -1), tx);
+  return row?.status === "filed" ? row.snapshot!.declaration.vat.credit : 0;
+}
+
+export function loadDeclaration(period: string, tx: Tx = db) {
+  const row = declarationRow(period, tx);
+  const settings = taxSettings(tx);
+  const inputs: DeclarationInputs = { ...emptyInputs(), ...row?.inputs };
+  const current = monthFigures(period);
+  const carried = previousCredit(period, tx);
+  const now = computeDeclaration(current, inputs, settings, carried);
+  const filed = row?.status === "filed" ? row.snapshot! : null;
+  const declaration = filed?.declaration ?? now;
+  const deadline = monthlyDeadline(period, settings.filer);
+  const today = localToday();
+  return {
+    period,
+    status: row?.status ?? ("draft" as const),
+    inputs,
+    settings,
+    figures: filed?.figures ?? current,
+    previousCredit: carried,
+    declaration,
+    checks: filed ? [] : taxChecks(period, current, inputs, tx),
+    /** Filed, and the documents have changed since: a corrective declaration may be needed. */
+    drift: filed ? declarationDrift(filed.declaration, now) : [],
+    deadline,
+    penalty: latePenalty(declaration.total, deadline, row?.filedOn ?? today),
+    filedOn: row?.filedOn ?? null,
+    filedByName: row?.filedBy ? tx.select({ name: users.name }).from(users).where(eq(users.id, row.filedBy)).get()?.name ?? null : null,
+    reference: row?.reference ?? null,
+    reopened: row?.reopened ?? 0,
+    updatedAt: row?.updatedAt ?? null,
+  };
+}
+
+/** The months of a year up to the current one, latest first. */
+export function yearOverview(year: string, tx: Tx = db) {
+  const today = localToday();
+  const settings = taxSettings(tx);
+  const months = Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, "0")}`).filter((p) => p <= today.slice(0, 7));
+  return months.reverse().map((period) => {
+    const row = declarationRow(period, tx);
+    const declaration: Declaration = row?.status === "filed"
+      ? row.snapshot!.declaration
+      : computeDeclaration(monthFigures(period), { ...emptyInputs(), ...row?.inputs }, settings, previousCredit(period, tx));
+    const deadline = monthlyDeadline(period, settings.filer);
+    return {
+      period, deadline,
+      state: row?.status === "filed" ? "filed" : period === today.slice(0, 7) ? "running" : deadline < today ? "late" : "due",
+      vatDue: declaration.vat.due, vatCredit: declaration.vat.credit, total: declaration.total,
+      filedOn: row?.filedOn ?? null, reference: row?.reference ?? null,
+    };
+  });
+}
+
+export const blockers = (checks: TaxCheck[]) => listSome(checks.filter((c) => c.level === "block").map((c) => c.title));

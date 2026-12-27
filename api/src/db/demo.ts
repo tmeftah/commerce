@@ -4,6 +4,7 @@
 // clock set to that day. Numbers, stock, average costs, balances and the activity log are therefore
 // exactly what the application would have produced. The run is deterministic for a given day.
 import { and, count, eq } from "drizzle-orm";
+import { shiftPeriod } from "@app/shared";
 import { createApp } from "../app";
 import { sessions, users } from "../core/schema";
 import { newToken, sha256 } from "../lib/password";
@@ -19,7 +20,7 @@ import { stockLevels, stockMovements, warehouses } from "../modules/stock/schema
 import { db, sqlite } from "./client";
 
 export const DEMO_PASSWORD = "demo1234";
-const NEEDED = ["products", "sales", "stock", "purchases", "payments"];
+const NEEDED = ["products", "sales", "stock", "purchases", "payments", "accounting"];
 
 /** Every module is on: the story uses them all together. */
 export const canRunDemo = () => NEEDED.every((id) => resolveModules().some((m) => m.id === id));
@@ -688,10 +689,17 @@ async function play(start: string, today: string, now: number) {
     }
     const f3 = idOf(suppliers, suppliers.code, "F003")!;
     await buy("gerant", { type: "order", supplierId: f3, internalNotes: "À confirmer par téléphone.", lines: [buyLine(f3, "PEINT-ACR-BLA", 10_000), buyLine(f3, "PEINT-GLY-BLA", 12_000)] });
-    // the oldest months are closed
-    const closed = new RealDate(`${today.slice(0, 7)}-01T12:00:00`);
-    closed.setMonth(closed.getMonth() - 5);
-    await call("gerant", "PUT", "/core/settings/closing", { closedUntil: plus(iso(closed), -1) });
+    // every month is declared but the last one, left to file; declaring a month closes it
+    const last = shiftPeriod(today.slice(0, 7), -2);
+    for (let period = start.slice(0, 7), first = true; period <= last; period = shiftPeriod(period, 1), first = false) {
+      const url = `/accounting/declarations/${period}`;
+      const draft = await call("compta", "GET", url);
+      const saved = await call("compta", "PUT", url, {
+        updatedAt: draft.updatedAt,
+        inputs: { ...draft.inputs, openingCredit: first ? 0 : null, payrollGross: 7_850_000, salaryTax: 612_000, salaryCss: 31_000, otherLocal: { base: 1_450_000, vat: 275_500 } },
+      });
+      await call("compta", "POST", `${url}/file`, { filedOn: saved.deadline, reference: `Q${period.replace("-", "")}118`, total: saved.declaration.total, vatCredit: saved.declaration.vat.credit });
+    }
   });
   /** Like `on`, from inside a scene that is already playing. */
   function on2(n: number, fn: () => Promise<unknown>) {

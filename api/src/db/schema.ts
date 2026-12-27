@@ -6,3 +6,4 @@ export * from "../modules/sales/schema";
 export * from "../modules/stock/schema";
 export * from "../modules/purchases/schema";
 export * from "../modules/payments/schema";
+export * from "../modules/accounting/schema";
