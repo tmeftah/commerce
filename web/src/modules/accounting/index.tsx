@@ -17,8 +17,8 @@ export const accountingModule: WebModule = {
   nav: [
     { to: "/accounting/declarations", label: "Déclarations", paletteLabel: "Déclarations mensuelles des impôts", icon: Landmark, shortcut: "g n", perm: view },
     { to: "/accounting/journals", label: "Journaux", paletteLabel: "Journaux des ventes, achats et retenues", icon: BookOpenText, shortcut: "g j", perm: view },
-    { to: "/accounting/tej", label: "Certificats TEJ", paletteLabel: "Fichier TEJ des retenues à la source", icon: Send, shortcut: "g r", perm: view },
-    { to: "/accounting/dossier", label: "Dossier fiscal", paletteLabel: "Dossier fiscal pour l'expert-comptable (Excel)", icon: FileOutput, shortcut: "g x", perm: "accounting.dossier.export" },
+    { to: "/accounting/tej", label: "Certificats TEJ", paletteLabel: "Fichier TEJ des retenues à la source", icon: Send, shortcut: "g q", perm: view },
+    { to: "/accounting/dossier", label: "Dossier fiscal", paletteLabel: "Dossier fiscal pour l'expert-comptable (Excel)", icon: FileOutput, shortcut: "g z", perm: "accounting.dossier.export" },
     { to: "/accounting/obligations", label: "Échéances fiscales", icon: CalendarClock, perm: view },
   ],
   settings: [{ to: "/accounting/settings", label: "Fiscalité", icon: ReceiptText, perm: "accounting.settings.manage" }],

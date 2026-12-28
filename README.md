@@ -513,10 +513,10 @@ What has to be declared, when, and the official sources are in `docs/fiscalite/O
   reopened first, and the closing date goes back to what it was.
 - **Journals** (`g j`): sales, purchases, withholdings made and undergone, per month, with a CSV export. The
   declaration adds up these same rows.
-- **TEJ certificates** (`g r`): one XML file per month of payment, one certificate per supplier payment
+- **TEJ certificates** (`g q`): one XML file per month of payment, one certificate per supplier payment
   (`shared/src/tej.ts`). Accepted files are kept: the next file of the month only holds additions, corrections and
   cancellations. Certificates with missing supplier data stay out of the file. The user uploads it on TEJ.
-- **Dossier fiscal** (`g x`): one Excel file for a month, a quarter or a year (`api/src/modules/accounting/dossier.ts`):
+- **Dossier fiscal** (`g z`): one Excel file for a month, a quarter or a year (`api/src/modules/accounting/dossier.ts`):
   the declarations side by side, points to check, sales, purchases, withholdings, payments. It is meant for the
   accountant who prepares or checks the taxes; the app does not make accounting entries. `api/src/lib/xlsx.ts` writes it.
 - **Rights**, one per task: `accounting.declaration.view|edit|file|reopen`, `accounting.tej.file`,
@@ -530,7 +530,7 @@ What has to be declared, when, and the official sources are in `docs/fiscalite/O
 
 ### Radar
 
-`g a`, and one line on the dashboard. It answers "is there something I have to do?": what needs action, what to
+`g g`, and one line on the dashboard. It answers "is there something I have to do?": what needs action, what to
 watch, what was checked and is fine, the main figures, and the money due in and out over six weeks.
 
 - **Each module reports for itself** through the `radar.report` hook (`api/src/modules/*/radar.ts`); `core` adds the
@@ -550,7 +550,7 @@ watch, what was checked and is fine, the main figures, and the money due in and 
 2. Register it in `api/src/modules/registry.ts` and export its schema from
    `api/src/db/schema.ts`. Then run `make db-generate NAME=<id>_init`.
 3. **Web.** Create `web/src/modules/<id>/index.tsx` exporting a `WebModule` with the
-   same id: nav items (with `g x` shortcuts), routes, ⌘K commands and settings entries.
+   same id: nav items (with `g` shortcuts: a letter opens one screen only, a test checks it), routes, ⌘K commands and settings entries.
    Register it in `web/src/modules/registry.ts`.
 
 Modules never import each other's internals. They meet through two extension points:
@@ -590,7 +590,8 @@ Press `?` in the app for the full list.
 | `g` then `s m i` | Go to stock, movements, stock operations |
 | `g` then `a r x y` | Go to purchase orders, receipts, supplier invoices, supplier avoirs |
 | `g` then `e t b w` | Go to encaissements, effets (cheques and traites), customer balances, retenues à la source |
-| `g` then `n j` | Go to tax declarations, journals |
+| `g` then `n j q z` | Go to tax declarations, journals, TEJ certificates, dossier fiscal |
+| `g` then `g` | Go to the radar |
 | `c` then `d k l f v`, `a r x y` | Create that document, from any screen (same second letter as `g`) |
 | `c` then `c o p e` | Create a client, supplier, product, encaissement |
 | `Ctrl Shift Enter` | Validate the document (a new one is saved first; the confirmation stays) |
