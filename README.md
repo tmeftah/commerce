@@ -77,8 +77,9 @@ make prod         # creates .env from .env.example if missing, builds, starts on
 3. In `.env`, set `BACKUP_COPY_PATH` to a folder on another disk or a network share.
 4. Production runs behind Traefik, which handles HTTPS: set `DOMAIN` and the three `TRAEFIK_…` names in
    `.env`, then `make prod`. This adds `docker-compose.traefik.yml`: the app joins Traefik's Docker network
-   (which must exist) and gets its routing labels. `APP_PORT` is also published on the host, and Docker
-   ports usually bypass `ufw`: set `APP_PORT=127.0.0.1:8080` so the app can't be reached without HTTPS.
+   (which must exist), gets its routing labels and publishes no port on the host. Needs Docker Compose
+   2.24.4 or newer. Without `DOMAIN`, `APP_PORT` is published, and Docker ports usually bypass `ufw`: set
+   `APP_PORT=127.0.0.1:8080` to keep the app off the internet.
 
 One container serves the API and the built web app. A second container runs a backup at startup
 (unless a recent one exists), then every `BACKUP_INTERVAL_HOURS`, and keeps the newest
@@ -100,7 +101,7 @@ the host in `./data` (the SQLite DB) and `./backups`. Migrations run automatical
 
 | `.env` | Default | |
 |---|---|---|
-| `APP_PORT` | 8080 | Host port |
+| `APP_PORT` | 8080 | Host port; not used when `DOMAIN` is set |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | admin / change-me-now | Superadmin, created on first start only |
 | `MODULES` | all | Comma-separated module ids to enable, e.g. `core,products` |
 | `DOMAIN` | | Domain served through Traefik; empty = no Traefik |

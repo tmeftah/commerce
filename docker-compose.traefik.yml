@@ -1,6 +1,8 @@
 # HTTPS through Traefik. The Makefile adds this file to docker-compose.yml when DOMAIN is set in .env.
 services:
   app:
+    # Traefik reaches the app over the Docker network: no port on the host (Compose 2.24.4 or newer)
+    ports: !reset []
     environment:
       COOKIE_SECURE: "true"
     networks: [default, traefik]
