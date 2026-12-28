@@ -73,6 +73,16 @@ export const zId = z.number({ error: "Requis." }).int().positive();
 export const zOptId = zId.nullish().transform((v) => v ?? null);
 /** Integer in the smallest unit (millimes / thousandths / bp). */
 export const zInt = (min = 0) => z.number({ error: "Nombre requis." }).int("Nombre entier requis.").min(min, `Minimum ${min}.`);
+/** Quantity in thousandths: 10 million units at most. A barcode typed as a quantity is far above. */
+export const MAX_QUANTITY = 10_000_000_000;
+const TOO_MANY = "Quantité trop grande : est-ce un code-barres ?";
+export const zQuantity = z.number({ error: "Quantité requise." }).int().min(-MAX_QUANTITY, TOO_MANY).max(MAX_QUANTITY, TOO_MANY);
+/** Unit price of a document line, in millimes: 100 million DT at most. */
+export const zUnitPrice = zInt().max(100_000_000_000, "Prix trop élevé.");
+/** Total of a document, in millimes: 10 billion DT at most, so that sums stay exact. */
+export function assertTotal(total: number) {
+  if (total > 10_000_000_000_000) throw validationError({}, "Le total du document est anormalement élevé : vérifiez les quantités et les prix.");
+}
 /** A date that exists in the calendar (no 31 February) in a plausible year. */
 const isRealDate = (s: string) => {
   const d = new Date(`${s}T00:00:00Z`);

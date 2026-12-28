@@ -1,0 +1,19 @@
+# Status of the serious findings
+
+Fixed on branch `fix/audit-serious`; tests in `api/src/integrity.test.ts`, except UXC-01, checked in a browser.
+
+| Finding | Subject | Status |
+|---|---|---|
+| SAL-01, PRD-01 | TVA stays at 0 % after an exempt customer | Fixed |
+| ACC-01, TAX-3, SAL-08 | TVA of uninvoiced deliveries declared twice | Fixed: amount given, then a reminder in the month of the invoice |
+| SAL-02 | Delivery not invoiceable again after a full credit note | Fixed |
+| UXC-01, DB-03 | Scanned barcode goes into the quantity; no maximum quantity | Fixed |
+| STK-01 | Supplier credit note never corrects the CMP | Fixed |
+| PRD-02 | Import with the model reference creates a phantom variant | Fixed |
+| PRD-03 | Deleting a price list erases prices | Fixed |
+| OPS-01 | Bad `BACKUP_KEEP` deletes all backups | Fixed |
+| DB-02 | Rebuilding a table in a migration deletes rows | Fixed |
+| DB-01 | Slow stock query | Fixed |
+| UXC-06 | Phone and tablet | Out of scope: desktop only for now |
+
+The medium and minor findings are still open.

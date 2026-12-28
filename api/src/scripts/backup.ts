@@ -3,10 +3,10 @@
 // BACKUP_COPY_DIR: second destination (external disk, network share…), pruned the same way.
 // --auto (backup service): does nothing when a recent backup exists, so restarts don't pile them up.
 import { config } from "../config";
-import { backupDatabase, copyBackup, latestBackupAge, pruneBackups } from "../lib/backup";
+import { backupDatabase, backupsToKeep, copyBackup, latestBackupAge, pruneBackups } from "../lib/backup";
 
 const args = process.argv.slice(2);
-const keep = Number(args.find((a) => /^\d+$/.test(a)) ?? process.env.BACKUP_KEEP ?? 30);
+const keep = backupsToKeep(args.find((a) => /^\d+$/.test(a)) ?? process.env.BACKUP_KEEP);
 const intervalMs = Number(process.env.BACKUP_INTERVAL_HOURS ?? 24) * 3600_000;
 const age = latestBackupAge();
 

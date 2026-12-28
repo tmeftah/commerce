@@ -8,7 +8,7 @@ import { db, type Tx } from "../../db/client";
 import { assertNotClosed, ChainQuota, checkCreditNote, correctedPrice, isPriceCorrection, linkLines, openQuantitySql, trimCreditNote } from "../../lib/chain";
 import { nextFreeNumber } from "../../lib/numbering";
 import { conflict, notFound, validationError } from "../../lib/errors";
-import { frDate, localToday } from "../../lib/http";
+import { assertTotal, frDate, localToday } from "../../lib/http";
 import { productSuppliers, products, suppliers, units, variants } from "../products/schema";
 import { purchaseDocumentLines, purchaseDocumentLinks, purchaseDocuments, type PriceChange, type SupplierSnapshot } from "./schema";
 import type { PurchaseInput } from "./validation";
@@ -175,6 +175,7 @@ export function writePurchase(tx: Tx, input: PurchaseInput, userId: number | nul
   if (input.type === "invoice" && input.receivedOn && input.receivedOn < input.date) throw validationError({ receivedOn: "Antérieure à la date de la facture." });
   assertNewReference(tx, input, existingId);
   const totals = computeDocument(lines, { fodecBp: DEFAULT_FODEC_BP, stamp: flow.stamped && input.applyStamp ? DEFAULT_STAMP_MILLIMES : 0 });
+  assertTotal(totals.total);
   const row = {
     type: input.type, supplierId: input.supplierId, date: input.date,
     dueDate: !flow.hasDueDate ? null : input.dueDate ?? (input.type === "invoice" ? addDays(input.date, supplier.paymentTermsDays) : null),

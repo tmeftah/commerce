@@ -341,13 +341,16 @@ function writeGroup(q: RawSql, key: string, rows: Parsed[], refs: Refs, opts: Im
     }));
   }
 
-  const results: { action: "create" | "update" }[] = [];
+  const results: { action: "create" | "update"; reason?: string }[] = [];
   const attrIds = new Set<number>();
   const variantCount = () => q.get<{ n: number }>("select count(*) as n from product_variants where product_id = ?", productId)!.n;
   for (const r of rows) {
     // variant: by reference; a simple product's single variant carries the product reference
     const existing = q.get<{ id: number; productId: number }>("select id, product_id as productId from product_variants where sku = ?", r.sku);
     if (existing && existing.productId !== productId) throw new RowError(`La référence ${r.sku} appartient déjà à un autre produit.`);
+    // the reference of the product itself: its fields and common prices, never a new variant
+    const model = exists && !existing && !r.parentSku && r.sku === key;
+    const own = model ? q.all<{ id: number }>("select id from product_variants where product_id = ?", productId) : [];
     let variantId: number;
     const name = r.variantName ?? (r.attrs.length ? r.attrs.map((a) => a.value).join(" / ") : null);
     if (existing) {
@@ -357,6 +360,15 @@ function writeGroup(q: RawSql, key: string, rows: Parsed[], refs: Refs, opts: Im
       if (r.weight != null) cols.push(["weight_grams", r.weight]);
       patch(q, "product_variants", variantId, cols);
       results.push({ action: "update" });
+    } else if (own.length) {
+      if (own.length > 1 && (r.barcodes.length || r.attrs.length || r.weight != null)) {
+        throw new RowError(`${r.sku} est la référence du modèle, qui a ${own.length} variantes : donnez le code-barres, le poids et les attributs sur la ligne de chaque variante.`);
+      }
+      variantId = own[0].id;
+      const kept = own.length > 1 && r.prices.length
+        ? q.get<{ n: number }>(`select count(distinct pp.variant_id) as n from product_prices pp where pp.product_id = ? and pp.variant_id is not null and pp.price_list_id in (${r.prices.map(() => "?").join()})`, productId, ...r.prices.map((p) => p.priceListId))!.n
+        : 0;
+      results.push({ action: "update", reason: kept ? `Prix commun mis à jour ; ${kept} variante(s) gardent leur propre prix.` : undefined });
     } else {
       const count = variantCount();
       variantId = q.insert(
@@ -383,7 +395,7 @@ function writeGroup(q: RawSql, key: string, rows: Parsed[], refs: Refs, opts: Im
     }
 
     // supplier terms and prices go on the variant once the product has several
-    const scopeVariant = isGroup || variantCount() > 1 ? variantId : null;
+    const scopeVariant = !own.length && (isGroup || variantCount() > 1) ? variantId : null;
     if (r.supplier) {
       const s = r.supplier;
       const cur = q.get<{ id: number }>("select id from product_suppliers where product_id = ? and supplier_id = ? and variant_id is ?", productId, s.supplierId, scopeVariant);

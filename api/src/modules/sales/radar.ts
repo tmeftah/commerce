@@ -1,5 +1,6 @@
 import { formatAmount, formatRate, roundHalfUp, shiftDate, type RadarPart, type RadarSettings, type RadarSignal } from "@app/shared";
 import { raw } from "../../db/raw";
+import { keptQuantity } from "../../lib/chain";
 import { unitCosts } from "../products/service";
 
 const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
@@ -37,7 +38,7 @@ export function salesRadar(may: { invoices: boolean; deliveries: boolean; costs:
       const lines = raw().all<{ variantId: number | null; label: string; quantity: number; net: number }>(
         // a credit note without goods coming back (price correction) lowers the amount, not the quantity
         `select l.variant_id as variantId, max(l.description) as label,
-           sum(case when d.type = 'invoice' then l.quantity when json_extract(d.ext, '$.stock.restock') is 0 then 0 else -l.quantity end) as quantity,
+           sum(case when d.type = 'invoice' then l.quantity when json_extract(d.ext, '$.stock.restock') is 0 and json_extract(d.ext, '$.stock.kept') is not 1 then 0 else -l.quantity end) as quantity,
            sum(case when d.type = 'credit_note' then -l.net else l.net end) as net
          from sales_document_lines l join sales_documents d on d.id = l.document_id
          where d.type in ('invoice', 'credit_note') and d.status = 'validated' and d.date between ? and ? group by coalesce(l.variant_id, -l.id)`, from, today);
@@ -66,7 +67,7 @@ export function salesRadar(may: { invoices: boolean; deliveries: boolean; costs:
   if (may.deliveries) {
     const old = raw().all<{ id: number; number: string; name: string; amount: number }>(
       `select d.id, d.number, c.name, cast(round(sum(l.total * (l.quantity - l.billed) * 1.0 / l.quantity)) as integer) as amount
-       from (select x.*, (select coalesce(sum(i.quantity), 0) from sales_document_lines i join sales_documents di on di.id = i.document_id
+       from (select x.*, (select coalesce(sum(i.quantity - ${keptQuantity("sales", "i.id")}), 0) from sales_document_lines i join sales_documents di on di.id = i.document_id
                where i.source_line_id = x.id and di.type = 'invoice' and di.status = 'validated') as billed from sales_document_lines x where x.quantity > 0) l
        join sales_documents d on d.id = l.document_id join customers c on c.id = d.customer_id
        where d.type = 'delivery' and d.status = 'validated' and d.date < ? and l.quantity > l.billed

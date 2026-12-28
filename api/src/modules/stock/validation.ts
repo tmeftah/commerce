@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { zControlMode } from "../issues";
-import { zDate, zId, zOptId, zOptStr, zStr } from "../../lib/http";
+import { zDate, zId, zOptId, zOptStr, zQuantity, zStr } from "../../lib/http";
 
 export const operationInput = z.object({
   type: z.enum(["adjustment", "transfer", "count"]),
@@ -14,7 +14,7 @@ export const operationInput = z.object({
   lines: z
     .array(z.object({
       variantId: zId,
-      quantity: z.number().int(),
+      quantity: zQuantity,
       /** count: how long ago the quantity was entered (ms). An age, so that the clock of the computer doesn't matter. */
       countedAgo: z.number().int().min(0).max(30 * 86_400_000).nullish(),
     }))

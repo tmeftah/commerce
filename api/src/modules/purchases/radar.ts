@@ -1,11 +1,12 @@
 import { shiftDate, type RadarPart, type RadarSettings } from "@app/shared";
 import { raw } from "../../db/raw";
+import { keptQuantity } from "../../lib/chain";
 
 /** Goods received that the supplier has not invoiced: a debt that shows nowhere yet. */
 export function purchasesRadar(today: string, s: RadarSettings): RadarPart {
   const old = raw().all<{ id: number; number: string; name: string; amount: number }>(
     `select d.id, d.number, f.name, cast(round(sum(l.total * (l.quantity - l.billed) * 1.0 / l.quantity)) as integer) as amount
-     from (select x.*, (select coalesce(sum(i.quantity), 0) from purchase_document_lines i join purchase_documents di on di.id = i.document_id
+     from (select x.*, (select coalesce(sum(i.quantity - ${keptQuantity("purchases", "i.id")}), 0) from purchase_document_lines i join purchase_documents di on di.id = i.document_id
              where i.source_line_id = x.id and di.type = 'invoice' and di.status = 'validated') as billed from purchase_document_lines x where x.quantity > 0) l
      join purchase_documents d on d.id = l.document_id join suppliers f on f.id = d.supplier_id
      where d.type = 'receipt' and d.status = 'validated' and d.date < ? and l.quantity > l.billed

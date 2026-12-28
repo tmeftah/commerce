@@ -18,7 +18,7 @@ import { useHotkey } from "@/lib/hotkeys";
 import { cn, formatDateTime, narrowStale, todayISO, useDebounced } from "@/lib/utils";
 import { useCatalogOptions } from "@/modules/products/api";
 import { LineButtons, useLineMenu, type LineEdit } from "@/components/line-menu";
-import { LineSearch, type LookupItem } from "@/modules/products/line-search";
+import { LineSearch, scanArticle, type LookupItem } from "@/modules/products/line-search";
 import { SupplierDialog } from "@/modules/products/suppliers";
 import { Slot } from "@/modules/slots";
 import { Button, Spinner } from "@/components/ui/button";
@@ -503,6 +503,7 @@ function Editor() {
                             title={errors[`lines.${i}.quantity`]}
                             value={l.quantity}
                             suffix={l.unit ?? undefined}
+                            onScan={scanArticle}
                             onValue={(n) => patchLine(l.key, { quantity: n ?? 0 })}
                             onKeyDown={(e) => {
                               if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) { e.preventDefault(); document.getElementById("line-search")?.focus(); }

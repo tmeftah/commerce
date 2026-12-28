@@ -374,11 +374,11 @@ export const stockModule: ApiModule = {
     "sales.document.cancelled": (tx, doc, user) => onSalesDocumentCancelled(tx, doc, user),
     "purchases.document.validated": (tx, doc, user, issues) => {
       onPurchaseDocumentValidated(tx, doc, user, issues);
-      if (doc.type === "invoice" || doc.type === "receipt") repriceReceipts(tx, doc.id);
+      if (doc.type !== "order") repriceReceipts(tx, doc.id);
     },
     "purchases.document.cancelled": (tx, doc, user) => {
       onPurchaseDocumentCancelled(tx, doc, user);
-      if (doc.type === "invoice" || doc.type === "receipt") repriceReceipts(tx, doc.id);
+      if (doc.type !== "order") repriceReceipts(tx, doc.id);
     },
     "products.usage": (tx, variantIds) =>
       tx.select({ n: count() }).from(stockMovements).where(inArray(stockMovements.variantId, variantIds)).get()!.n +

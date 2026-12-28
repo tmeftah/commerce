@@ -8,7 +8,7 @@ import { conflict, notFound, validationError } from "../../lib/errors";
 import { assertNoBlock, listSome, raise, type ControlMode, type Issue } from "../issues";
 import { isModuleEnabled, type PurchaseDocumentEvent, type SalesDocumentEvent } from "../hooks";
 import { products, units, variants } from "../products/schema";
-import { openQuantitySql } from "../../lib/chain";
+import { keptQuantity, openQuantitySql, priceCorrections } from "../../lib/chain";
 import { bestCost } from "../products/service";
 import { salesDocumentLines } from "../sales/schema";
 import type { AuthUser } from "../types";
@@ -98,23 +98,82 @@ const storeCost = (tx: Tx, variantId: number, avgCost: number) =>
   tx.insert(stockCosts).values({ variantId, avgCost }).onConflictDoUpdate({ target: stockCosts.variantId, set: { avgCost, updatedAt: new Date() } }).run();
 
 /**
- * Rebuilds the CMP from the movements, as if the cancelled receipts had never come in.
- * Used after a cancellation: removing one receipt from an average can't be done on the average alone.
+ * Goods sent back to the supplier, per movement that had brought them in: that of the invoice or receipt
+ * the credit note comes from first, then the others of the chain. `rest` is what could not be matched,
+ * per credit note line.
+ */
+function returnedReceipts(tx: Tx, moves: { id: number; kind: MovementKind; quantity: number; sourceType: string | null; sourceLineId: number | null; cancelled: number }[]) {
+  const { lines } = CHAINS.purchases;
+  const taken = new Map<number, number>();
+  const rest = new Map<number, number>();
+  for (const m of moves) if (isReturn(m)) rest.set(m.sourceLineId!, (rest.get(m.sourceLineId!) ?? 0) - m.quantity);
+  for (const [lineId, sent] of rest) {
+    if (sent <= 0) continue;
+    const up = tx.all<{ id: number }>(sql`
+      with recursive up(id, source_line_id, depth) as (
+        select id, source_line_id, 0 from ${lines} where id = ${lineId}
+        union all
+        select l.id, l.source_line_id, up.depth + 1 from ${lines} l join up on l.id = up.source_line_id where up.depth < 20
+      )
+      select id from up order by depth`).map((r) => r.id);
+    const chain = tx.all<{ id: number }>(sql`
+      with recursive tree(id) as (
+        select ${up.at(-1) ?? lineId}
+        union all
+        select l.id from ${lines} l join tree t on l.source_line_id = t.id
+      )
+      select id from tree`).map((r) => r.id);
+    let left = sent;
+    for (const source of new Set([...up, ...chain])) {
+      for (const m of moves) {
+        if (!left) break;
+        if (m.kind !== "receipt" || m.cancelled || m.sourceType !== "purchases" || m.sourceLineId !== source) continue;
+        const n = Math.min(left, m.quantity - (taken.get(m.id) ?? 0));
+        if (n <= 0) continue;
+        taken.set(m.id, (taken.get(m.id) ?? 0) + n);
+        left -= n;
+      }
+    }
+    rest.set(lineId, left);
+  }
+  return { taken, rest };
+}
+const isReturn = (m: { kind: MovementKind; sourceType: string | null; sourceLineId: number | null }) =>
+  (m.kind === "purchase_return" || m.kind === "purchase_return_cancel") && m.sourceType === "purchases" && m.sourceLineId != null;
+
+/**
+ * Rebuilds the CMP from the movements, as if the cancelled receipts and the goods sent back to the
+ * supplier had never come in: taking one receipt out of an average can't be done on the average alone.
  */
 function recomputeAverageCost(tx: Tx, variantId: number) {
-  const moves = tx.all<{ quantity: number; kind: MovementKind; unitCost: number | null; cancelled: number }>(sql`
-    select m.quantity, m.kind, m.unit_cost as unitCost,
+  const moves = tx.all<{ id: number; quantity: number; kind: MovementKind; unitCost: number | null; sourceType: string | null; sourceLineId: number | null; cancelled: number }>(sql`
+    select m.id, m.quantity, m.kind, m.unit_cost as unitCost, m.source_type as sourceType, m.source_line_id as sourceLineId,
       (m.source_type = 'purchases' and exists (select 1 from purchase_documents d where d.id = m.source_id and d.status = 'cancelled')) as cancelled
     from stock_movements m where m.variant_id = ${variantId} order by m.id`);
+  const { taken, rest } = returnedReceipts(tx, moves);
   let onHand = 0;
   let avg: number | null = null;
+  let removed = false;
   for (const m of moves) {
-    if (m.cancelled) continue;
+    if (m.cancelled) {
+      removed = true;
+      continue;
+    }
+    if (isReturn(m)) {
+      // matched with the receipt it takes off; only what matched nothing leaves at the average
+      onHand -= rest.get(m.sourceLineId!) ?? 0;
+      rest.delete(m.sourceLineId!);
+      continue;
+    }
+    const back = taken.get(m.id) ?? 0;
+    const quantity = m.quantity - back;
+    if (back) removed = true;
+    if (back && !quantity) continue;
     if (m.kind === "receipt" && m.unitCost) {
       const held = Math.max(0, onHand);
-      avg = avg == null ? m.unitCost : Math.round((held * avg + m.quantity * m.unitCost) / (held + m.quantity));
-    } else avg ??= m.unitCost || null;
-    onHand += m.quantity;
+      avg = avg == null ? m.unitCost : Math.round((held * avg + quantity * m.unitCost) / (held + quantity));
+    } else if (!removed || quantity > 0) avg ??= m.unitCost || null; // later outputs carry the cost of what was removed
+    onHand += quantity;
   }
   if (avg != null) storeCost(tx, variantId, avg);
   else tx.delete(stockCosts).where(eq(stockCosts.variantId, variantId)).run();
@@ -240,7 +299,8 @@ function chainState(tx: Tx, module: ChainModule, root: { id: number; quantity: n
       union all
       select l.id from ${lines} l join tree t on l.source_line_id = t.id
     )
-    select l.id, l.document_id as documentId, d.type, d.number, d.ext, l.variant_id as variantId, l.quantity, l.net + l.fodec_amount as cost,
+    select l.id, l.document_id as documentId, d.type, d.number, d.ext, l.variant_id as variantId,
+      l.quantity - ${sql.raw(keptQuantity(module, "l.id"))} as quantity, l.net + l.fodec_amount as cost,
       (select coalesce(sum(m.quantity), 0) * ${sign} from stock_movements m
        where m.source_type = ${module} and m.source_line_id = l.id and m.kind in (${kind}, ${cancel})) as moved
     from ${lines} l join ${docs} d on d.id = l.document_id
@@ -424,6 +484,7 @@ export function onPurchaseDocumentValidated(tx: Tx, doc: PurchaseDocumentEvent, 
       sent.add(l.variantId!);
     }
     reportShortages(tx, [...sent].map((v) => [v, warehouseId]), user, issues);
+    for (const v of sent) recomputeAverageCost(tx, v);
     return;
   }
   for (const l of lines) {
@@ -437,32 +498,37 @@ export function onPurchaseDocumentValidated(tx: Tx, doc: PurchaseDocumentEvent, 
 }
 
 /**
- * The supplier's invoice has the last word on the price: the goods it covers are valued at it, and the
- * CMP is rebuilt. Called when an invoice is validated or cancelled (the receipt's own price comes back).
+ * The supplier's invoice has the last word on the price, once its price corrections (avoirs) are taken off:
+ * the goods it covers are valued at it, and the CMP is rebuilt. Called when an invoice, a receipt or an
+ * avoir is validated or cancelled (the receipt's own price then comes back).
  */
-export function repriceReceipts(tx: Tx, invoiceId: number) {
+export function repriceReceipts(tx: Tx, documentId: number) {
   const { lines, docs } = CHAINS.purchases;
-  const roots = new Set(tx.all<{ id: number }>(sql`select id from ${lines} where document_id = ${invoiceId} and variant_id is not null and source_line_id is not null`).map((l) => chainRoot(tx, "purchases", l.id).id));
+  const roots = new Set(tx.all<{ id: number }>(sql`select id from ${lines} where document_id = ${documentId} and variant_id is not null and source_line_id is not null`).map((l) => chainRoot(tx, "purchases", l.id).id));
   const touched = new Set<number>();
   for (const root of roots) {
-    const rows = tx.all<{ id: number; type: string; source: number | null; variantId: number; quantity: number; cost: number; moved: number }>(sql`
+    const rows = tx.all<{ id: number; type: string; source: number | null; variantId: number; quantity: number; kept: number; value: number; moved: number }>(sql`
       with recursive tree(id) as (
         select ${root}
         union all
         select l.id from ${lines} l join tree t on l.source_line_id = t.id
       )
-      select l.id, d.type, l.source_line_id as source, l.variant_id as variantId, l.quantity, (l.net + l.fodec_amount) * 1000.0 / l.quantity as cost,
+      select l.id, d.type, l.source_line_id as source, l.variant_id as variantId, l.quantity, ${sql.raw(keptQuantity("purchases", "l.id"))} as kept, l.net + l.fodec_amount as value,
         (select coalesce(sum(m.quantity), 0) from stock_movements m where m.source_type = 'purchases' and m.source_line_id = l.id and m.kind in ('receipt', 'receipt_cancel')) as moved
       from ${lines} l join ${docs} d on d.id = l.document_id
       where l.id in (select id from tree) and d.status = 'validated' and d.type in ('receipt', 'invoice') and l.variant_id is not null and l.quantity > 0
-      order by d.id, l.id`);
-    // units an invoice covers without having brought them in itself
-    const invoices = rows.filter((r) => r.type === "invoice" && r.cost > 0).map((r) => ({ ...r, left: r.quantity - r.moved }));
-    for (const r of rows.filter((x) => x.type === "receipt" && x.moved > 0)) {
-      let left = r.moved;
-      let value = 0;
+      order by d.id, l.id`).map((r) => ({ ...r, cost: ((r.value - (r.type === "invoice" ? priceCorrections(tx, "purchases", r.id) : 0)) * 1000) / r.quantity }));
+    // units an invoice covers without having brought them in itself; those credited and invoiced again are covered by the new one
+    const invoices = rows.filter((r) => r.type === "invoice" && r.cost > 0).map((r) => ({ ...r, left: Math.max(0, r.quantity - r.kept - r.moved) }));
+    for (const r of rows.filter((x) => x.moved > 0)) {
+      const direct = r.type === "invoice";
+      if (direct && r.value <= 0) continue;
+      const self = direct ? Math.min(r.moved, r.quantity - r.kept) : 0;
+      let left = r.moved - self;
+      let value = self * r.cost;
       // the invoices of this receipt first, then those made straight from the order
-      for (const inv of [...invoices.filter((x) => x.source === r.id), ...invoices.filter((x) => !rows.some((y) => y.type === "receipt" && y.id === x.source))]) {
+      for (const inv of [...invoices.filter((x) => x.source === r.id), ...invoices.filter((x) => x.source !== r.id && !rows.some((y) => y.type === "receipt" && y.id === x.source))]) {
+        if (inv.id === r.id) continue;
         const n = Math.min(left, inv.left);
         if (n <= 0) continue;
         value += n * inv.cost;
@@ -479,7 +545,7 @@ export function repriceReceipts(tx: Tx, invoiceId: number) {
   for (const v of touched) recomputeAverageCost(tx, v);
 }
 
-/** Cancelling a purchase document reverses its movements and takes its receipts out of the CMP. */
+/** Cancelling a purchase document reverses its movements and rebuilds the CMP without them. */
 export function onPurchaseDocumentCancelled(tx: Tx, doc: PurchaseDocumentEvent, user: AuthUser | null) {
   const moved = tx
     .select()
@@ -503,7 +569,7 @@ export function onPurchaseDocumentCancelled(tx: Tx, doc: PurchaseDocumentEvent, 
   );
   // checked once both are posted: goods that stay in are not missing
   reportShortages(tx, back.filter((m) => m.quantity < 0).map((m) => [m.variantId, m.warehouseId]), user);
-  for (const variantId of new Set([...moved.filter((m) => m.kind === "receipt"), ...kept].map((m) => m.variantId!))) recomputeAverageCost(tx, variantId);
+  for (const variantId of new Set([...moved, ...kept].map((m) => m.variantId!))) recomputeAverageCost(tx, variantId);
 }
 
 /* ───────────────────────────── reservations ───────────────────────────── */

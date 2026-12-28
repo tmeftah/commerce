@@ -11,7 +11,7 @@ import { useBack, useFreshKey } from "@/lib/history";
 import { useHotkey } from "@/lib/hotkeys";
 import { cn, formatDateTime, todayISO } from "@/lib/utils";
 import { LineButtons, useLineMenu, type LineEdit } from "@/components/line-menu";
-import { LineSearch, type LookupItem } from "@/modules/products/line-search";
+import { LineSearch, scanArticle, type LookupItem } from "@/modules/products/line-search";
 import { LoadError, loadFailed } from "@/components/load-error";
 import { Button, Spinner } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/dialog";
@@ -346,6 +346,7 @@ function Editor() {
                       title={err}
                       value={l.quantity}
                       suffix={l.unit ?? undefined}
+                      onScan={scanArticle}
                       onValue={(n) => patchLine(l.key, { quantity: n ?? 0, countedAt: Date.now() })}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) { e.preventDefault(); document.getElementById("line-search")?.focus(); }

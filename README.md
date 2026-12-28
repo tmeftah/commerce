@@ -86,6 +86,10 @@ One container serves the API and the built web app. A second container runs a ba
 `BACKUP_KEEP` files. Data lives on
 the host in `./data` (the SQLite DB) and `./backups`. Migrations run automatically on start.
 
+- `BACKUP_KEEP` must be a whole number of at least 1. Any other value counts as 30.
+- Migrations run with foreign keys off, so rebuilding a table can't delete the rows that point to it. If a
+  migration leaves broken links, the app stops at startup and says which: restore the last backup.
+
 | `.env` | Default | |
 |---|---|---|
 | `APP_PORT` | 8080 | Host port |
@@ -212,6 +216,8 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
   These on-screen warnings are hidden from users without `products.costs.view`. Validation applies
   the loss control to everyone (see *Sales documents*).
 - Products and variants used by a document or a stock movement can't be deleted, only archived.
+- A price list can't be deleted while it is the default, holds prices, or is used by a customer or another list;
+  nor can a unit, brand or category that has products.
 
 #### Importing products (CSV or Excel)
 
@@ -243,6 +249,8 @@ Rules:
 - An empty cell never erases a value. Updates only change the columns that are mapped and filled.
 - Variants: rows that share a **Référence du modèle** (`parentSku`) become variants of one product.
   Their attribute columns (Taille, Couleur…) give the variant values.
+  A row whose reference is the model's updates the product itself and its common prices, and creates no variant.
+  Variants with their own price keep it, and the preview says so. A barcode, weight or attribute on such a row is an error.
 - Categories accept paths (`Outillage > Clés`). Missing categories, brands, suppliers and
   attribute values are created only when « Créer les éléments manquants » is ticked and the user
   has the matching rights.
@@ -275,6 +283,9 @@ Rules:
   - Partial credit notes round their own TVA, so together they can exceed the invoice by a few
     millimes. Validation then takes the excess off the last one (`trimCreditNote`).
   - It gives back the TVA that was invoiced, even if the customer became exempt since.
+- **Goods kept after a credit note.** When « Retour en stock » is unticked, « Le client garde la marchandise, à
+  refacturer » makes the BL invoiceable again. The goods do not move twice. The credit note can't be cancelled once
+  they are invoiced again. Purchases have the same box, for a new supplier invoice.
 - **Turnover** (dashboard) = invoices − credit notes, each in the month of its own date. A credit note
   without goods coming back lowers the amount of an article, not its quantity.
 - **Saving.** A form is sent once, even if `Ctrl S` is pressed twice. What is typed during a save stays
@@ -283,6 +294,10 @@ Rules:
   - selling at a loss: `sales.prices.belowcost` overrides the block
   - price 0 or 100 % discount: `sales.prices.free`
   - an invoice dated before the last validated one: `sales.documents.backdate`
+  - an article at 0 % TVA for a customer who is not exempt: `sales.prices.override`. A free-text line at 0 %, or an
+    exempt customer charged TVA, is only a warning
+- **TVA follows the customer.** Going from an exempt customer to a taxable one (in the form, or by copying a document)
+  puts the article's TVA back.
 - Validated documents are immutable. Cancelling requires that no active document was
   derived from it.
 - Without `sales.prices.override`, the server recomputes price, tax and discount from
@@ -365,6 +380,8 @@ Rules:
   - Each receipt updates it at the line's actual cost: net HT after discount, plus FODEC, per unit.
   - Articles never received fall back to the reference purchase cost.
   - Cancelling a receipt reverses the quantities and recomputes the CMP without it.
+  - Goods returned to the supplier are taken out of the CMP as if never received; a supplier price correction
+    lowers it. Cancelling the credit note undoes both.
   - The supplier's invoice has the last word: goods received at 20 and invoiced at 25 are valued at 25.
     Validation warns about the difference, and cancelling the invoice brings the receipt price back.
   - A receipt at price 0 leaves the CMP unchanged, and validation warns about it.
@@ -463,7 +480,10 @@ What has to be declared, when, and the official sources are in `docs/fiscalite/O
   - credit notes have their own TVA lines, in the month of the credit note
   - a TVA credit goes to the next month and never reduces the other taxes; at least 30 DT is due
 - **Checks before filing:** drafts of the month, goods delivered but not invoiced, missing matricule fiscal,
-  supplier payments without withholding, large cash payments, FODEC charged to customers.
+  supplier payments without withholding, large cash payments, FODEC charged to customers, invoices without TVA to a
+  customer who is not exempt.
+  - Goods delivered but not invoiced are listed with their TVA. If « TVA à reverser » was filled in that month, the
+    month of the invoice reminds you to deduct it, so that it is not paid twice.
 - **Marquer déposée** freezes the figures and closes the month (*Clôture de période*): this is what stops
   corrections of its invoices. If documents change all the same, the declaration shows filed and current amounts.
 - **Rouvrir** needs `accounting.declaration.reopen`, which `accounting.*` does not include. The latest month is
@@ -569,6 +589,8 @@ In document lines (sales and purchase documents, stock operations):
 - Type a reference, a name or scan a barcode, then `Enter`. The results show the available
   stock of the document's warehouse. Scanning the same item again increments its quantity, which
   makes inventory counts a matter of scanning shelf by shelf.
+- Scanning works while the cursor is in a quantity: the article is added and the quantity stays. A quantity
+  typed just before the scan is kept (`scanned` in `web/src/components/ui/input.tsx`).
 - `3*ref` adds the item with quantity 3.
 - `Shift Enter` adds a free-text line.
 - `Ctrl Backspace` deletes the current line, and `Alt ↑/↓` moves it.
@@ -591,6 +613,8 @@ make test   # shared maths (vitest) + API integration tests on a throwaway SQLit
 late stock counts, credit notes (limits, dates, rounding, stock, TVA), turnover, closing, concurrent edits, credit notes used on other invoices, credit
 limit, duplicate cheques and supplier invoices, CMP after a cancellation, deletion of used products,
 default passwords, rights given by managers, login limits, hidden costs and backup copies.
+
+`api/src/integrity.test.ts` covers the serious findings of the audit of 28/12/2026 (`docs/audit/2026-12-28/`).
 
 `api/src/accounting.test.ts` covers the tax declaration: calculation, deadlines and penalties, journals, filing,
 closing, reopening, the TEJ file, the Excel file and rights. `api/src/radar.test.ts` covers the radar, and that it shows nobody more than their rights.

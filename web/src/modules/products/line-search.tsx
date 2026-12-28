@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CornerDownLeft, Search } from "lucide-react";
+import { toast } from "sonner";
 import { formatAmount, formatQty } from "@app/shared";
 import { api, errorMessage } from "@/lib/api";
 import { cn, useDebounced } from "@/lib/utils";
@@ -27,6 +28,8 @@ export interface LookupItem {
 }
 
 type LookupResult = { items: LookupItem[]; exact: boolean };
+/** Hands a barcode scanned in another field over to the article search of the page. */
+export const scanArticle = (code: string) => document.getElementById("line-search")?.dispatchEvent(new CustomEvent("scan", { detail: code }));
 const QTY_PREFIX = /^(\d+(?:[.,]\d+)?)\s*[*x×]\s*(.+)$/i;
 
 /**
@@ -81,11 +84,38 @@ export function LineSearch({
     setOpen(false);
   };
 
+  /** Adds the only article a text designates; says whether it did. */
+  const pickExact = async (raw: string) => {
+    const rm = raw.match(QTY_PREFIX);
+    const n = rm ? Math.round(Number(rm[1].replace(",", ".")) * 1000) : 1000;
+    const r = await api.get<LookupResult>("/products/lookup", { q: rm ? rm[2] : raw, qty: n, priceListId, limit: 2, ...params });
+    if (r.items.length !== 1 && !r.exact) return false;
+    pick(r.items[0], n);
+    return true;
+  };
+  const input = useRef<HTMLInputElement>(null);
+  const onScan = useRef<(code: string) => void>(() => {});
+  onScan.current = async (code) => {
+    input.current?.focus();
+    setQ(code);
+    setOpen(true);
+    const found = await pickExact(code).catch((e) => void toast.error(`« ${code} » n'a pas été ajouté. ${errorMessage(e)}`));
+    if (found === false) toast.error(`Aucun article pour le code « ${code} ».`);
+    if (!found) input.current?.select(); // the next scan replaces it
+  };
+  useEffect(() => {
+    const el = input.current;
+    const listen = (e: Event) => onScan.current((e as CustomEvent<string>).detail);
+    el?.addEventListener("scan", listen);
+    return () => el?.removeEventListener("scan", listen);
+  }, []);
+
   return (
     <div className="relative border-t border-transparent p-2">
       <div className="relative">
         <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-fg-subtle" />
         <input
+          ref={input}
           id="line-search"
           autoFocus={autoFocus}
           value={q}
@@ -102,13 +132,9 @@ export function LineSearch({
               if (e.shiftKey && q.trim() && onFree) { onFree(q.trim()); setQ(""); return; }
               // scanner: the query may not be debounced yet → fetch the exact match now
               const raw = q.trim();
-              if (term !== raw && raw) {
-                const rm = raw.match(QTY_PREFIX);
-                const n = rm ? Math.round(Number(rm[1].replace(",", ".")) * 1000) : 1000;
-                const r = await api.get<LookupResult>("/products/lookup", { q: rm ? rm[2] : raw, qty: n, priceListId, limit: 2, ...params });
-                if (r.items.length === 1 || r.exact) return pick(r.items[0], n);
-              }
+              if (term !== raw && raw && (await pickExact(raw))) return;
               if (items[active]) pick(items[active]);
+              else input.current?.select(); // nothing found: the next scan replaces the text
             }
           }}
           placeholder={placeholder}

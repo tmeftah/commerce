@@ -20,7 +20,7 @@ import { useHotkey } from "@/lib/hotkeys";
 import { cn, formatDate, formatDateTime, narrowStale, todayISO, useDebounced } from "@/lib/utils";
 import { useCatalogOptions } from "@/modules/products/api";
 import { LineButtons, useLineMenu, type LineEdit } from "@/components/line-menu";
-import { LineSearch, type LookupItem } from "@/modules/products/line-search";
+import { LineSearch, scanArticle, type LookupItem } from "@/modules/products/line-search";
 import { Slot } from "@/modules/slots";
 import { Button, Spinner } from "@/components/ui/button";
 import { Autocomplete } from "@/components/ui/combobox";
@@ -192,15 +192,36 @@ function Editor() {
     if (next !== effectivePriceList) void applyTerms({ lines: v.lines, date: v.date, listId: next });
   };
 
+  /** Lines saved at 0 % for an exempt customer take back the TVA of their article (free lines: the usual rate). */
+  const restoreTax = async (lines: Line[], listId: number | null, wasExempt: boolean) => {
+    const bare = lines.filter((l) => !l.taxBp && (l.variantId || wasExempt));
+    const articles = bare.filter((l) => l.variantId);
+    try {
+      const rates = articles.length && listId
+        ? await api.post<{ taxBp: number }[]>("/products/prices/resolve", { priceListId: listId, date: v.date, items: articles.map((l) => ({ variantId: l.variantId, qty: l.quantity })) })
+        : [];
+      const usual = catalog.data?.taxRates.find((t) => t.isDefault)?.rateBp ?? 1900;
+      const tax = new Map(bare.map((l) => [l.key, l.variantId ? rates[articles.indexOf(l)]?.taxBp ?? 0 : usual]));
+      const changed = [...tax.values()].filter(Boolean).length;
+      if (!changed) return;
+      form.setValues((f) => ({ ...f, lines: f.lines.map((l) => (tax.get(l.key) ? { ...l, taxBp: tax.get(l.key)! } : l)) }));
+      toast(`TVA remise sur ${changed} ligne(s)`, { description: "Ce client n'est pas exonéré." });
+    } catch {
+      toast.error("Impossible de retrouver la TVA des articles : vérifiez le taux de chaque ligne.");
+    }
+  };
+
   /** A new customer brings their terms: their price list (when it differs) and their discount. */
   const changeCustomer = async (cid: number | null) => {
     const prevList = effectivePriceList;
     const lines = v.lines;
     set("customerId", cid);
     form.setValues((f) => ({ ...f, priceListId: null }));
-    if (!cid || !lines.some((l) => l.variantId)) return;
+    const wasExempt = !!cust?.vatExempt;
+    if (!cid || !lines.some((l) => l.variantId || (wasExempt && !l.taxBp))) return;
     const c = await qc.fetchQuery({ queryKey: ["/sales/customers", cid], queryFn: () => api.get<CustomerDetail>(`/sales/customers/${cid}`) });
     const next = c.priceListId ?? defaultPriceList;
+    if (!c.vatExempt) await restoreTax(lines, next, wasExempt);
     void applyTerms({ lines, date: v.date, listId: next !== prevList ? next : null, discountBp: c.discountBp, customerName: c.name });
   };
 
@@ -426,7 +447,7 @@ function Editor() {
     }
     const line: Line = {
       key: newKey(), sourceLineId: null, variantId: item.variantId, sku: item.sku, description: item.label, unit: item.unit, quantity: qty,
-      unitPrice: item.priceHt ?? 0, discountBp: cust?.discountBp ?? 0, taxBp: cust?.vatExempt ? 0 : item.taxBp, fodec: item.fodec,
+      unitPrice: item.priceHt ?? 0, discountBp: cust?.discountBp ?? 0, taxBp: item.taxBp, fodec: item.fodec, // shown and saved at 0 while the customer is exempt
     };
     form.setValues((f) => ({ ...f, lines: [...f.lines, line] }));
     setFocusKey(line.key);
@@ -821,6 +842,7 @@ function Editor() {
                             title={errors[`lines.${i}.quantity`]}
                             value={l.quantity}
                             suffix={l.unit ?? undefined}
+                            onScan={scanArticle}
                             onValue={(n) => changeQuantity(l, n ?? 0)}
                             onKeyDown={(e) => {
                               if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) { e.preventDefault(); document.getElementById("line-search")?.focus(); }

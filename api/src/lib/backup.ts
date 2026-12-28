@@ -13,8 +13,18 @@ export async function backupDatabase(dir = config.backupDir): Promise<string> {
   return file;
 }
 
+/** Number of backups to keep. Anything but a whole number from 1 up (empty, "30 jours", 0) means the default. */
+export function backupsToKeep(value: string | undefined, fallback = 30): number {
+  if (value === undefined) return fallback;
+  const n = /^\s*\d+\s*$/.test(value) ? Number(value) : 0;
+  if (n >= 1) return n;
+  console.warn(`BACKUP_KEEP="${value}" is not a number of files: keeping ${fallback}.`);
+  return fallback;
+}
+
 /** Deletes the oldest backups, keeping `keep` files. */
 export function pruneBackups(keep: number, dir = config.backupDir): string[] {
+  if (!Number.isInteger(keep) || keep < 1) throw new Error(`Refusing to prune backups down to ${keep}.`);
   if (!fs.existsSync(dir)) return [];
   const files = fs
     .readdirSync(dir)

@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useState, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
+import { forwardRef, useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 import { amountToInput, parseAmount, parseQty, parseRate, qtyToInput, rateToInput } from "@app/shared";
 import { cn } from "@/lib/utils";
 
@@ -92,12 +92,37 @@ type NumProps = Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange"
   onValue: (v: number | null) => void;
   invalid?: boolean;
   suffix?: string;
+  /** A barcode scanned while the cursor is here: the number comes back as it was, and the code is handed over. */
+  onScan?: (code: string) => void;
 };
 
+type Key = { char: string; at: number };
+/**
+ * The barcode in what was typed, and the text without it: characters that came far faster than
+ * by hand, or else a text that is not a number or is longer than any quantity. Null when there is none.
+ */
+function scanned(text: string, readable: boolean, keys: Key[]): { code: string; before: string } | null {
+  let from = keys.length - 1;
+  // one run of keys, uneven at times; a pause means that a quantity was typed before the scan
+  while (from > 0 && keys[from].at - keys[from - 1].at < 150) from--;
+  const run = keys.slice(Math.max(0, from));
+  const burst = run.map((k) => k.char).join("");
+  const pace = run.length > 1 ? (run[run.length - 1].at - run[0].at) / (run.length - 1) : Infinity;
+  // the cursor may have been in the middle of the number
+  const at = text.lastIndexOf(burst);
+  if (burst.trim().length >= 4 && pace < 50 && at >= 0) return { code: burst.trim(), before: text.slice(0, at) + text.slice(at + burst.length) };
+  const code = text.trim();
+  return code.length >= 4 && (!readable || /^\d{8,}$/.test(code)) ? { code, before: "" } : null;
+}
+
 function makeNumeric(parse: (s: string) => number | null, format: (n: number | null | undefined) => string) {
-  const C = forwardRef<HTMLInputElement, NumProps>(({ value, onValue, className, invalid, suffix, onBlur, ...props }, ref) => {
+  const C = forwardRef<HTMLInputElement, NumProps>(({ value, onValue, className, invalid, suffix, onBlur, onKeyDown, onScan, ...props }, ref) => {
     const [text, setText] = useState(format(value));
     const [focused, setFocused] = useState(false);
+    /** Value when the cursor came in, and when each character was typed since: to undo and recognise a scan. */
+    const start = useRef(value);
+    const keys = useRef<Key[]>([]);
+    const unreadable = (s: string) => !!onScan && s.trim() !== "" && parse(s) == null;
     useEffect(() => {
       // while typing, keep the raw text unless the value was changed from outside (e.g. a preset)
       if (!focused || (parse(text) ?? 0) !== (value ?? 0)) setText(format(value));
@@ -114,15 +139,33 @@ function makeNumeric(parse: (s: string) => number | null, format: (n: number | n
           value={text}
           onFocus={(e) => {
             setFocused(true);
+            start.current = value;
+            keys.current = [];
             e.target.select();
           }}
           onChange={(e) => {
             setText(e.target.value);
-            onValue(parse(e.target.value));
+            // not a number: the quantity must not become 0 without a word
+            if (!unreadable(e.target.value)) onValue(parse(e.target.value));
+          }}
+          onKeyDown={(e) => {
+            if (onScan && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) keys.current.push({ char: e.key, at: e.timeStamp });
+            const typed = e.currentTarget.value;
+            const scan = onScan && (e.key === "Enter" || e.key === "Tab") && !e.ctrlKey && !e.metaKey ? scanned(typed, !unreadable(typed), keys.current) : null;
+            if (scan) {
+              e.preventDefault();
+              // a quantity typed just before the scan stands
+              const kept = parse(scan.before) ?? start.current ?? null;
+              setText(format(kept));
+              onValue(kept);
+              onScan!(scan.code);
+              return;
+            }
+            onKeyDown?.(e);
           }}
           onBlur={(e) => {
             setFocused(false);
-            setText(format(parse(text)));
+            setText(format(unreadable(text) ? value : parse(text)));
             onBlur?.(e);
           }}
           {...props}

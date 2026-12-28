@@ -1,12 +1,13 @@
 import { eq } from "drizzle-orm";
 import {
-  computeDeclaration, declarationDrift, DEFAULT_TAX_SETTINGS, emptyInputs, formatAmount, latePenalty, monthlyDeadline, NO_WITHHOLDING, periodEnd, periodLabel, shiftPeriod,
+  computeDeclaration, declarationDrift, DEFAULT_TAX_SETTINGS, emptyInputs, formatAmount, latePenalty, monthlyDeadline, NO_WITHHOLDING, periodEnd, periodLabel, roundHalfUp, shiftPeriod,
   type Declaration, type DeclarationInputs, type MonthFigures, type TaxGroup, type TaxSettings, type VatLine,
 } from "@app/shared";
 import { getSetting } from "../../core/services";
 import { users } from "../../core/schema";
 import { db, type Tx } from "../../db/client";
 import { raw } from "../../db/raw";
+import { ChainQuota } from "../../lib/chain";
 import { localToday } from "../../lib/http";
 import { listSome } from "../issues";
 import { paymentSettings } from "../payments/service";
@@ -175,6 +176,22 @@ export interface TaxCheck {
 
 const MAX_ITEMS = 8;
 
+/** Deliveries between two dates not invoiced at the end of `until`, with the TVA of what is left. */
+function uninvoicedTax(from: string, to: string, until: string, tx: Tx) {
+  const quota = new ChainQuota(tx, "sales", "invoice", { validatedOnly: true, until });
+  const out = new Map<number, { id: number; number: string; name: string; tax: number }>();
+  for (const l of raw().all<{ line: number; quantity: number; vat: number; id: number; number: string; name: string }>(
+    `select l.id as line, l.quantity, l.tax as vat, d.id, d.number, c.name from sales_documents d join customers c on c.id = d.customer_id join sales_document_lines l on l.document_id = d.id
+     where d.type = 'delivery' and d.status = 'validated' and d.date between ? and ? and l.quantity > 0 order by d.date, d.id, l.position`, from, to)) {
+    const left = quota.takeUpTo(l.line, l.quantity);
+    if (!left) continue;
+    const doc = out.get(l.id) ?? { id: l.id, number: l.number, name: l.name, tax: 0 };
+    doc.tax += roundHalfUp((l.vat * left) / l.quantity);
+    out.set(l.id, doc);
+  }
+  return [...out.values()];
+}
+
 export function taxChecks(period: string, f: MonthFigures, inputs: DeclarationInputs, tx: Tx = db): TaxCheck[] {
   const [from, to] = [`${period}-01`, periodEnd(period)];
   const s = taxSettings(tx);
@@ -196,16 +213,34 @@ export function taxChecks(period: string, f: MonthFigures, inputs: DeclarationIn
   }
 
   // goods: the TVA is due at delivery (art. 5 of the code), whenever the invoice comes
-  const delivered = raw().all<{ id: number; number: string; name: string; total: number }>(
-    `select distinct d.id, d.number, c.name, d.total from sales_documents d join customers c on c.id = d.customer_id join sales_document_lines l on l.document_id = d.id
-     where d.type = 'delivery' and d.status = 'validated' and d.date between ? and ?
-       and not exists (select 1 from sales_document_lines s join sales_documents sd on sd.id = s.document_id where s.id = l.source_line_id and sd.type = 'invoice')
-       and l.quantity > (select coalesce(sum(i.quantity), 0) from sales_document_lines i join sales_documents di on di.id = i.document_id
-                          where i.source_line_id = l.id and di.type = 'invoice' and di.status = 'validated' and di.date <= ?)
-     order by d.date, d.id`, from, to, to);
-  if (delivered.length) {
-    add("warn", plural(delivered.length, "livraison du mois non facturée", "livraisons du mois non facturées"), "Pour des marchandises, la TVA est due dès la livraison. Facturez-les dans le mois, ou ajoutez leur TVA dans « TVA à reverser : autres régularisations ».",
-      delivered.map((d) => ({ label: `${d.number} · ${d.name} · ${formatAmount(d.total)}`, url: `/sales/${d.id}` })));
+  const notInvoiced = uninvoicedTax(from, to, to, tx);
+  if (notInvoiced.length) {
+    const vat = notInvoiced.reduce((n, d) => n + d.tax, 0);
+    add("warn", `${plural(notInvoiced.length, "livraison du mois non facturée", "livraisons du mois non facturées")}${vat ? ` : ${formatAmount(vat)} DT de TVA` : ""}`, `Pour des marchandises, la TVA est due dès la livraison. Le plus simple est de les facturer dans le mois.${vat ? ` Sinon, ajoutez ${formatAmount(vat)} DT dans « TVA à reverser », et déduisez-les le mois de la facture dans « TVA à déduire » : l'application vous le rappellera.` : ""}`,
+      notInvoiced.map((d) => ({ label: `${d.number} · ${d.name} · TVA ${formatAmount(d.tax)}`, url: `/sales/${d.id}` })));
+  }
+  // …and is counted again with the invoice, when it was added by hand in the month of the delivery
+  const late = raw().all<{ id: number; number: string; name: string; month: string; tax: number }>(
+    `select i.id, i.number, c.name, substr(d.date, 1, 7) as month, sum(il.tax) as tax
+     from sales_document_lines il join sales_documents i on i.id = il.document_id join customers c on c.id = i.customer_id
+       join sales_document_lines dl on dl.id = il.source_line_id join sales_documents d on d.id = dl.document_id
+     where i.type = 'invoice' and i.status = 'validated' and i.date between ? and ? and d.type = 'delivery' and d.date < ? and il.tax > 0
+     group by i.id, month order by i.date, i.id`, from, to, from)
+    .filter((r) => (declarationRow(r.month, tx)?.inputs?.vatRepayOther ?? 0) > 0);
+  if (late.length) {
+    const vat = late.reduce((n, r) => n + r.tax, 0);
+    const done = inputs.vatDeductionOther > 0;
+    add(done ? "info" : "warn", `TVA peut-être déjà déclarée à la livraison : ${formatAmount(vat)} DT`, `Ces factures portent sur des livraisons d'un mois où vous avez rempli « TVA à reverser ». Si c'était pour ces livraisons, ${done ? "vérifiez que « TVA à déduire » reprend leur TVA" : "saisissez leur TVA dans « TVA à déduire »"} : sinon vous la payez deux fois.`,
+      late.map((r) => ({ label: `${r.number} · ${r.name} · livrée en ${periodLabel(r.month)} · TVA ${formatAmount(r.tax)}`, url: `/sales/${r.id}` })));
+  }
+  const untaxed = raw().all<{ id: number; number: string; name: string; net: number }>(
+    `select d.id, d.number, c.name, sum(l.net) as net from sales_document_lines l join sales_documents d on d.id = l.document_id join customers c on c.id = d.customer_id
+       join product_variants v on v.id = l.variant_id join products p on p.id = v.product_id join tax_rates t on t.id = p.tax_rate_id
+     where d.type = 'invoice' and d.status = 'validated' and d.date between ? and ? and l.tax_bp = 0 and l.net > 0 and t.rate_bp > 0 and json_extract(d.customer_snapshot, '$.vatExempt') is not 1
+     group by d.id order by d.date, d.id`, from, to);
+  if (untaxed.length) {
+    add("warn", `${plural(untaxed.length, "facture", "factures")} sans TVA à un client qui n'est pas exonéré`, "L'article a normalement une TVA. Si c'est une erreur, corrigez la facture, ou faites un avoir et une nouvelle facture.",
+      untaxed.map((d) => ({ label: `${d.number} · ${d.name} · ${formatAmount(d.net)} HT`, url: `/sales/${d.id}` })));
   }
 
   const sales = journal("sales", from, to);

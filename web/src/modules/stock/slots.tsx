@@ -13,6 +13,8 @@ import { useStockSettings, useWarehouses } from "./api";
 interface StockExt {
   warehouseId?: number | null;
   restock?: boolean;
+  /** Without return: the goods stay where they are and will be invoiced again. */
+  kept?: boolean;
 }
 
 /** Warehouse of a sales document (and "retour en stock" on credit notes). */
@@ -38,8 +40,9 @@ export function SalesDocumentStock({ type, ext, onExt, editable }: SlotProps["sa
         </Field>
       )}
       {type === "credit_note" && (
-        <div className={cn("flex items-end pb-1.5", single && "col-span-2")}>
-          <Checkbox checked={restock} onChange={(b) => setStock({ restock: b })} disabled={!editable} label="Retour en stock" hint="Seulement ce qui était sorti du stock. Décochez pour un avoir sans retour de marchandise. Erreur de prix : mettez seulement la différence comme prix, les pièces pourront encore être rendues." />
+        <div className={cn("flex flex-col justify-end gap-2 pb-1.5", single && "col-span-2")}>
+          <Checkbox checked={restock} onChange={(b) => setStock({ restock: b, kept: false })} disabled={!editable} label="Retour en stock" hint="Seulement ce qui était sorti du stock. Décochez pour un avoir sans retour de marchandise. Erreur de prix : mettez seulement la différence comme prix, les pièces pourront encore être rendues." />
+          {!restock && <Checkbox checked={!!stock.kept} onChange={(b) => setStock({ kept: b })} disabled={!editable} label="Le client garde la marchandise, à refacturer" hint="Pour remplacer une facture fausse : le BL, la commande ou la facture d'origine pourra être facturé de nouveau, sans nouvelle sortie de stock." />}
         </div>
       )}
     </>
@@ -69,8 +72,9 @@ export function PurchaseDocumentStock({ type, ext, onExt, editable }: SlotProps[
         </Field>
       )}
       {type === "credit_note" && (
-        <div className={cn("flex items-end pb-1.5", single && "col-span-2")}>
-          <Checkbox checked={restock} onChange={(b) => setStock({ restock: b })} disabled={!editable} label="Retour de marchandise" hint="Seulement ce qui était entré en stock. Décochez pour un avoir sans retour physique. Erreur de prix : mettez seulement la différence comme prix, les pièces pourront encore être rendues." />
+        <div className={cn("flex flex-col justify-end gap-2 pb-1.5", single && "col-span-2")}>
+          <Checkbox checked={restock} onChange={(b) => setStock({ restock: b, kept: false })} disabled={!editable} label="Retour de marchandise" hint="Seulement ce qui était entré en stock. Décochez pour un avoir sans retour physique. Erreur de prix : mettez seulement la différence comme prix, les pièces pourront encore être rendues." />
+          {!restock && <Checkbox checked={!!stock.kept} onChange={(b) => setStock({ kept: b })} disabled={!editable} label="Nous gardons la marchandise, nouvelle facture attendue" hint="Le fournisseur remplace sa facture : la réception ou la commande pourra être facturée de nouveau, sans nouvelle entrée en stock." />}
         </div>
       )}
     </>

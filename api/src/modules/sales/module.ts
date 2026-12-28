@@ -7,7 +7,7 @@ import { assertOpenPeriod, audit, DEFAULT_COMPANY, getSetting, setSetting } from
 import { db, type Tx } from "../../db/client";
 import { nextCode } from "../../lib/codes";
 import { crud } from "../../lib/crud";
-import { candidateDocuments, openQuantitySql, setOrderClosed } from "../../lib/chain";
+import { assertNotInvoicedAgain, candidateDocuments, keptQuantity, openQuantitySql, setOrderClosed } from "../../lib/chain";
 import { conflict, forbidden, notFound } from "../../lib/errors";
 import { body, idParam, localToday, pageQuery, paged, sentVersion, zInt, zStr } from "../../lib/http";
 import { zNumberFormat } from "../../lib/numbering";
@@ -115,7 +115,7 @@ const documentsRoutes = new Hono<AppEnv>()
         closed: sql<boolean>`${salesDocuments.closedAt} is not null`.mapWith(Boolean),
         derivedCount: sql<number>`(select count(*) from sales_document_links k join sales_documents t on t.id = k.target_id where k.source_id = ${salesDocuments.id} and t.status <> 'cancelled')`,
         // lines not yet fully carried into documents of any single next type (conversion is tracked per type)
-        pendingLines: sql<number>`(select count(*) from sales_document_lines l where l.document_id = ${salesDocuments.id} and not exists (select 1 from sales_document_lines c join sales_documents cd on cd.id = c.document_id where c.source_line_id = l.id and cd.status <> 'cancelled' group by cd.type having sum(c.quantity) >= l.quantity) and (${salesDocuments.type} <> 'order' or (select ${openQuantitySql("sales")} from sales_documents d where d.id = l.document_id) > 0))`,
+        pendingLines: sql<number>`(select count(*) from sales_document_lines l where l.document_id = ${salesDocuments.id} and not exists (select 1 from sales_document_lines c join sales_documents cd on cd.id = c.document_id where c.source_line_id = l.id and cd.status <> 'cancelled' group by cd.type having sum(c.quantity - ${sql.raw(keptQuantity("sales", "c.id"))}) >= l.quantity) and (${salesDocuments.type} <> 'order' or (select ${openQuantitySql("sales")} from sales_documents d where d.id = l.document_id) > 0))`,
       })
       .from(salesDocuments)
       .innerJoin(customers, eq(customers.id, salesDocuments.customerId))
@@ -240,6 +240,7 @@ const documentsRoutes = new Hono<AppEnv>()
     db.transaction((tx) => {
       assertOpenPeriod(documentEvent(tx, d.id).date, tx);
       tx.update(salesDocuments).set({ status: "cancelled", cancelledAt: new Date(), cancelReason: reason }).where(eq(salesDocuments.id, d.id)).run();
+      if (d.type === "credit_note") assertNotInvoicedAgain(tx, "sales", d.id);
       runHook("sales.document.cancelled", tx, documentEvent(tx, d.id), user);
       audit(user, "cancel", "sales.document", d.id, docLabel(d.type, d.number, d.id), { reason, received }, tx);
     });
@@ -314,7 +315,8 @@ const documentsRoutes = new Hono<AppEnv>()
           })),
         },
         user.id,
-        { canOverridePrices: can(user, SP.override) },
+        // the copy of a document made while the customer was exempt takes the TVA of today
+        { canOverridePrices: can(user, SP.override), restoreTax: !!src.customerSnapshot?.vatExempt },
       );
       audit(user, "duplicate", "sales.document", id, `depuis ${docLabel(src.type, src.number, src.id)}`, undefined, tx);
       return id;
@@ -399,7 +401,7 @@ function stats(user: AuthUser) {
       .select({
         description: sql<string>`max(${salesDocumentLines.description})`,
         // a credit note without goods coming back (price correction) lowers the amount, not the quantity
-        qty: sql<number>`sum(case when ${salesDocuments.type} = 'invoice' then ${salesDocumentLines.quantity} when json_extract(${salesDocuments.ext}, '$.stock.restock') is 0 then 0 else -${salesDocumentLines.quantity} end)`,
+        qty: sql<number>`sum(case when ${salesDocuments.type} = 'invoice' then ${salesDocumentLines.quantity} when json_extract(${salesDocuments.ext}, '$.stock.restock') is 0 and json_extract(${salesDocuments.ext}, '$.stock.kept') is not 1 then 0 else -${salesDocumentLines.quantity} end)`,
         net: signed(salesDocumentLines.net),
       })
       .from(salesDocumentLines)

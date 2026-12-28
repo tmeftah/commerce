@@ -5,6 +5,7 @@ import { DOCUMENT_TYPES, NO_WITHHOLDING, normalizeSearch, PURCHASE_TYPES, tejOpe
 import { can, requirePerm } from "../../core/auth";
 import { audit } from "../../core/services";
 import { db } from "../../db/client";
+import { raw } from "../../db/raw";
 import { nextCode } from "../../lib/codes";
 import { crud } from "../../lib/crud";
 import { conflict, fromSqliteError, notFound } from "../../lib/errors";
@@ -30,6 +31,25 @@ export const PP = {
   suppliersManage: "products.suppliers.manage",
   catalog: "products.catalog.manage",
 };
+
+/** Deleting any of these would silently blank or erase data elsewhere. */
+function refuseInUse(what: string, uses: [n: number, one: string, many: string][], advice: string) {
+  const found = uses.filter(([n]) => n).map(([n, one, many]) => `${n} ${n > 1 ? many : one}`);
+  if (found.length) throw conflict(`${what} : ${found.join(", ")}. ${advice}`);
+}
+const rows = (query: string, id: number) => raw().get<{ n: number }>(`select count(*) as n from ${query}`, id)!.n;
+
+function refusePriceListInUse(id: number) {
+  const list = db.select().from(priceLists).where(eq(priceLists.id, id)).get();
+  if (list?.isDefault) throw conflict("C'est la liste par défaut : choisissez-en d'abord une autre.");
+  refuseInUse("Cette liste est utilisée", [
+    [rows("product_prices where price_list_id = ?", id), "prix saisi", "prix saisis"],
+    [rows("customers where price_list_id = ?", id), "client", "clients"],
+    [rows("price_lists where base_list_id = ?", id), "liste calculée depuis celle-ci", "listes calculées depuis celle-ci"],
+  ], "La supprimer effacerait ces données. Pour ne plus la proposer, décochez « Active ».");
+}
+const refuseIfOnProducts = (column: "unit_id" | "brand_id" | "category_id", what: string) => (id: number) =>
+  refuseInUse(what, [[rows(`products where ${column} = ?`, id), "produit", "produits"]], "Choisissez-en d'abord un autre sur ces produits.");
 
 /* ───────────────────────────── products ───────────────────────────── */
 
@@ -360,14 +380,17 @@ const catalogRoutes = new Hono<AppEnv>()
     orderBy: [taxRates.rateBp], label: (r) => r.name, afterWrite: singleDefault(taxRates),
   }))
   .route("/units", crud({
+    beforeDelete: refuseIfOnProducts("unit_id", "Cette unité est utilisée"),
     table: units, entity: "products.unit", input: unitInput, viewPerm: PP.view, managePerm: PP.catalog,
     orderBy: [units.name], searchColumns: [units.name, units.symbol], label: (r) => r.name,
   }))
   .route("/brands", crud({
+    beforeDelete: refuseIfOnProducts("brand_id", "Cette marque est utilisée"),
     table: brands, entity: "products.brand", input: brandInput, viewPerm: PP.view, managePerm: PP.catalog,
     orderBy: [brands.name], searchColumns: [brands.name], label: (r) => r.name,
   }))
   .route("/categories", crud({
+    beforeDelete: refuseIfOnProducts("category_id", "Cette catégorie est utilisée"),
     table: categories, entity: "products.category", input: categoryInput, viewPerm: PP.view, managePerm: PP.catalog,
     orderBy: [categories.name], searchColumns: [categories.name, categories.code], label: (r) => r.name,
     afterWrite: (tx, id, input) => {
@@ -407,6 +430,7 @@ const catalogRoutes = new Hono<AppEnv>()
     },
   }))
   .route("/price-lists", crud({
+    beforeDelete: refusePriceListInUse,
     table: priceLists, entity: "products.price_list", input: priceListInput, viewPerm: PP.costs, managePerm: PP.catalog,
     orderBy: [priceLists.position, priceLists.name], label: (r) => r.name, afterWrite: singleDefault(priceLists),
   }));
@@ -462,9 +486,10 @@ export const productsModule: ApiModule = {
       /** Prices of several lines at once, e.g. to re-price a document when its price list changes. */
       .post("/prices/resolve", requirePerm(PP.view, "sales.documents.create"), async (c) => {
         const input = await body(c, resolvePricesInput);
+        const taxes = new Map(db.select({ id: variants.id, bp: taxRates.rateBp }).from(variants).innerJoin(products, eq(products.id, variants.productId)).innerJoin(taxRates, eq(taxRates.id, products.taxRateId)).where(inArray(variants.id, input.items.map((it) => it.variantId))).all().map((r) => [r.id, r.bp]));
         return c.json(input.items.map((it) => {
           const p = resolvePrice(it.variantId, input.priceListId, it.qty, input.date ?? undefined);
-          return { ...it, ht: p?.ht ?? null, regularHt: p?.regularHt ?? null };
+          return { ...it, ht: p?.ht ?? null, regularHt: p?.regularHt ?? null, taxBp: taxes.get(it.variantId) ?? 0 };
         }));
       })
       /** Cost price of several articles (CMP, else supplier price), e.g. to flag sales lines sold below cost. */

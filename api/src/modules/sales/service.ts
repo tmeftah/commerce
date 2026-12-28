@@ -10,7 +10,7 @@ import { db, type Tx } from "../../db/client";
 import { assertNotClosed, ChainQuota, checkCreditNote, correctedPrice, isPriceCorrection, linkLines, trimCreditNote } from "../../lib/chain";
 import { nextFreeNumber } from "../../lib/numbering";
 import { conflict, notFound, validationError } from "../../lib/errors";
-import { frDate, localToday } from "../../lib/http";
+import { assertTotal, frDate, localToday } from "../../lib/http";
 import { listSome, raise, type ControlMode, type Issue } from "../issues";
 import { products, taxRates, units, variants } from "../products/schema";
 import { defaultPriceListId, resolvePrice, unitCosts } from "../products/service";
@@ -65,7 +65,16 @@ interface WriteOptions {
   canOverridePrices: boolean;
   /** Timbre to keep (a corrected invoice), instead of the current setting. */
   stamp?: number;
+  /** Lines at 0 % come from a time when the customer was exempt: they take their TVA back. */
+  restoreTax?: boolean;
 }
+
+/** TVA rate of an article, or the default one for a line typed by hand. */
+const normalTax = (tx: Tx, variantId: number | null | undefined): number =>
+  (variantId
+    ? tx.select({ bp: taxRates.rateBp }).from(variants).innerJoin(products, eq(products.id, variants.productId)).innerJoin(taxRates, eq(taxRates.id, products.taxRateId)).where(eq(variants.id, variantId)).get()
+    : tx.select({ bp: taxRates.rateBp }).from(taxRates).where(eq(taxRates.isDefault, true)).get()
+  )?.bp ?? 0;
 
 /**
  * Normalizes lines (product snapshot, price policy, exemption), computes totals and
@@ -84,9 +93,11 @@ export function writeDocument(tx: Tx, input: DocumentInput, userId: number, opts
     const src = l.sourceLineId
       ? tx.select().from(salesDocumentLines).where(eq(salesDocumentLines.id, l.sourceLineId)).get()
       : undefined;
+    let wasExempt = opts.restoreTax ?? false;
     if (l.sourceLineId && !src) throw validationError({ [`lines.${i}.sourceLineId`]: "Ligne d'origine introuvable." });
     if (src) {
-      const srcDoc = tx.select({ status: salesDocuments.status, customerId: salesDocuments.customerId }).from(salesDocuments).where(eq(salesDocuments.id, src.documentId)).get();
+      const srcDoc = tx.select({ status: salesDocuments.status, customerId: salesDocuments.customerId, snapshot: salesDocuments.customerSnapshot }).from(salesDocuments).where(eq(salesDocuments.id, src.documentId)).get();
+      wasExempt ||= !!srcDoc?.snapshot?.vatExempt;
       if (srcDoc?.status !== "validated" || srcDoc.customerId !== input.customerId) {
         throw validationError({ [`lines.${i}.sourceLineId`]: "La ligne d'origine doit provenir d'un document validé du même client." });
       }
@@ -130,6 +141,8 @@ export function writeDocument(tx: Tx, input: DocumentInput, userId: number, opts
     if (src) regularPrice = unitPrice === src.unitPrice ? src.regularPrice : null;
     // an avoir gives back the TVA that was invoiced, even if the customer is exempt since then
     if (customer.vatExempt && !(src && input.type === "credit_note")) taxBp = 0;
+    // made while the customer was exempt, and no longer: the TVA is due again
+    if (wasExempt && !customer.vatExempt && !taxBp && unitPrice && !(src && input.type === "credit_note")) taxBp = normalTax(tx, l.variantId);
     return {
       position: i, sourceLineId: l.sourceLineId ?? null, productId, variantId: (src && !opts.canOverridePrices ? src.variantId : l.variantId) ?? null, sku: sku ?? null, description: description || "—", unit: unit ?? null,
       quantity: l.quantity, unitPrice, regularPrice, discountBp, taxBp, fodec,
@@ -152,6 +165,7 @@ export function writeDocument(tx: Tx, input: DocumentInput, userId: number, opts
   if (flow.hasDueDate && input.dueDate && input.dueDate < input.date) throw validationError({ dueDate: "Antérieure à la date du document." });
   const stamp = flow.stamped && !customer.stampExempt ? opts.stamp ?? settings.stampMillimes : 0;
   const totals = computeDocument(lines, { fodecBp: settings.fodecBp, stamp });
+  assertTotal(totals.total);
 
   const docRow = {
     type: input.type,
@@ -286,6 +300,36 @@ export function rewriteInvoice(tx: Tx, id: number, input: DocumentInput, userId:
 }
 
 /**
+ * TVA that does not match the customer: none for a customer who pays it, or some for an exempt one.
+ * A line taken over from a document validated at the same rate, for a customer who was not exempt, was accepted there.
+ */
+function checkTax(tx: Tx, id: number, customerId: number, user: AuthUser, issues: Issue[]) {
+  const c = tx.select({ name: customers.name, exempt: customers.vatExempt }).from(customers).where(eq(customers.id, customerId)).get()!;
+  const src = alias(salesDocumentLines, "src");
+  const srcDoc = alias(salesDocuments, "src_doc");
+  const lines = tx
+    .select({ variantId: salesDocumentLines.variantId, sku: salesDocumentLines.sku, description: salesDocumentLines.description, net: salesDocumentLines.net, taxBp: salesDocumentLines.taxBp, srcTax: src.taxBp, srcCustomer: srcDoc.customerSnapshot })
+    .from(salesDocumentLines)
+    .leftJoin(src, eq(src.id, salesDocumentLines.sourceLineId))
+    .leftJoin(srcDoc, eq(srcDoc.id, src.documentId))
+    .where(eq(salesDocumentLines.documentId, id))
+    .orderBy(asc(salesDocumentLines.position))
+    .all();
+  const names = (list: typeof lines) => listSome(list.map((l) => l.sku ?? l.description));
+  if (c.exempt) {
+    const taxed = lines.filter((l) => l.taxBp > 0);
+    if (taxed.length) raise(issues, "warn", true, `${c.name} est exonéré de TVA, mais elle est comptée sur : ${names(taxed)}. Enregistrez de nouveau le brouillon pour l'enlever.`);
+    return;
+  }
+  const bare = lines.filter((l) => !l.taxBp && l.net > 0 && !(l.srcTax === 0 && !l.srcCustomer?.vatExempt));
+  // a catalogue article has a known rate; for a line typed by hand, only a reminder
+  const known = bare.filter((l) => l.variantId && normalTax(tx, l.variantId) > 0);
+  if (known.length) raise(issues, "block", can(user, "sales.prices.override"), `TVA à 0 % alors que ${c.name} n'est pas exonéré : ${names(known)}. Remettez le taux de l'article, ou enregistrez de nouveau le brouillon.`);
+  const typed = bare.filter((l) => !l.variantId);
+  if (typed.length) raise(issues, "warn", true, `Ligne libre sans TVA : ${names(typed)}. Vérifiez le taux.`);
+}
+
+/**
  * Commercial rules checked at validation: free or loss-making lines, and the date order of
  * invoice numbers. Lines taken over unchanged from a validated document were already accepted there.
  */
@@ -310,6 +354,7 @@ export function checkSalesRules(tx: Tx, id: number, user: AuthUser, issues: Issu
   }
 
   if (doc.type !== "credit_note") {
+    checkTax(tx, id, doc.customerId, user, issues);
     const src = alias(salesDocumentLines, "src");
     const lines = tx
       .select({

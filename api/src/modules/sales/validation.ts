@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { DOCUMENT_TYPES } from "@app/shared";
-import { zDate, zId, zInt, zOptDate, zOptId, zOptStr, zStr } from "../../lib/http";
+import { zDate, zId, zInt, zOptDate, zOptId, zOptStr, zStr, zQuantity, zUnitPrice } from "../../lib/http";
 
 export const customerInput = z.object({
   code: zStr(32).transform((s) => s.toUpperCase()),
@@ -30,8 +30,8 @@ export const lineInput = z.object({
   sku: zOptStr(64),
   description: z.string().trim().max(1000).default(""),
   unit: zOptStr(10),
-  quantity: z.number({ error: "Quantité requise." }).int().positive("La quantité doit être positive (pour un retour, faites un avoir)."),
-  unitPrice: zInt(),
+  quantity: zQuantity.positive("La quantité doit être positive (pour un retour, faites un avoir)."),
+  unitPrice: zUnitPrice,
   discountBp: zInt().max(10000).default(0),
   taxBp: zInt().max(10000).default(0),
   fodec: z.boolean().default(false),

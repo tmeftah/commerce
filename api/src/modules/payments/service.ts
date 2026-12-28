@@ -7,7 +7,7 @@ import { users } from "../../core/schema";
 import { assertPostingDate, getSetting, nextSequence } from "../../core/services";
 import { db, type Tx } from "../../db/client";
 import { nextFreeNumber } from "../../lib/numbering";
-import { ChainQuota } from "../../lib/chain";
+import { ChainQuota, keptQuantity } from "../../lib/chain";
 import { AppError, conflict, notFound, validationError } from "../../lib/errors";
 import { frDate, localToday } from "../../lib/http";
 import { raise, type Issue } from "../issues";
@@ -489,7 +489,7 @@ export function unbilledDeliveries(tx: Tx, customerId: number): number {
   const lines = tx.all<{ id: number; quantity: number; total: number }>(sql`
     select l.id, l.quantity, l.total from sales_document_lines l join sales_documents d on d.id = l.document_id
     where d.customer_id = ${customerId} and d.type = 'delivery' and d.status = 'validated' and l.quantity > 0 and l.total > 0
-      and l.quantity > (select coalesce(sum(c.quantity), 0) from sales_document_lines c join sales_documents cd on cd.id = c.document_id
+      and l.quantity > (select coalesce(sum(c.quantity - ${sql.raw(keptQuantity("sales", "c.id"))}), 0) from sales_document_lines c join sales_documents cd on cd.id = c.document_id
         where c.source_line_id = l.id and cd.type = 'invoice' and cd.status = 'validated')
     order by d.date, d.id, l.position`);
   const quota = new ChainQuota(tx, "sales", "invoice", { validatedOnly: true });

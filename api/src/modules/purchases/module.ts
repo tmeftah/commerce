@@ -5,7 +5,7 @@ import { normalizeSearch, PURCHASE_LABELS, PURCHASE_TYPES, type PurchaseType } f
 import { can, requirePerm } from "../../core/auth";
 import { assertOpenPeriod, audit, setSetting } from "../../core/services";
 import { db, type Tx } from "../../db/client";
-import { candidateDocuments, openQuantitySql, setOrderClosed } from "../../lib/chain";
+import { assertNotInvoicedAgain, candidateDocuments, keptQuantity, openQuantitySql, setOrderClosed } from "../../lib/chain";
 import { conflict, forbidden, notFound } from "../../lib/errors";
 import { body, idParam, localToday, pageQuery, paged, sentVersion, zStr } from "../../lib/http";
 import { enrichRows, runHook, type PurchaseDocumentEvent } from "../hooks";
@@ -93,7 +93,7 @@ const documentsRoutes = new Hono<AppEnv>()
         net: purchaseDocuments.net, tax: purchaseDocuments.tax, total: purchaseDocuments.total,
         closed: sql<boolean>`${purchaseDocuments.closedAt} is not null`.mapWith(Boolean),
         derivedCount: sql<number>`(select count(*) from purchase_document_links k join purchase_documents t on t.id = k.target_id where k.source_id = ${purchaseDocuments.id} and t.status <> 'cancelled')`,
-        pendingLines: sql<number>`(select count(*) from purchase_document_lines l where l.document_id = ${purchaseDocuments.id} and not exists (select 1 from purchase_document_lines c join purchase_documents cd on cd.id = c.document_id where c.source_line_id = l.id and cd.status <> 'cancelled' group by cd.type having sum(c.quantity) >= l.quantity) and (${purchaseDocuments.type} <> 'order' or (select ${openQuantitySql("purchases")} from purchase_documents d where d.id = l.document_id) > 0))`,
+        pendingLines: sql<number>`(select count(*) from purchase_document_lines l where l.document_id = ${purchaseDocuments.id} and not exists (select 1 from purchase_document_lines c join purchase_documents cd on cd.id = c.document_id where c.source_line_id = l.id and cd.status <> 'cancelled' group by cd.type having sum(c.quantity - ${sql.raw(keptQuantity("purchases", "c.id"))}) >= l.quantity) and (${purchaseDocuments.type} <> 'order' or (select ${openQuantitySql("purchases")} from purchase_documents d where d.id = l.document_id) > 0))`,
       })
       .from(purchaseDocuments)
       .innerJoin(suppliers, eq(suppliers.id, purchaseDocuments.supplierId))
@@ -182,6 +182,7 @@ const documentsRoutes = new Hono<AppEnv>()
     db.transaction((tx) => {
       assertOpenPeriod(documentEvent(tx, d.id).date, tx);
       tx.update(purchaseDocuments).set({ status: "cancelled", cancelledAt: new Date(), cancelReason: reason }).where(eq(purchaseDocuments.id, d.id)).run();
+      if (d.type === "credit_note") assertNotInvoicedAgain(tx, "purchases", d.id);
       restoreSupplierPrices(tx, d.id, documentEvent(tx, d.id).supplierId);
       runHook("purchases.document.cancelled", tx, documentEvent(tx, d.id), user);
       audit(user, "cancel", "purchases.document", d.id, docLabel(d.type, d.number, d.id), { reason }, tx);
