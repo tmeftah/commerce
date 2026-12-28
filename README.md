@@ -87,6 +87,10 @@ One container serves the API and the built web app. A second container runs a ba
 the host in `./data` (the SQLite DB) and `./backups`. Migrations run automatically on start.
 
 - `BACKUP_KEEP` must be a whole number of at least 1. Any other value counts as 30.
+- Each backup is checked before it gets its name. If it fails, or if the database is damaged, no old backup is deleted.
+- The second copy catches up by itself: each run copies every backup that is missing there.
+- After a failure the service tries again every hour. The radar shows a failed backup, a copy that no longer works, and
+  a copy on the same disk, to those who may download backups. It reads this in `backups/etat.json`.
 - Migrations run with foreign keys off, so rebuilding a table can't delete the rows that point to it. If a
   migration leaves broken links, all of it is undone and the app stops at startup, saying which.
 - **Before a migration, the database is backed up** to `backups/avant-mise-a-jour-*.db` (the newest 5 are kept, apart

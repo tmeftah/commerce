@@ -22,5 +22,7 @@ Also fixed:
 |---|---|---|
 | OPS-02 | Restore loses the latest entries after a crash | Fixed; also refuses wrong files, and a database in use |
 | OPS-03 | No backup before migrations | Fixed; a migration that breaks links is now undone |
+| OPS-04 | Failure of the second copy is invisible and not retried | Fixed: retried every hour, missing copies caught up, shown on the radar |
+| OPS-05 | Partial and damaged backups count as good | Fixed: checked before they get their name; no pruning after a failure |
 
 The other medium and minor findings are still open.

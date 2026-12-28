@@ -442,3 +442,106 @@ describe("restoring a backup", () => {
     expect(fs.existsSync(`${safety}-wal`)).toBe(true);
   });
 });
+
+describe("periodic backups and their second copy", () => {
+  const DAY = 86_400_000;
+  let dir: string;
+  let copyDir: string;
+  let job: typeof import("./lib/backup-job");
+  const files = (d: string) => fs.readdirSync(d).filter((f) => f !== "etat.json").sort();
+  const run = (more = {}) => job.runBackupJob({ keep: 3, auto: true, dir, copyDir, ...more });
+  /** A sound backup of some days ago. */
+  const old = (days: number) => {
+    const file = path.join(dir, `commerce-${day(-days)}-08-00-00.db`);
+    new Database(file).exec(`create table t (n); insert into t values (${days})`).close();
+    fs.utimesSync(file, new Date(Date.now() - days * DAY), new Date(Date.now() - days * DAY));
+    return path.basename(file);
+  };
+  /** A database with a page overwritten in the middle. */
+  const damaged = () => {
+    const file = path.join(dir, "..", `${path.basename(dir)}-abimee.db`);
+    const db = new Database(file);
+    db.exec("create table t (n integer primary key, x text)");
+    const add = db.prepare("insert into t (x) values (?)");
+    for (let i = 0; i < 2000; i++) add.run("x".repeat(100));
+    db.close();
+    const bytes = fs.readFileSync(file);
+    bytes.fill(0xff, 4096 * 10, 4096 * 11);
+    fs.writeFileSync(file, bytes);
+    return file;
+  };
+  const signals = async () => {
+    const { config } = await import("./config");
+    const good = config.backupDir;
+    config.backupDir = dir;
+    try {
+      const found = (await ok(admin.get("/core/radar"))).signals as { id: string; level: string; title: string }[];
+      return Object.fromEntries(found.filter((s) => s.id.startsWith("core.backup")).map((s) => [s.id, `${s.level} ${s.title}`]));
+    } finally {
+      config.backupDir = good;
+    }
+  };
+  beforeEach(async () => {
+    job = await import("./lib/backup-job");
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "commerce-backups-"));
+    copyDir = path.join(dir, "..", `${path.basename(dir)}-copie`);
+  });
+  afterEach(() => {
+    for (const f of [dir, copyDir, `${dir}-abimee.db`]) fs.rmSync(f, { recursive: true, force: true });
+  });
+
+  it("retries a failed copy, catches up, and tells the radar", async () => {
+    const yesterday = old(1);
+    fs.writeFileSync(copyDir, ""); // not a folder: nothing can be copied
+    expect(await run()).toBe(false);
+    expect(files(dir)).toHaveLength(2); // the backup itself is there
+    expect((await signals())["core.backup"]).toContain("ok");
+    expect((await signals())["core.backup.copy"]).toContain("act La copie des sauvegardes");
+    fs.rmSync(copyDir);
+    expect(await run()).toBe(true); // a recent backup exists, the copies are made all the same
+    expect(files(dir)).toHaveLength(2);
+    expect(files(copyDir)).toEqual(files(dir));
+    expect(files(copyDir)).toContain(yesterday);
+    expect((await signals())["core.backup.copy"]).toContain("watch La seconde copie est sur le même disque");
+    // `make backup` runs without the second folder: what is known about it stays
+    expect(await run({ auto: false, copyDir: null })).toBe(true);
+    expect((await signals())["core.backup.copy"]).toContain("watch");
+    // the backup service stopped days ago
+    fs.writeFileSync(path.join(dir, "etat.json"), JSON.stringify({ error: null, copy: { at: Date.now() - 5 * DAY, failed: false, sameDisk: false } }));
+    expect((await signals())["core.backup.copy"]).toContain("act");
+    fs.writeFileSync(path.join(dir, "etat.json"), JSON.stringify({ error: null, copy: { at: Date.now(), failed: false, sameDisk: false } }));
+    expect((await signals())["core.backup.copy"]).toContain("ok");
+    // no second folder any more
+    expect(await run({ copyDir: null })).toBe(true);
+    expect((await signals())["core.backup.copy"]).toBeUndefined();
+  });
+
+  it("does not take a damaged database for a good backup, and deletes nothing", async () => {
+    const kept = [5, 4, 3, 2].map(old);
+    const file = damaged();
+    const source = new Database(file);
+    for (let i = 0; i < 2; i++) expect(await run({ source })).toBe(false);
+    source.close();
+    expect(files(dir)).toEqual(kept);
+    expect((await signals())["core.backup"]).toContain("act Sauvegarde impossible : la base de données est abîmée");
+    // repaired: a new backup at once, and the oldest go
+    expect(await run()).toBe(true);
+    expect(files(dir)).toHaveLength(3);
+    expect((await signals())["core.backup"]).toContain("ok");
+  });
+
+  it("leaves partial files out of the backups and of the copy", async () => {
+    const good = old(1);
+    const cut = `commerce-${day(-1)}-09-00-00.db`; // written by an older version
+    fs.writeFileSync(path.join(dir, cut), fs.readFileSync(path.join(dir, good)).subarray(0, 5000));
+    fs.utimesSync(path.join(dir, good), new Date(Date.now() - 3600_000), new Date(Date.now() - 3600_000));
+    const [stale, busy] = ["commerce-a.db.part", "commerce-b.db.part"].map((f) => path.join(dir, f));
+    for (const f of [stale, busy]) fs.writeFileSync(f, "");
+    fs.utimesSync(stale, new Date(Date.now() - DAY), new Date(Date.now() - DAY));
+    expect(await run()).toBe(true);
+    expect(fs.existsSync(stale)).toBe(false);
+    expect(fs.existsSync(busy)).toBe(true);
+    expect(files(copyDir)).toHaveLength(2);
+    expect(files(copyDir)).not.toContain(cut);
+  });
+});
