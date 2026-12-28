@@ -203,7 +203,7 @@ const RECENT = { sales: 7, purchases: 30 } as const;
  * Lines typed by hand whose article is also waiting on a validated document of the same party: an order
  * not delivered yet, a BL not invoiced yet… Without the link, goods and orders would count twice.
  */
-export function linkCandidates(tx: Tx, module: ChainModule, id: number): Map<number, LinkCandidate[]> {
+export function linkCandidates(tx: Tx, module: ChainModule, id: number, opts: Pick<ChainOptions, "validatedOnly"> = {}): Map<number, LinkCandidate[]> {
   const { lines, docs, party, mover } = TABLES[module];
   const doc = tx.get<{ type: string; status: string; date: string }>(sql`select type, status, date from ${docs} where id = ${id}`);
   const out = new Map<number, LinkCandidate[]>();
@@ -217,7 +217,7 @@ export function linkCandidates(tx: Tx, module: ChainModule, id: number): Map<num
     where t.document_id = ${id} and t.source_line_id is null
       and (d.type = 'order' or ${doc.type === "invoice" ? sql`d.type = ${mover} or (d.type = 'invoice' and ${keptSql(module, "l.id")} > 0)` : sql`(d.type = 'invoice' and d.date >= date(td.date, ${`-${RECENT[module]} days`}))`})
     order by t.position, d.type = 'order', d.type = 'invoice', d.date, d.id, l.position`);
-  const quota = new ChainQuota(tx, module, doc.type, { excludeId: id });
+  const quota = new ChainQuota(tx, module, doc.type, { ...opts, excludeId: id });
   // what this draft already takes from them is no longer waiting
   for (const l of tx.all<{ src: number; quantity: number }>(sql`select source_line_id as src, quantity from ${lines} where document_id = ${id} and source_line_id is not null`)) quota.takeUpTo(l.src, l.quantity);
   for (const { target, ...r } of rows) if (quota.remaining(r.lineId) > 0) out.set(target, [...(out.get(target) ?? []), r]);
@@ -229,6 +229,26 @@ export function candidateDocuments(tx: Tx, module: ChainModule, id: number): { i
   const seen = new Map<number, { id: number; type: string; number: string; date: string }>();
   for (const list of linkCandidates(tx, module, id).values()) for (const c of list) seen.set(c.documentId, { id: c.documentId, type: c.type, number: c.number, date: c.date });
   return [...seen.values()];
+}
+
+/**
+ * The same goods entered twice, when « Rattacher » can't help: the waiting document is already taken by
+ * someone else's draft, or the same document was validated the same day, one from its source and the other by hand.
+ */
+export function doubleEntries(tx: Tx, module: ChainModule, id: number): { held: { type: string; number: string }[]; twin: { type: string; number: string } | null } {
+  const { lines, docs, party, mover } = TABLES[module];
+  const free = new Set(candidateDocuments(tx, module, id).map((d) => d.id));
+  const held = new Map<number, { type: string; number: string }>();
+  for (const list of linkCandidates(tx, module, id, { validatedOnly: true }).values()) for (const c of list) if (!free.has(c.documentId)) held.set(c.documentId, { type: c.type, number: c.number });
+  // articles and quantities, whatever the order of the lines
+  const goods = (doc: ReturnType<typeof sql>) => sql`(select group_concat(g.v || ':' || g.q) from (select variant_id as v, sum(quantity) as q from ${lines} where document_id = ${doc} and variant_id is not null group by variant_id order by variant_id) g)`;
+  const linked = (doc: ReturnType<typeof sql>) => sql`exists (select 1 from ${lines} where document_id = ${doc} and source_line_id is not null)`;
+  const twin = tx.get<{ type: string; number: string }>(sql`
+    select o.type, o.number from ${docs} d join ${docs} o on o.${party} = d.${party} and o.type = d.type and o.date = d.date and o.id <> d.id
+    where d.id = ${id} and d.type in (${mover}, 'invoice') and o.status = 'validated'
+      and ${linked(sql`o.id`)} <> ${linked(sql`d.id`)} and ${goods(sql`o.id`)} = ${goods(sql`d.id`)}
+    order by o.id limit 1`);
+  return { held: [...held.values()], twin: twin ?? null };
 }
 
 /** Gives the lines of a draft their source, splitting those that several documents share. Returns the lines to save. */

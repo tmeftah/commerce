@@ -7,7 +7,7 @@ import { assertOpenPeriod, audit, DEFAULT_COMPANY, getSetting, setSetting } from
 import { db, type Tx } from "../../db/client";
 import { nextCode } from "../../lib/codes";
 import { crud } from "../../lib/crud";
-import { assertNotInvoicedAgain, candidateDocuments, keptQuantity, openQuantitySql, setOrderClosed } from "../../lib/chain";
+import { assertNotInvoicedAgain, candidateDocuments, doubleEntries, keptQuantity, openQuantitySql, setOrderClosed } from "../../lib/chain";
 import { conflict, forbidden, notFound } from "../../lib/errors";
 import { body, idParam, localToday, pageQuery, paged, sentVersion, zInt, zStr } from "../../lib/http";
 import { zNumberFormat } from "../../lib/numbering";
@@ -70,6 +70,11 @@ function runValidation(tx: Tx, d: { id: number; type: DocumentType }, user: Auth
   if (links.length) {
     const what = `Ces articles figurent aussi sur ${listSome(links.map((l) => `${DOCUMENT_LABELS[l.type as DocumentType].one.toLowerCase()} ${l.number}`))}.`;
     issues.push({ level: "warn", message: correcting ? `${what} Si c'est la même marchandise, elle sera comptée deux fois : annulez plutôt cette facture et refaites-la depuis ce document.` : `${what} Si c'est la même marchandise, fermez et choisissez « Rattacher » : sinon elle sera comptée deux fois.` });
+  }
+  if (!correcting) {
+    const { held, twin } = doubleEntries(tx, "sales", d.id);
+    if (held.length) issues.push({ level: "warn", message: `Ces articles figurent aussi sur ${listSome(held.map((l) => `${DOCUMENT_LABELS[l.type as DocumentType].one.toLowerCase()} ${l.number}`))}, déjà repris par un autre brouillon. Si c'est la même marchandise, gardez un seul des deux brouillons : sinon elle sera comptée deux fois.` });
+    if (twin) issues.push({ level: "warn", message: `Même date, mêmes articles et mêmes quantités que ${DOCUMENT_LABELS[twin.type as DocumentType].one.toLowerCase()} ${twin.number}. Vérifiez que ce n'est pas un doublon.` });
   }
   const number = validateDocument(tx, d.id, user.id, version);
   runHook("sales.document.validated", tx, documentEvent(tx, d.id), user, issues);

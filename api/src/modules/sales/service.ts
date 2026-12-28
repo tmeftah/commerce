@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, inArray, lte, ne } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
-  computeDocument, DEFAULT_FODEC_BP, formatAmount, formatQty, DEFAULT_STAMP_MILLIMES, DOCUMENT_FLOW, DOCUMENT_LABELS, exactTtc, lossBelowCost, type DocumentType,
+  computeDocument, DEFAULT_FODEC_BP, formatAmount, formatRate, formatQty, DEFAULT_STAMP_MILLIMES, DOCUMENT_FLOW, DOCUMENT_LABELS, exactTtc, lossBelowCost, type DocumentType,
 } from "@app/shared";
 import { users } from "../../core/schema";
 import { can } from "../../core/auth";
@@ -73,11 +73,12 @@ interface WriteOptions {
 }
 
 /** TVA rate of an article, or the default one for a line typed by hand. */
-const normalTax = (tx: Tx, variantId: number | null | undefined): number =>
+const articleTax = (tx: Tx, variantId: number | null | undefined): number | undefined =>
   (variantId
     ? tx.select({ bp: taxRates.rateBp }).from(variants).innerJoin(products, eq(products.id, variants.productId)).innerJoin(taxRates, eq(taxRates.id, products.taxRateId)).where(eq(variants.id, variantId)).get()
     : tx.select({ bp: taxRates.rateBp }).from(taxRates).where(eq(taxRates.isDefault, true)).get()
-  )?.bp ?? 0;
+  )?.bp;
+const normalTax = (tx: Tx, variantId: number | null | undefined) => articleTax(tx, variantId) ?? 0;
 
 /**
  * Normalizes lines (product snapshot, price policy, exemption), computes totals and
@@ -334,6 +335,14 @@ function checkTax(tx: Tx, id: number, customerId: number, user: AuthUser, issues
   // a catalogue article has a known rate; for a line typed by hand, only a reminder
   const known = bare.filter((l) => l.variantId && normalTax(tx, l.variantId) > 0);
   if (known.length) raise(issues, "block", can(user, "sales.prices.override"), `TVA à 0 % alors que ${c.name} n'est pas exonéré : ${names(known)}. Remettez le taux de l'article, ou enregistrez de nouveau le brouillon.`);
+  // a rate typed on the quote ends up on the invoice, where it is declared: say it there again
+  const isInvoice = tx.select({ type: salesDocuments.type }).from(salesDocuments).where(eq(salesDocuments.id, id)).get()!.type === "invoice";
+  const odd = lines.flatMap((l) => {
+    if (!l.variantId || l.net <= 0 || known.includes(l) || (!isInvoice && l.srcTax === l.taxBp)) return [];
+    const normal = articleTax(tx, l.variantId); // an article without a rate has nothing to compare with
+    return normal == null || normal === l.taxBp ? [] : [`${l.sku ?? l.description} (${formatRate(l.taxBp)} au lieu de ${formatRate(normal)})`];
+  });
+  if (odd.length) raise(issues, "warn", true, `TVA différente de la fiche article : ${listSome(odd)}. Vérifiez le taux avant de valider.`);
   const typed = bare.filter((l) => !l.variantId);
   if (typed.length) raise(issues, "warn", true, `Ligne libre sans TVA : ${names(typed)}. Vérifiez le taux.`);
 }

@@ -5,9 +5,9 @@ import { normalizeSearch, PURCHASE_LABELS, PURCHASE_TYPES, type PurchaseType } f
 import { can, requirePerm } from "../../core/auth";
 import { assertOpenPeriod, audit, setSetting } from "../../core/services";
 import { db, type Tx } from "../../db/client";
-import { assertNotInvoicedAgain, candidateDocuments, keptQuantity, openQuantitySql, setOrderClosed } from "../../lib/chain";
+import { assertNotInvoicedAgain, candidateDocuments, doubleEntries, keptQuantity, openQuantitySql, setOrderClosed } from "../../lib/chain";
 import { conflict, forbidden, notFound } from "../../lib/errors";
-import { body, idParam, localToday, pageQuery, paged, sentVersion, zStr } from "../../lib/http";
+import { body, frDate, idParam, localToday, pageQuery, paged, sentVersion, zStr } from "../../lib/http";
 import { enrichRows, runHook, type PurchaseDocumentEvent } from "../hooks";
 import { suppliers } from "../products/schema";
 import { assertNoBlock, listSome, previewIssues, type Issue } from "../issues";
@@ -16,7 +16,7 @@ import { replenish } from "./replenish";
 import { purchaseDocumentLines, purchaseDocuments } from "./schema";
 import { purchasesRadar } from "./radar";
 import { seedPurchasesDemo } from "./seed";
-import { convertPurchases, linkPurchase, priceDifferences, restoreSupplierPrices, DEFAULT_PURCHASE_SETTINGS, loadPurchase, purchaseSettings, supplierTerms, purchasePostingDate, validatePurchase, writePurchase } from "./service";
+import { convertPurchases, linkPurchase, priceDifferences, restoreSupplierPrices, sameDeliveryNote, unusualPrices, DEFAULT_PURCHASE_SETTINGS, loadPurchase, purchaseSettings, supplierTerms, purchasePostingDate, validatePurchase, writePurchase } from "./service";
 import { purchaseConvertInput, purchaseInput, purchaseSettingsInput, replenishInput } from "./validation";
 
 type DocAction = "view" | "edit" | "validate";
@@ -57,6 +57,19 @@ function runValidation(tx: Tx, d: { id: number; type: PurchaseType }, user: Auth
   const links = candidateDocuments(tx, "purchases", d.id);
   if (links.length) {
     issues.push({ level: "warn", message: `Ces articles figurent aussi sur ${listSome(links.map((l) => `${PURCHASE_LABELS[l.type as PurchaseType].one.toLowerCase()} ${l.number}`))}. Si c'est la même marchandise, fermez et choisissez « Rattacher » : sinon elle sera comptée deux fois.` });
+  }
+  {
+    const { held, twin } = doubleEntries(tx, "purchases", d.id);
+    if (held.length) issues.push({ level: "warn", message: `Ces articles figurent aussi sur ${listSome(held.map((l) => `${PURCHASE_LABELS[l.type as PurchaseType].one.toLowerCase()} ${l.number}`))}, déjà repris par un autre brouillon. Si c'est la même marchandise, gardez un seul des deux brouillons : sinon elle sera comptée deux fois.` });
+    if (twin) issues.push({ level: "warn", message: `Même date, mêmes articles et mêmes quantités que ${PURCHASE_LABELS[twin.type as PurchaseType].one.toLowerCase()} ${twin.number}. Vérifiez que ce n'est pas un doublon.` });
+  }
+  if (d.type === "receipt") {
+    const twin = sameDeliveryNote(tx, d.id);
+    if (twin) issues.push({ level: "warn", message: `Le BL n° ${twin.reference} de ce fournisseur est déjà sur ${twin.number} du ${frDate(twin.date)}. Vérifiez que la marchandise n'est pas reçue deux fois.` });
+  }
+  if (d.type !== "credit_note") {
+    const odd = unusualPrices(tx, d.id, can(user, "products.costs.view"));
+    if (odd.length) issues.push({ level: "warn", message: `Prix d'achat très différent du coût habituel : ${listSome(odd)}. Vérifiez que c'est bien le prix d'une unité, pas celui d'un carton.` });
   }
   if (d.type === "invoice") {
     const diff = priceDifferences(tx, d.id);

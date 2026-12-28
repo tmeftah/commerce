@@ -9,6 +9,7 @@ import { assertNotClosed, ChainQuota, checkCreditNote, correctedPrice, isPriceCo
 import { nextFreeNumber } from "../../lib/numbering";
 import { conflict, notFound, validationError } from "../../lib/errors";
 import { assertTotal, frDate, localToday } from "../../lib/http";
+import { unitCosts } from "../products/service";
 import { productSuppliers, products, suppliers, units, variants } from "../products/schema";
 import { purchaseDocumentLines, purchaseDocumentLinks, purchaseDocuments, type PriceChange, type SupplierSnapshot } from "./schema";
 import type { PurchaseInput } from "./validation";
@@ -369,4 +370,29 @@ export function priceDifferences(tx: Tx, id: number): string[] {
     where l.document_id = ${id} and l.variant_id is not null and l.quantity > 0 and s.quantity > 0 and s.net > 0
       and abs(round(s.net * 1000.0 / s.quantity) - round(l.net * 1000.0 / l.quantity)) > 1
     order by l.position`).map((r) => `${r.name} (${formatAmount(r.was)} → ${formatAmount(r.now)})`);
+}
+
+/** Another receipt with the same supplier BL number. Only a warning: one BL may be received in several parts. */
+export const sameDeliveryNote = (tx: Tx, id: number) =>
+  tx.get<{ number: string; date: string; reference: string }>(sql`
+    select o.number, o.date, d.supplier_reference as reference from purchase_documents d
+    join purchase_documents o on o.supplier_id = d.supplier_id and o.type = 'receipt' and o.status = 'validated' and o.id <> d.id
+    where d.id = ${id} and trim(coalesce(d.supplier_reference, '')) <> '' and substr(o.date, 1, 4) = substr(d.date, 1, 4)
+      and upper(replace(o.supplier_reference, ' ', '')) = upper(replace(d.supplier_reference, ' ', ''))
+    order by o.id limit 1`);
+
+/** Articles bought at twice their usual cost or more, or at half of it or less: often the price of a whole box. */
+export function unusualPrices(tx: Tx, id: number, showCost: boolean): string[] {
+  const lines = tx.all<{ variantId: number; name: string; price: number }>(sql`
+    select l.variant_id as variantId, coalesce(l.sku, l.description) as name, round((l.net + l.fodec_amount) * 1000.0 / l.quantity) as price
+    from purchase_document_lines l join purchase_documents d on d.id = l.document_id
+    where d.id = ${id} and l.variant_id is not null and l.quantity > 0 and l.net > 0
+      and (d.type <> 'invoice' or l.source_line_id is null) -- an invoice is compared with what was received
+    order by l.position`);
+  const costs = unitCosts(lines.map((l) => l.variantId), tx);
+  return lines.flatMap((l) => {
+    const cost = costs.get(l.variantId)?.cost;
+    if (!cost || (l.price < cost * 2 && l.price * 2 > cost)) return [];
+    return [showCost ? `${l.name} (${formatAmount(l.price)} pour un coût de ${formatAmount(cost)})` : l.name];
+  });
 }

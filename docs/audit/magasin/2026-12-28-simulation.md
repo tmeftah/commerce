@@ -80,4 +80,6 @@ BL26-00153 est au tarif Gros pour un client de passage. Vous autorisez ce choix 
 3. **Prix d'achat anormal accepté.** Une LED à 63 fois son prix habituel passe sans avertissement.
 4. **TVA différente de la fiche article.** Le ciment à 7 % au lieu de 19 % est facturé sans avertissement.
 5. **Nombre de pièces par boîte.** Ce champ permettrait de repérer les erreurs comme celle des chevilles.
-6. **Prix négocié ignoré.** Sans le droit de changer les prix, le vendeur voit son prix remplacé par celui du tarif. L'API ne le signale pas ; à vérifier à l'écran.
+6. **Prix négocié ignoré.** Sans le droit de changer les prix, le vendeur voit son prix remplacé par celui du tarif. **Vérifié : ce n'est pas un défaut.** À l'écran, le prix est en lecture seule ; seul un appel direct à l'API peut le montrer.
+
+**Suivi (branche `fix/audit-magasin`) :** les points 1 à 4 sont corrigés par des avertissements, sans blocage. L'échéance d'un chèque ou d'une traite antérieure à la date du règlement est signalée à la saisie. Le point 5 attend une décision du gérant.

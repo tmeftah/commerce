@@ -317,6 +317,11 @@ Rules:
   - a BL finds the orders and recent direct invoices (7 days); an invoice finds BL first, then orders;
     receipts and supplier invoices work the same way (30 days)
   - a line covering several documents is split; prices typed by hand are kept
+- **Entered twice?** Warnings, never a refusal: the waiting document is already on another draft; the same articles
+  and quantities were validated the same day, one from its source and the other by hand; the supplier's BL number
+  is already on a receipt.
+- **Odd figures.** Also warnings: a purchase price at twice the usual cost or more (or half or less), and a TVA rate
+  that is not the article's. The TVA one comes back on the invoice even if the quote was accepted with it.
 - **Invoice first, BL after.** A direct invoice can be turned into a BL; the goods leave once.
 - **Correcting a validated invoice** (`m`, or *Plus → Corriger la facture*). Only for one the customer never
   received: the app asks. Customer, lines and prices change; the number and the date stay, stock and

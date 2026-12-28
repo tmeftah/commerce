@@ -232,7 +232,7 @@ function NewPayment() {
                   </Field>
                 )}
                 {instrument && (
-                  <Field label="Échéance" error={errors.dueDate} required={v.method === "draft"} hint={v.method === "check" ? "Chèque post-daté : date d'encaissement" : undefined}>
+                  <Field label="Échéance" error={errors.dueDate} required={v.method === "draft"} hint={v.dueDate && v.dueDate < v.date ? <span className="text-danger">Échéance avant la date du règlement : vérifiez l'année.</span> : v.method === "check" ? "Chèque post-daté : date d'encaissement" : undefined}>
                     <input type="date" className={inputClass} value={v.dueDate} onChange={(e) => set("dueDate", e.target.value)} />
                   </Field>
                 )}

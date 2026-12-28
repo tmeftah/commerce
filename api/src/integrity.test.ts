@@ -616,3 +616,73 @@ describe("prices of a TTC list", () => {
     }
   });
 });
+
+// The anomalies of the store audit of 28/12/2026 (docs/audit/magasin): each test replays one.
+describe("double entries and odd figures are pointed out", () => {
+  const says = async (id: number, text: RegExp, mod: Mod = "sales") => (await issues(id, mod)).some((i) => i.level === "warn" && text.test(i.message));
+
+  it("a BL retyped by hand while a colleague's draft already takes the order", async () => {
+    const c = await customer();
+    const a = await article(100);
+    const order = await make("sales", "order", c.id, [line(a.id, 4, 100)]);
+    const linked = await ok(convert("sales", order.id, "delivery"));
+    const typed = await create("sales", "delivery", c.id, [line(a.id, 4, 100)]);
+    expect(await says(typed.id, /déjà repris par un autre brouillon/)).toBe(true);
+    expect(await says(linked.id, /autre brouillon|doublon/)).toBe(false);
+    // and the other way round, once one of them is validated
+    await validate("sales", linked.id);
+    expect(await says(typed.id, /doublon/)).toBe(true);
+  });
+
+  it("an invoice retyped by hand for a BL already on a draft, whichever is validated first", async () => {
+    const c = await customer();
+    const a = await article(100);
+    const bl = await make("sales", "delivery", c.id, [line(a.id, 6, 100)]);
+    const linked = await ok(convert("sales", bl.id, "invoice"));
+    const typed = await create("sales", "invoice", c.id, [line(a.id, 6, 100)]);
+    expect(await says(typed.id, /déjà repris par un autre brouillon/)).toBe(true);
+    await validate("sales", typed.id);
+    expect(await says(linked.id, /doublon/)).toBe(true);
+  });
+
+  it("says nothing of two identical sales that have no source", async () => {
+    const c = await customer();
+    const a = await article(100);
+    await make("sales", "invoice", c.id, [line(a.id, 1, 100)]);
+    expect(await issues((await create("sales", "invoice", c.id, [line(a.id, 1, 100)])).id)).toEqual([]);
+  });
+
+  it("the same supplier BL received twice", async () => {
+    const s = await supplier();
+    const a = await article(10);
+    await make("purchases", "receipt", s.id, [line(a.id, 24, 14)], { supplierReference: "BL-55 30" });
+    const again = await create("purchases", "receipt", s.id, [line(a.id, 24, 14)], { supplierReference: "bl-5530" });
+    expect(await says(again.id, /BL n° bl-5530 .* déjà sur BR/, "purchases")).toBe(true);
+    const other = await create("purchases", "receipt", (await supplier()).id, [line(a.id, 24, 14)], { supplierReference: "BL-5530" });
+    expect(await issues(other.id, "purchases")).toEqual([]);
+  });
+
+  it("the price of a box typed as the price of a piece", async () => {
+    const s = await supplier();
+    const a = await article();
+    await make("purchases", "receipt", s.id, [line(a.id, 100, 3)]);
+    for (const [price, odd] of [[200, true], [4, false], [1, true]] as const) {
+      const r = await create("purchases", "receipt", s.id, [line(a.id, 10, price)]);
+      expect(await says(r.id, /très différent du coût habituel/, "purchases"), String(price)).toBe(odd);
+    }
+  });
+
+  it("a TVA rate that is not the article's, again on the invoice", async () => {
+    const c = await customer();
+    const a = await article(100);
+    const quote = await create("sales", "quote", c.id, [line(a.id, 1, 100, { taxBp: 700 })]);
+    expect(await says(quote.id, /TVA différente de la fiche article : .*7 % au lieu de 19 %/)).toBe(true);
+    await validate("sales", quote.id);
+    const order = await ok(convert("sales", quote.id, "order"));
+    expect(await issues(order.id)).toEqual([]);
+    await validate("sales", order.id);
+    expect(await says((await ok(convert("sales", order.id, "invoice"))).id, /TVA différente/)).toBe(true);
+    const bare = await article(10, { taxRateId: null });
+    expect(await issues((await create("sales", "invoice", c.id, [line(bare.id, 1, 100)])).id)).toEqual([]);
+  });
+});
