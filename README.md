@@ -88,7 +88,12 @@ the host in `./data` (the SQLite DB) and `./backups`. Migrations run automatical
 
 - `BACKUP_KEEP` must be a whole number of at least 1. Any other value counts as 30.
 - Migrations run with foreign keys off, so rebuilding a table can't delete the rows that point to it. If a
-  migration leaves broken links, the app stops at startup and says which: restore the last backup.
+  migration leaves broken links, all of it is undone and the app stops at startup, saying which.
+- **Before a migration, the database is backed up** to `backups/avant-mise-a-jour-*.db` (the newest 5 are kept, apart
+  from the periodic ones). If that backup fails, a full disk for example, nothing is migrated and the app doesn't start.
+- **Going back after a bad update:** check out the previous version, `make prod`, then
+  `make restore FILE=avant-mise-a-jour-….db`. In that order: the newer version would migrate the restored database
+  again. What was entered since the update is lost.
 
 | `.env` | Default | |
 |---|---|---|
@@ -111,7 +116,7 @@ the host in `./data` (the SQLite DB) and `./backups`. Migrations run automatical
 | `dev-backup`, `dev-reset` | Back up / delete the dev DB |
 | `prod`, `prod-down`, `prod-logs`, `prod-restart`, `prod-shell` | Production stack |
 | `backup`, `backups` | Back up production now / list backups |
-| `restore FILE=…` | Restore a backup (integrity-checked; the current DB is kept as `data/commerce.db.before-restore-*`) |
+| `restore FILE=…` | Restore a backup. A damaged file, or one that isn't from this app, is refused and nothing changes. The current DB, latest entries included, is kept as `data/commerce.db.before-restore-*` |
 | `reset-password LOGIN=… PASS=…` | Reset a user's password |
 | `install`, `test`, `typecheck`, `build`, `clean` | Local tooling |
 

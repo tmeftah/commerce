@@ -74,8 +74,8 @@ restore: ## Restore a backup: make restore FILE=commerce-2026-01-01-00-00-00.db
 	@test -n "$(FILE)" || (echo "Usage: make restore FILE=<file in ./backups>"; exit 1)
 	@read -p "Replace the production database with $(FILE)? [y/N] " a && [ "$$a" = "y" ]
 	$(PROD) stop app backup
-	$(PROD) run --rm --no-deps app node restore.js /backups/$(notdir $(FILE))
-	$(PROD) start app backup
+	@# a refused file leaves the database as it was: the app starts again either way
+	$(PROD) run --rm --no-deps app node restore.js /backups/$(notdir $(FILE)); status=$$?; $(PROD) start app backup; exit $$status
 
 reset-password: ## Reset a password: make reset-password LOGIN=admin PASS=newpassword
 	@test -n "$(LOGIN)" -a -n "$(PASS)" || (echo "Usage: make reset-password LOGIN=<username> PASS=<password>"; exit 1)

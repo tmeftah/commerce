@@ -16,4 +16,11 @@ Fixed on branch `fix/audit-serious`; tests in `api/src/integrity.test.ts`, excep
 | DB-01 | Slow stock query | Fixed |
 | UXC-06 | Phone and tablet | Out of scope: desktop only for now |
 
-The medium and minor findings are still open.
+Also fixed:
+
+| Finding | Subject | Status |
+|---|---|---|
+| OPS-02 | Restore loses the latest entries after a crash | Fixed; also refuses wrong files, and a database in use |
+| OPS-03 | No backup before migrations | Fixed; a migration that breaks links is now undone |
+
+The other medium and minor findings are still open.

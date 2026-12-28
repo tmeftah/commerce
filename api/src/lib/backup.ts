@@ -51,3 +51,27 @@ export function copyBackup(file: string, dir: string): { copy: string; sameDisk:
   fs.renameSync(`${copy}.part`, copy);
   return { copy, sameDisk: fs.statSync(dir).dev === fs.statSync(path.dirname(file)).dev };
 }
+
+const BEFORE_UPDATE = /^avant-mise-a-jour-.*\.db$/;
+
+/**
+ * Backup taken before the database is migrated. Its name keeps it out of the periodic backups, so that they
+ * can't push it out; the newest `keep` stay. When an update fails and the app keeps restarting, the database
+ * has not changed: the same backup serves again.
+ */
+export async function backupBeforeUpdate(dir = config.backupDir, keep = 5): Promise<string> {
+  fs.mkdirSync(dir, { recursive: true });
+  const existing = () => fs.readdirSync(dir).filter((f) => BEFORE_UPDATE.test(f)).sort().reverse();
+  const name = `avant-mise-a-jour-${stamp()}-${String(Date.now() % 1000).padStart(3, "0")}.db`;
+  const part = path.join(dir, `${name}.part`);
+  try {
+    await sqlite.backup(part);
+    const last = existing()[0];
+    if (last && fs.statSync(path.join(dir, last)).size === fs.statSync(part).size && fs.readFileSync(path.join(dir, last)).equals(fs.readFileSync(part))) return path.join(dir, last);
+    fs.renameSync(part, path.join(dir, name));
+  } finally {
+    fs.rmSync(part, { force: true });
+  }
+  for (const f of existing().slice(keep)) fs.unlinkSync(path.join(dir, f));
+  return path.join(dir, name);
+}

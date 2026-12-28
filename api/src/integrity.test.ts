@@ -2,7 +2,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import Database from "better-sqlite3";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { session, startApp, stopApp, type Client } from "./test-app";
 
 let admin: Client;
@@ -281,6 +282,18 @@ describe("TVA of a delivery invoiced the month after", () => {
 });
 
 describe("operations", () => {
+  /** A copy of the migrations with one more. */
+  const withMigration = (tag: string, statements: string[]) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "commerce-migration-"));
+    fs.cpSync(process.env.MIGRATIONS_DIR!, dir, { recursive: true });
+    const journal = JSON.parse(fs.readFileSync(path.join(dir, "meta/_journal.json"), "utf8"));
+    const last = journal.entries.at(-1);
+    journal.entries.push({ ...last, idx: last.idx + 1, when: Date.now(), tag });
+    fs.writeFileSync(path.join(dir, "meta/_journal.json"), JSON.stringify(journal));
+    fs.writeFileSync(path.join(dir, `${tag}.sql`), statements.join("\n--> statement-breakpoint\n"));
+    return dir;
+  };
+
   it("never prunes every backup because of a wrong setting", async () => {
     const { backupsToKeep, pruneBackups } = await import("./lib/backup");
     for (const v of ["", "30 jours", "0", "-1", "2.5"]) expect(backupsToKeep(v)).toBe(30);
@@ -299,12 +312,10 @@ describe("operations", () => {
     const count = async () => (await sql("select count(*) as n from sales_document_lines"))[0].n;
     const before = await count();
     expect(before).toBeGreaterThan(0);
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "commerce-migration-"));
-    fs.cpSync(process.env.MIGRATIONS_DIR!, dir, { recursive: true });
-    const journal = JSON.parse(fs.readFileSync(path.join(dir, "meta/_journal.json"), "utf8"));
-    const last = journal.entries.at(-1);
-    journal.entries.push({ ...last, idx: last.idx + 1, when: Date.now(), tag: "9999_rebuild" });
-    fs.writeFileSync(path.join(dir, "meta/_journal.json"), JSON.stringify(journal));
+    const updates = () => fs.existsSync(process.env.BACKUP_DIR!) ? fs.readdirSync(process.env.BACKUP_DIR!).filter((f) => f.startsWith("avant-mise-a-jour-")) : [];
+    await runMigrations();
+    expect(updates()).toEqual([]); // nothing to migrate: no backup
+    const dir = withMigration("9999_rebuild", []);
     const ddl = (await sql("select sql from sqlite_master where name = 'sales_documents'"))[0].sql as string;
     // what drizzle-kit generates for a new CHECK
     fs.writeFileSync(path.join(dir, "9999_rebuild.sql"), [
@@ -315,5 +326,119 @@ describe("operations", () => {
     fs.rmSync(dir, { recursive: true });
     expect(await count()).toBe(before);
     expect(sqlite.pragma("foreign_keys", { simple: true })).toBe(1);
+    // the backup dates from before the migration, and is not one of the periodic ones
+    expect(updates()).toHaveLength(1);
+    const saved = new Database(path.join(process.env.BACKUP_DIR!, updates()[0]), { readonly: true });
+    expect(saved.prepare("select count(*) from sales_document_lines").pluck().get()).toBe(before);
+    expect(saved.prepare("select count(*) from __drizzle_migrations").pluck().get()).toBe((await sql("select count(*) as n from __drizzle_migrations"))[0].n - 1);
+    saved.close();
+    const { latestBackupAge } = await import("./lib/backup");
+    expect(latestBackupAge()).toBeNull();
+  });
+
+  it("undoes a migration that breaks links, at every start, with one backup", async () => {
+    const { runMigrations } = await import("./db/migrate");
+    const { sqlite } = await import("./db/client");
+    const count = () => fs.readdirSync(process.env.BACKUP_DIR!).length;
+    const lines = (await sql("select count(*) as n from sales_document_lines"))[0].n;
+    const files = count();
+    const dir = withMigration("9999_break", ["DELETE FROM sales_documents;"]);
+    for (let i = 0; i < 3; i++) await expect(runMigrations(dir)).rejects.toThrow("undone");
+    expect(count()).toBe(files + 1);
+    expect((await sql("select count(*) as n from sales_documents"))[0].n).toBeGreaterThan(0);
+    expect((await sql("select count(*) as n from sales_document_lines"))[0].n).toBe(lines);
+    expect(sqlite.pragma("foreign_keys", { simple: true })).toBe(1);
+    fs.rmSync(dir, { recursive: true });
+  });
+
+  it("does not migrate without a backup", async () => {
+    const { runMigrations } = await import("./db/migrate");
+    const { config } = await import("./config");
+    const dir = withMigration("9999_never", ["CREATE TABLE never (id integer);"]);
+    const good = config.backupDir;
+    config.backupDir = path.join(dir, "9999_never.sql"); // a file, not a folder
+    await expect(runMigrations(dir)).rejects.toThrow("not updated").finally(() => (config.backupDir = good));
+    expect(await sql("select 1 from sqlite_master where name = 'never'")).toEqual([]);
+    fs.rmSync(dir, { recursive: true });
+  });
+});
+
+describe("restoring a backup", () => {
+  let dir: string;
+  let backup: string;
+  let target: string;
+  const users = (file: string) => {
+    const db = new Database(file, { readonly: true });
+    try {
+      return db.prepare("select name from users where username = 'admin'").pluck().get();
+    } finally {
+      db.close();
+    }
+  };
+  /** The database as a crash leaves it: the last entry is only in the -wal file. */
+  const crash = (name: string) => {
+    const live = path.join(dir, "live.db");
+    fs.copyFileSync(backup, live);
+    const db = new Database(live);
+    db.pragma("journal_mode = WAL");
+    db.pragma("wal_autocheckpoint = 0");
+    db.prepare("update users set name = ? where username = 'admin'").run(name);
+    for (const ext of ["", "-wal"]) fs.copyFileSync(live + ext, target + ext);
+    db.close();
+  };
+  beforeEach(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "commerce-restore-"));
+    target = path.join(dir, "commerce.db");
+    backup = path.join(dir, "backup.db");
+    await (await import("./db/client")).sqlite.backup(backup);
+  });
+  afterEach(() => fs.rmSync(dir, { recursive: true }));
+
+  it("keeps the latest entries of a crashed database in the safety copy", async () => {
+    const { restoreDatabase } = await import("./lib/restore");
+    const original = users(backup);
+    crash("Dernière saisie");
+    const { safety } = await restoreDatabase(backup, target);
+    expect(users(target)).toBe(original);
+    const alone = path.join(dir, "alone.db"); // the file is enough by itself
+    fs.copyFileSync(safety!, alone);
+    expect(users(alone)).toBe("Dernière saisie");
+    // and it can be restored in turn
+    await restoreDatabase(safety!, target);
+    expect(users(target)).toBe("Dernière saisie");
+  });
+
+  it("refuses a wrong file and leaves the database alone", async () => {
+    const { restoreDatabase } = await import("./lib/restore");
+    crash("En cours");
+    const empty = path.join(dir, "vide.db");
+    fs.writeFileSync(empty, "");
+    const other = path.join(dir, "autre.db");
+    new Database(other).exec("create table users (id integer)").close();
+    const cut = path.join(dir, "coupee.db");
+    fs.writeFileSync(cut, fs.readFileSync(backup).subarray(0, 200_000));
+    for (const f of [empty, other, cut, target]) await expect(restoreDatabase(f, target)).rejects.toThrow();
+    expect(users(target)).toBe("En cours");
+    expect(fs.readdirSync(dir).filter((f) => /part|before-restore/.test(f))).toEqual([]);
+  });
+
+  it("refuses while the app is running", async () => {
+    const { restoreDatabase } = await import("./lib/restore");
+    crash("En cours");
+    const running = new Database(target);
+    running.prepare("select count(*) from users").get();
+    await expect(restoreDatabase(backup, target)).rejects.toThrow("in use");
+    running.close();
+    expect(users(target)).toBe("En cours");
+  });
+
+  it("replaces a damaged database, and keeps it with its -wal file", async () => {
+    const { restoreDatabase } = await import("./lib/restore");
+    fs.writeFileSync(target, "x".repeat(8192));
+    fs.writeFileSync(`${target}-wal`, "wal");
+    const { safety } = await restoreDatabase(backup, target);
+    expect(users(target)).toBe(users(backup));
+    expect(fs.readFileSync(safety!, "utf8")).toBe("x".repeat(8192));
+    expect(fs.existsSync(`${safety}-wal`)).toBe(true);
   });
 });
