@@ -8,6 +8,9 @@ import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useHotkey } from "@/lib/hotkeys";
 import { useDebounced } from "@/lib/utils";
+import { hitKey, HIT_ICON, hitTitle, hitUrl } from "@/modules/help/results";
+import { useHelpScope } from "@/modules/help/scope";
+import { searchHelp } from "@/modules/help/search";
 import { activeModules } from "@/modules/registry";
 import type { CommandDef } from "@/modules/types";
 import { Kbd } from "./ui/kbd";
@@ -59,6 +62,10 @@ export function CommandPalette() {
     enabled: open && dq.length > 0,
     staleTime: 10_000,
   });
+
+  // "comment annuler une facture", or a message pasted here
+  const { inScope } = useHelpScope();
+  const help = useMemo(() => (dq.length > 2 ? searchHelp(dq, 8).filter((h) => h.type !== "article" || inScope(h.article)).slice(0, 3) : []), [dq, inScope]);
 
   const go = (to: string) => {
     setOpen(false);
@@ -133,6 +140,19 @@ export function CommandPalette() {
                   </Command.Group>
                 );
               })}
+              {help.length > 0 && (
+                <Command.Group heading="Aide" className={groupClass}>
+                  {help.map((h) => {
+                    const Icon = HIT_ICON[h.type];
+                    return (
+                      <Command.Item key={hitKey(h)} value={`hit:help:${hitKey(h)}`} onSelect={() => go(hitUrl(h))} className={itemClass + " h-9"}>
+                        <Icon size={15} className="text-fg-subtle" />
+                        <span className="truncate">{hitTitle(h)}</span>
+                      </Command.Item>
+                    );
+                  })}
+                </Command.Group>
+              )}
             </Command.List>
             <div className="flex items-center gap-4 border-t border-border bg-subtle/60 px-4 py-2 text-[11.5px] text-fg-subtle">
               <span className="flex items-center gap-1.5"><Kbd>arrowup</Kbd><Kbd>arrowdown</Kbd> naviguer</span>

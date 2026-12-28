@@ -7,6 +7,7 @@ import { Dialog } from "./ui/dialog";
 import { Kbd } from "./ui/kbd";
 
 const GENERAL: [string, string][] = [
+  ["f1", "Aide de l'écran en cours"],
   ["mod+k", "Palette de commandes / recherche globale"],
   [BACK_KEYS, "Page précédente"],
   [FORWARD_KEYS, "Page suivante"],
@@ -22,7 +23,7 @@ const GENERAL: [string, string][] = [
   ["mod+enter", "Enregistrer / valider le formulaire"],
   ["mod+s", "Enregistrer"],
   ["escape", "Quitter le champ, puis la page"],
-  ["shift+?", "Afficher cette aide"],
+  ["shift+?", "Afficher ces raccourcis"],
 ];
 
 const DOCUMENT: [string, string][] = [

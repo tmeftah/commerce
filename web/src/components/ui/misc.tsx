@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
+import { CircleHelp } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { openHelp } from "@/modules/help/open";
 
 export function Badge({ children, tone = "neutral", className }: { children: ReactNode; tone?: "neutral" | "ok" | "warn" | "danger" | "solid" | "promo"; className?: string }) {
   const tones = {
@@ -43,7 +45,7 @@ export function EmptyState({ icon, title, children, action }: { icon?: ReactNode
   );
 }
 
-export function PageHeader({ title, subtitle, actions, children }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children?: ReactNode }) {
+export function PageHeader({ title, subtitle, actions, children, help = true }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children?: ReactNode; help?: boolean }) {
   return (
     <div className="border-b border-border bg-panel">
       <div className="flex min-h-[56px] items-center justify-between gap-4 px-6 py-2.5">
@@ -51,7 +53,12 @@ export function PageHeader({ title, subtitle, actions, children }: { title: Reac
           <h1 className="truncate text-[15px] font-semibold tracking-[-0.015em]">{title}</h1>
           {subtitle && <div className="truncate text-[12px] text-fg-muted">{subtitle}</div>}
         </div>
-        <div className="flex shrink-0 items-center gap-2">{actions}</div>
+        <div className="flex shrink-0 items-center gap-2">
+          {actions}
+          {help && <button type="button" onClick={() => openHelp()} aria-label="Aide de cet écran" title="Aide de cet écran (F1)" className="-mr-1.5 flex size-8 items-center justify-center rounded-md text-fg-subtle transition-colors hover:bg-hover hover:text-fg">
+            <CircleHelp size={16} strokeWidth={1.75} />
+          </button>}
+        </div>
       </div>
       {children}
     </div>

@@ -143,3 +143,27 @@
     display: none !important;
   }
 }
+
+/* ─────────── handbook: what to click in an example or a guided tour ─────────── */
+@keyframes help-pulse {
+  0%, 100% { box-shadow: 0 0 0 2px var(--promo), 0 0 0 4px color-mix(in srgb, var(--promo) 25%, transparent); }
+  50% { box-shadow: 0 0 0 2px var(--promo), 0 0 0 9px color-mix(in srgb, var(--promo) 12%, transparent); }
+}
+@keyframes help-ripple {
+  from { transform: scale(0.3); opacity: 1; }
+  to { transform: scale(1.4); opacity: 0; }
+}
+@keyframes help-shake {
+  20%, 60% { transform: translateX(-4px); }
+  40%, 80% { transform: translateX(4px); }
+}
+.help-spot {
+  animation: help-pulse 1.6s ease-in-out infinite;
+  z-index: 5;
+}
+.help-ripple { animation: help-ripple 300ms ease-out forwards; }
+.help-shake { animation: help-shake 260ms ease-in-out; }
+@media (prefers-reduced-motion: reduce) {
+  .help-spot { animation: none; box-shadow: 0 0 0 3px var(--promo); }
+  .help-shake, .help-ripple { animation: none; }
+}

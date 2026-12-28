@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { formatQty } from "@app/shared";
 import { api, errorMessage, type Paged } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { useForm, useSave } from "@/lib/form";
+import { toastRefusal, useForm, useSave } from "@/lib/form";
 import { useBack, useFreshKey } from "@/lib/history";
 import { useHotkey } from "@/lib/hotkeys";
 import { cn, formatDateTime, todayISO } from "@/lib/utils";
@@ -215,7 +215,7 @@ function Editor() {
       form.setValues((f) => (f.lines.some((l) => l.variantId === variantId) ? f : { ...f, lines: [...f.lines, line] }));
       form.setDirty(touched); // nothing typed yet
       setFocusKey(line.key);
-    }).catch((e) => toast.error(errorMessage(e)));
+    }).catch((e) => toastRefusal(errorMessage(e)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [variantId]);
   const patchLine = (key: string, p: Partial<Line>) => form.setValues((f) => ({ ...f, lines: f.lines.map((l) => (l.key === key ? { ...l, ...p } : l)) }));

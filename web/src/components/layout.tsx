@@ -1,11 +1,14 @@
 import { DropdownMenu } from "radix-ui";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
-import { ArrowLeft, ArrowRight, ChevronsUpDown, KeyRound, LogOut, Moon, Search } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, ChevronsUpDown, KeyRound, LogOut, Moon, Search } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { hasUnsaved } from "@/lib/unsaved";
 import { BACK_KEYS, FORWARD_KEYS, useHistoryNav } from "@/lib/history";
 import { shortcutLabel, useHotkey } from "@/lib/hotkeys";
 import { cn, isMac, modKey } from "@/lib/utils";
+import { HelpPanel } from "@/modules/help/panel";
+import { useHelpState } from "@/modules/help/state";
+import { TourCoach } from "@/modules/help/tour";
 import { activeModules } from "@/modules/registry";
 import type { CommandDef, NavItem } from "@/modules/types";
 import { useConfirm } from "./ui/dialog";
@@ -31,6 +34,19 @@ function NavEntry({ item }: { item: NavItem }) {
       <item.icon size={15} strokeWidth={1.75} className="shrink-0" />
       <span className="truncate">{item.label}</span>
       {item.shortcut && <Kbd className="ml-auto opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">{item.shortcut}</Kbd>}
+    </NavLink>
+  );
+}
+
+/** The handbook, always in the same place whatever the menu holds. */
+function HelpEntry() {
+  const { hasNews } = useHelpState();
+  return (
+    <NavLink to="/help" className={({ isActive }) => cn("mb-1 flex h-[30px] items-center gap-2.5 rounded-md px-2 text-[13px] transition-colors", isActive ? "bg-panel font-medium text-fg shadow-soft ring-1 ring-border" : "text-fg-muted hover:bg-hover hover:text-fg")}>
+      <BookOpen size={15} strokeWidth={1.75} className="shrink-0" />
+      Aide et manuel
+      {hasNews && <span className="size-1.5 rounded-full bg-promo" title="Nouveautés à découvrir" aria-label="Nouveautés à découvrir" />}
+      <Kbd className="ml-auto">f1</Kbd>
     </NavLink>
   );
 }
@@ -117,6 +133,7 @@ export function Layout() {
         </nav>
 
         <div className="border-t border-border p-2">
+          <HelpEntry />
           <DropdownMenu.Root>
             <DropdownMenu.Trigger className="flex w-full items-center gap-2.5 rounded-md p-1.5 text-left outline-none hover:bg-hover focus-visible:bg-hover">
               <span className="flex size-7 items-center justify-center rounded-full bg-muted text-[11px] font-semibold text-fg-muted">{initials}</span>
@@ -144,6 +161,8 @@ export function Layout() {
       {commands.map((c) => <CommandHotkey key={c.id} command={c} />)}
       <CommandPalette />
       <ShortcutsHelp />
+      <HelpPanel />
+      <TourCoach />
     </div>
   );
 }

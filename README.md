@@ -540,6 +540,36 @@ watch, what was checked and is fine, the main figures, and the money due in and 
 - The migration gives both rights to an existing *Gérant* role, and the first to *Comptable*.
 - **Limits:** the margin uses today's costs, not those of the day of sale. The bank balance is not known.
 
+### Handbook (le manuel intégré)
+
+The first support of the customer is in the app: `F1` or the `?` of any screen opens the help of that screen, `/help`
+is the whole handbook. It holds articles, playable examples, simulators, guided tours, decision assistants, the
+explanation of every refusal, and the change log. All of it is in `web/src/modules/help/`:
+
+| To change | File |
+|---|---|
+| An article, or the screens where it is offered (`routes`) | `content/<topic>.ts` |
+| What a refusal or a warning means, and what to do | `content/messages.ts` |
+| Questions that lead to the right action | `content/assistants.ts` |
+| A guided tour on the real screens | `content/tours.ts` |
+| A playable example (fictional data, no request) | `demo/scenes-*.tsx` |
+| A simulator (uses the calculations of `shared/`) | `labs.tsx` |
+| **The change log. Its first entry is the version of the app** | `content/changelog.ts` |
+
+The texts take light marks, see `types.ts`: `**bold**`, `[[mod+s]]` a key, `{{Valider}}` a button, `[text](article-id)`.
+
+**With every change a user can notice:** update the article, and add a line to the first release of the change log. For
+a new version, add a release on top (same number as the git tag). `api/src/handbook.test.ts` fails when:
+
+- a screen has no article, or an article points to a screen that is gone
+- a refusal or warning of the API is not explained
+- a button, tab, field or right named in the handbook no longer has that name
+- a link, a tour or an assistant leads nowhere
+
+It can't see that a *calculation* or a *rule* changed, nor that an example (`demo/`) no longer looks like its screen:
+check those by hand. Reading progress is kept in the browser of each user, not in the database. The message for the
+support is only copied, nothing is sent.
+
 ## Adding a module
 
 1. **API.** Create `api/src/modules/<id>/` with `schema.ts` (Drizzle tables) and
@@ -552,6 +582,7 @@ watch, what was checked and is fine, the main figures, and the money due in and 
 3. **Web.** Create `web/src/modules/<id>/index.tsx` exporting a `WebModule` with the
    same id: nav items (with `g` shortcuts: a letter opens one screen only, a test checks it), routes, ⌘K commands and settings entries.
    Register it in `web/src/modules/registry.ts`.
+4. **Handbook.** Add its topic to `TOPICS` and its articles in `web/src/modules/help/` (see above).
 
 Modules never import each other's internals. They meet through two extension points:
 
@@ -583,6 +614,7 @@ Press `?` in the app for the full list.
 
 | Keys | |
 |---|---|
+| `F1` | Help of the current screen |
 | `Ctrl/⌘ K` | Command palette and global search |
 | `Alt ← →` (`⌘ ← →` on a Mac) | Previous / next page visited, also with the arrows at the top of the menu |
 | `g` then `h p o c u` | Go to dashboard, products, suppliers, clients, users |
@@ -642,6 +674,8 @@ default passwords, rights given by managers, login limits, hidden costs and back
 
 `api/src/accounting.test.ts` covers the tax declaration: calculation, deadlines and penalties, journals, filing,
 closing, reopening, the TEJ file, the Excel file and rights. `api/src/radar.test.ts` covers the radar, and that it shows nobody more than their rights.
+
+`api/src/handbook.test.ts` keeps the handbook true to the app (see [Handbook](#handbook-le-manuel-intégré)).
 
 `api/src/demo.test.ts` plays five months of the demo, so that a new rule can't silently break it.
 

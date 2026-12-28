@@ -1,0 +1,112 @@
+import type { Release } from "../types";
+
+/**
+ * What changed for the users, newest first. The first entry is the version of the application.
+ * Only what a user can notice, in their words; `article` leads to how to use it.
+ */
+export const CHANGELOG: Release[] = [
+  {
+    version: "0.8.0",
+    date: "2026-12-28",
+    title: "Manuel intégré",
+    summary: "L'aide est maintenant dans l'application, sur chaque écran.",
+    changes: [
+      { kind: "new", topic: "start", text: "**Manuel interactif** : des exemples à jouer, des visites guidées et l'explication des messages. [[f1]] ouvre l'aide de l'écran en cours.", article: "obtenir-de-l-aide" },
+      { kind: "new", topic: "start", text: "**Que faire ?** : quand l'application refuse ou prévient, elle explique pourquoi et comment continuer.", article: "obtenir-de-l-aide" },
+      { kind: "new", topic: "start", text: "**Message pour le support** : préparé avec la version, l'écran et les dernières erreurs. Il ne reste qu'à l'envoyer.", article: "obtenir-de-l-aide" },
+    ],
+  },
+  {
+    version: "0.7.0",
+    date: "2026-12-28",
+    title: "Comptabilité, radar et corrections",
+    summary: "La déclaration du mois se prépare toute seule, et le radar montre ce qui demande une action.",
+    changes: [
+      { kind: "new", topic: "start", text: "**Radar** : ce qui demande une action, ce qui est à surveiller, et l'argent attendu sur six semaines.", article: "radar" },
+      { kind: "new", topic: "accounting", text: "**Déclaration mensuelle** calculée depuis vos factures et règlements, avec les contrôles à faire avant le dépôt.", article: "declaration-mensuelle" },
+      { kind: "new", topic: "accounting", text: "**Dossier fiscal** en un fichier Excel pour l'expert-comptable, et journaux des ventes, achats et retenues.", article: "dossier-expert" },
+      { kind: "new", topic: "accounting", text: "**Fichier TEJ** des certificats de retenue, et calendrier des échéances fiscales.", article: "fichier-tej" },
+      { kind: "new", topic: "sales", text: "**Corriger une facture** validée que le client n'a pas reçue, sans changer son numéro. Droit réservé à l'administrateur.", article: "corriger-facture" },
+      { kind: "new", topic: "sales", text: "**Rattacher** après coup un document saisi à la main à sa commande ou à son bon de livraison.", article: "rattacher" },
+      { kind: "new", topic: "sales", text: "**Solder le reste** d'une commande que le client ne prendra pas.", article: "devis-commande-livraison" },
+      { kind: "new", topic: "start", text: "**Clic droit** partout : les actions possibles sur une ligne, sans ouvrir le document.", article: "premiers-pas" },
+      { kind: "new", topic: "sales", text: "Les **promotions** sont signalées sur les documents et dans la liste des produits.", article: "listes-de-prix" },
+      { kind: "better", topic: "sales", text: "Les prix des listes TTC restent exacts : 100 × 10,000 DT font 1 000,000 DT.", article: "prix-et-remises" },
+      { kind: "better", topic: "sales", text: "Avertissement avant de valider une saisie en double, un prix d'achat étrange ou une TVA différente de l'article.", article: "rattacher" },
+      { kind: "better", topic: "sales", text: "Matricule fiscal obligatoire sur la facture d'une société. Un avoir part toujours de sa facture.", article: "faire-avoir" },
+      { kind: "better", topic: "purchases", text: "Facture fournisseur arrivée en retard : la TVA est déduite le mois de sa réception.", article: "facture-fournisseur" },
+      { kind: "better", topic: "core", text: "Les sauvegardes sont vérifiées, et une sauvegarde est faite avant chaque mise à jour.", article: "sauvegardes" },
+      { kind: "fixed", topic: "start", text: "Un raccourci n'ouvre plus qu'un seul écran : [[g g]] le radar, [[g q]] les certificats TEJ, [[g z]] le dossier fiscal.", article: "raccourcis" },
+      { kind: "fixed", topic: "stock", text: "Un inventaire validé plus tard ne perd plus les ventes faites depuis le comptage.", article: "faire-inventaire" },
+      { kind: "fixed", topic: "start", text: "Un chargement qui échoue affiche une erreur, et non plus une liste vide." },
+    ],
+  },
+  {
+    version: "0.6.0",
+    date: "2026-12-26",
+    title: "Retenues à la source",
+    summary: "Toutes les retenues au même endroit, et les certificats qui manquent.",
+    changes: [
+      { kind: "new", topic: "payments", text: "**Liste des retenues** faites et subies, par mois, tiers ou taux, avec export pour Excel.", article: "retenue-source" },
+      { kind: "new", topic: "payments", text: "**Certificats manquants** : voyez quels clients relancer.", article: "retenue-source" },
+      { kind: "new", topic: "payments", text: "Choix d'inclure ou non le timbre fiscal dans la base de la retenue.", article: "retenue-source" },
+    ],
+  },
+  {
+    version: "0.5.0",
+    date: "2026-12-24",
+    title: "Contrôles et raccourcis",
+    summary: "Des garde-fous avant de valider, et moins de clics pour créer.",
+    changes: [
+      { kind: "new", topic: "sales", text: "Contrôle des **ventes à perte** et des articles gratuits.", article: "controles" },
+      { kind: "new", topic: "sales", text: "**Créer un client** sans quitter le document en cours.", article: "vendre-au-comptoir" },
+      { kind: "new", topic: "start", text: "Raccourcis de création, comme [[c f]] pour une facture, et flèches pour revenir à l'écran précédent.", article: "raccourcis" },
+      { kind: "new", topic: "core", text: "**Clôture de période** : plus rien ne change avant la date choisie.", article: "periode-cloturee" },
+      { kind: "better", topic: "sales", text: "Changer le client ou la liste de prix met à jour les prix et les remises des lignes, avec {{Rétablir}} pour revenir en arrière.", article: "prix-et-remises" },
+      { kind: "fixed", topic: "start", text: "Deux personnes sur le même brouillon : la deuxième est prévenue au lieu d'effacer le travail de la première." },
+    ],
+  },
+  {
+    version: "0.4.0",
+    date: "2026-12-23",
+    title: "Import des produits",
+    summary: "Votre catalogue depuis Excel, avec un aperçu avant d'écrire.",
+    changes: [{ kind: "new", topic: "products", text: "**Import CSV et Excel** en quatre étapes, avec vérification ligne par ligne.", article: "importer-articles" }],
+  },
+  {
+    version: "0.3.0",
+    date: "2026-12-23",
+    title: "Règlements",
+    summary: "Encaisser, payer, et suivre les chèques jusqu'à la banque.",
+    changes: [
+      { kind: "new", topic: "payments", text: "**Encaissements et règlements**, avec affectation aux factures.", article: "encaisser" },
+      { kind: "new", topic: "payments", text: "**Chèques et traites** : portefeuille, bordereau de remise, impayés.", article: "cheques-et-traites" },
+      { kind: "new", topic: "payments", text: "**Soldes et relevés** de compte, et plafond de crédit par client.", article: "suivre-les-impayes" },
+    ],
+  },
+  {
+    version: "0.2.0",
+    date: "2026-12-23",
+    title: "Stock et achats",
+    summary: "Du bon de commande fournisseur à la quantité disponible.",
+    changes: [
+      { kind: "new", topic: "stock", text: "**Stock** par dépôt, transferts, ajustements et inventaires.", article: "comprendre-stock" },
+      { kind: "new", topic: "purchases", text: "**Achats** : commandes, réceptions, factures et avoirs fournisseurs.", article: "receptionner" },
+      { kind: "new", topic: "stock", text: "**Réapprovisionnement** : une commande par fournisseur pour ce qui manque.", article: "reapprovisionner" },
+    ],
+  },
+  {
+    version: "0.1.0",
+    date: "2026-12-23",
+    title: "Première version",
+    summary: "Catalogue, ventes et utilisateurs.",
+    changes: [
+      { kind: "new", topic: "sales", text: "**Devis, commandes, livraisons, factures et avoirs**, avec TVA, FODEC et timbre.", article: "devis-commande-livraison" },
+      { kind: "new", topic: "products", text: "**Catalogue** : variantes, listes de prix, fournisseurs.", article: "creer-article" },
+      { kind: "new", topic: "core", text: "**Utilisateurs et rôles**, avec un journal d'activité.", article: "roles-et-droits" },
+    ],
+  },
+];
+
+/** The version of the application, shown in the handbook and sent with a support request. */
+export const APP_VERSION = CHANGELOG[0].version;

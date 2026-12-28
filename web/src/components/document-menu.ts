@@ -7,7 +7,7 @@ import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { copyText } from "@/lib/clipboard";
 import { documentName, runDocumentAction, useDocumentQuestions, type DocModule, type DocumentAction } from "@/lib/document-actions";
-import { useSave } from "@/lib/form";
+import { toastRefusal, useSave } from "@/lib/form";
 import { todayISO } from "@/lib/utils";
 import { activeModules } from "@/modules/registry";
 import type { MenuEntry, RowMenuDef } from "./row-menu";
@@ -60,7 +60,7 @@ export function useDocumentMenu(module: DocModule) {
 
   const validate = async (d: MenuDocument) => {
     // the version that is checked is the one validated: refused if someone changes it in between
-    const doc = await qc.fetchQuery({ queryKey: [`/${module}/documents`, d.id], queryFn: () => api.get<{ updatedAt: string }>(`/${module}/documents/${d.id}`), staleTime: 0 }).catch((e) => void toast.error(errorMessage(e)));
+    const doc = await qc.fetchQuery({ queryKey: [`/${module}/documents`, d.id], queryFn: () => api.get<{ updatedAt: string }>(`/${module}/documents/${d.id}`), staleTime: 0 }).catch((e) => void toastRefusal(errorMessage(e)));
     if (!doc) return;
     if (!(await ask.validate(d.id, d.type))) return;
     await act(d, { kind: "validate", body: { updatedAt: doc.updatedAt } }, (r) => `${r.number} validé${r.pricesUpdated ? ` · ${r.pricesUpdated} prix fournisseur mis à jour` : ""}`);
