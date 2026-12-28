@@ -505,6 +505,8 @@ What has to be declared, when, and the official sources are in `docs/fiscalite/O
   customer who is not exempt.
   - Goods delivered but not invoiced are listed with their TVA. If « TVA à reverser » was filled in that month, the
     month of the invoice reminds you to deduct it, so that it is not paid twice.
+  - Goods invoiced in a later month are listed apart, with their invoice: the TVA is still due in the month of the
+    delivery. The warning becomes a simple note once « TVA à reverser » covers it.
 - **Marquer déposée** freezes the figures and closes the month (*Clôture de période*): this is what stops
   corrections of its invoices. If documents change all the same, the declaration shows filed and current amounts.
 - **Rouvrir** needs `accounting.declaration.reopen`, which `accounting.*` does not include. The latest month is

@@ -266,18 +266,26 @@ describe("TVA of a delivery invoiced the month after", () => {
     const billed = await at(order.id, "delivery", m1);
     await at(order.id, "invoice", m1);
     const late = await make("sales", "delivery", c.id, [line(a.id, 10, 100)], { date: m1 });
-    const checks = async (d: string) => (await ok(admin.get(`/accounting/declarations/${d.slice(0, 7)}`))).checks as { title: string; detail: string; items: { label: string }[] }[];
+    const checks = async (d: string) => (await ok(admin.get(`/accounting/declarations/${d.slice(0, 7)}`))).checks as { level: string; title: string; detail: string; items: { label: string }[] }[];
     const first = (await checks(m1)).find((x) => x.title.includes("non facturée"))!;
     expect(first.title).toContain("190,000");
     expect(first.items.some((i) => i.label.includes(late.number))).toBe(true);
     expect(first.items.some((i) => i.label.includes(billed.number))).toBe(false);
 
-    await at(late.id, "invoice", m2);
+    const invoice = await at(late.id, "invoice", m2);
+    // invoiced since: no longer "non facturée", but its TVA is still due in the month of the delivery
+    const later = async () => (await checks(m1)).find((x) => x.title.includes("un autre mois"))!;
+    const has = (x: { items: { label: string }[] } | undefined, number: string) => !!x?.items.some((i) => i.label.includes(number));
+    expect(has((await checks(m1)).find((x) => x.title.includes("non facturée")), late.number)).toBe(false);
+    expect((await later()).level).toBe("warn");
+    expect((await later()).title).toContain("190,000");
+    expect(has(await later(), late.number) && has(await later(), invoice.number)).toBe(true);
     const twice = async () => (await checks(m2)).find((x) => x.title.includes("déjà déclarée"));
     expect(await twice()).toBeUndefined();
     const { inputs, updatedAt } = await ok(admin.get(`/accounting/declarations/${m1.slice(0, 7)}`));
     await ok(admin.put(`/accounting/declarations/${m1.slice(0, 7)}`, { inputs: { ...inputs, vatRepayOther: 190_000 }, updatedAt }));
     expect((await twice())!.title).toContain("190,000");
+    expect((await later()).level).toBe("info");
   });
 });
 

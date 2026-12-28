@@ -8,7 +8,7 @@ import { users } from "../../core/schema";
 import { db, type Tx } from "../../db/client";
 import { raw } from "../../db/raw";
 import { ChainQuota } from "../../lib/chain";
-import { localToday } from "../../lib/http";
+import { frDate, localToday } from "../../lib/http";
 import { listSome } from "../issues";
 import { paymentSettings } from "../payments/service";
 import { taxDeclarations } from "./schema";
@@ -176,8 +176,8 @@ export interface TaxCheck {
 
 const MAX_ITEMS = 8;
 
-/** Deliveries between two dates not invoiced at the end of `until`, with the TVA of what is left. */
-function uninvoicedTax(from: string, to: string, until: string, tx: Tx) {
+/** Deliveries between two dates not invoiced at the end of `until` (default: not invoiced at all), with the TVA of what is left. */
+function uninvoicedTax(from: string, to: string, until: string | undefined, tx: Tx) {
   const quota = new ChainQuota(tx, "sales", "invoice", { validatedOnly: true, until });
   const out = new Map<number, { id: number; number: string; name: string; tax: number }>();
   for (const l of raw().all<{ line: number; quantity: number; vat: number; id: number; number: string; name: string }>(
@@ -191,6 +191,17 @@ function uninvoicedTax(from: string, to: string, until: string, tx: Tx) {
   }
   return [...out.values()];
 }
+
+/** Validated invoices made from a delivery after a date: "FA26-00037 du 02/03/2026". */
+const invoicedAfter = (deliveryId: number, date: string) => raw().all<{ number: string; date: string }>(
+  `with recursive tree(id) as (
+     select id from sales_document_lines where document_id = ?
+     union
+     select l.id from sales_document_lines l join tree t on l.source_line_id = t.id
+   )
+   select distinct d.number, d.date from sales_document_lines l join tree t on t.id = l.id join sales_documents d on d.id = l.document_id
+   where d.type = 'invoice' and d.status = 'validated' and d.date > ? order by d.date, d.number`, deliveryId, date)
+  .map((i) => `${i.number} du ${frDate(i.date)}`).join(", ");
 
 export function taxChecks(period: string, f: MonthFigures, inputs: DeclarationInputs, tx: Tx = db): TaxCheck[] {
   const [from, to] = [`${period}-01`, periodEnd(period)];
@@ -213,11 +224,26 @@ export function taxChecks(period: string, f: MonthFigures, inputs: DeclarationIn
   }
 
   // goods: the TVA is due at delivery (art. 5 of the code), whenever the invoice comes
-  const notInvoiced = uninvoicedTax(from, to, to, tx);
+  const dueNow = uninvoicedTax(from, to, to, tx);
+  const notInvoiced = uninvoicedTax(from, to, undefined, tx);
+  const stillLeft = new Map(notInvoiced.map((d) => [d.id, d.tax]));
   if (notInvoiced.length) {
     const vat = notInvoiced.reduce((n, d) => n + d.tax, 0);
     add("warn", `${plural(notInvoiced.length, "livraison du mois non facturée", "livraisons du mois non facturées")}${vat ? ` : ${formatAmount(vat)} DT de TVA` : ""}`, `Pour des marchandises, la TVA est due dès la livraison. Le plus simple est de les facturer dans le mois.${vat ? ` Sinon, ajoutez ${formatAmount(vat)} DT dans « TVA à reverser », et déduisez-les le mois de la facture dans « TVA à déduire » : l'application vous le rappellera.` : ""}`,
       notInvoiced.map((d) => ({ label: `${d.number} · ${d.name} · TVA ${formatAmount(d.tax)}`, url: `/sales/${d.id}` })));
+  }
+  const invoicedLater = dueNow.map((d) => ({ ...d, tax: d.tax - (stillLeft.get(d.id) ?? 0) })).filter((d) => d.tax > 0);
+  if (invoicedLater.length) {
+    const vat = invoicedLater.reduce((n, d) => n + d.tax, 0);
+    const covered = inputs.vatRepayOther >= dueNow.reduce((n, d) => n + d.tax, 0);
+    add(covered ? "info" : "warn", `${plural(invoicedLater.length, "livraison du mois facturée", "livraisons du mois facturées")} un autre mois : ${formatAmount(vat)} DT de TVA`,
+      covered
+        ? `« TVA à reverser » couvre cette TVA, due en ${periodLabel(period)}. Pensez à la déduire dans « TVA à déduire » le mois de la facture.`
+        : `Pour des marchandises, la TVA est due dès la livraison, donc en ${periodLabel(period)}. Ajoutez ${formatAmount(vat)} DT dans « TVA à reverser », et déduisez-les le mois de la facture dans « TVA à déduire ».`,
+      invoicedLater.map((d) => {
+        const invoices = invoicedAfter(d.id, to);
+        return { label: `${d.number} · ${d.name}${invoices ? ` · facture ${invoices}` : ""} · TVA ${formatAmount(d.tax)}`, url: `/sales/${d.id}` };
+      }));
   }
   // …and is counted again with the invoice, when it was added by hand in the month of the delivery
   const late = raw().all<{ id: number; number: string; name: string; month: string; tax: number }>(
