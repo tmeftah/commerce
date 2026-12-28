@@ -545,3 +545,74 @@ describe("periodic backups and their second copy", () => {
     expect(files(copyDir)).not.toContain(cut);
   });
 });
+
+describe("prices of a TTC list", () => {
+  let list: number;
+  let client: number;
+  /** An article at a TTC price in the list. */
+  const priced = async (ttc: number, more = {}) => article(1000, { prices: [{ priceListId: list, price: ttc }], ...more });
+  const sold = (variantId: number, qty: number, more = {}) => ({ variantId, quantity: qty * 1000, unitPrice: 0, taxBp: 1900, ...more });
+  const ht = (ttc: number) => Math.round((ttc * 100) / 119);
+  const settings = async (more: object) => ok(admin.put("/sales/settings", { ...(await admin.get("/sales/settings")).data, ...more }));
+  const read = (id: number) => ok(admin.get(`/sales/documents/${id}`));
+
+  beforeAll(async () => {
+    list = (await ok(admin.post("/products/price-lists", { code: "TTCX", name: "Comptoir TTC", pricesIncludeTax: true }))).id;
+    client = (await customer({ priceListId: list, stampExempt: true })).id;
+  });
+
+  it("stay exact from the devis to the avoir", async () => {
+    const [a, b] = [await priced(10_000), await priced(1_200)];
+    const order = await make("sales", "order", client, [sold(a.id, 100, { unitPrice: ht(10_000) }), sold(b.id, 500, { unitPrice: ht(1_200) })]);
+    expect(order.total).toBe(1_600_000);
+    expect(order.lines.map((l: any) => l.priceTtc)).toEqual([10_000, 1_200]);
+    const bl = await ok(convert("sales", order.id, "delivery"));
+    expect(bl.total).toBe(1_600_000);
+    await validate("sales", bl.id);
+    const invoice = await validate("sales", (await ok(convert("sales", bl.id, "invoice"))).id);
+    expect(invoice.total).toBe(1_600_000);
+    // returned in three times: nothing left, to the millime
+    let back = 0;
+    for (const qty of [33, 33, 34]) {
+      const c = await credit("sales", invoice.id, {}, (l) => ({ ...l, quantity: l.variantId === a.id ? qty * 1000 : (qty === 34 ? 170 : 165) * 1000 }));
+      expect(c.total).toBe(qty * 10_000 + (qty === 34 ? 170 : 165) * 1_200);
+      back += c.total;
+    }
+    expect(back).toBe(invoice.total);
+  });
+
+  it("are kept when saving again, after a new tariff too, and in a copy", async () => {
+    const a = await priced(10_000);
+    const d = await create("sales", "quote", client, [sold(a.id, 3, { unitPrice: ht(10_000) })]);
+    expect(d.total).toBe(30_000);
+    const p = (await admin.get(`/products/items/${a.productId}`)).data;
+    const raised = await admin.put(`/products/items/${a.productId}`, { ...p, prices: [{ priceListId: list, price: 11_000 }] });
+    expect(raised.status, JSON.stringify(raised.data)).toBe(200);
+    const again = await ok(admin.put(`/sales/documents/${d.id}`, { ...d, notes: "modifié" }));
+    expect([again.total, again.lines[0].priceTtc]).toEqual([30_000, 10_000]);
+    expect((await ok(admin.post(`/sales/documents/${d.id}/duplicate`))).total).toBe(30_000);
+  });
+
+  it("give way to a price typed by hand and to an exemption", async () => {
+    const a = await priced(10_000);
+    const typed = await create("sales", "quote", client, [sold(a.id, 3, { unitPrice: 8_000, priceTtc: 10_000 })]);
+    expect([typed.total, typed.lines[0].priceTtc]).toEqual([28_560, null]);
+    const exempt = await customer({ priceListId: list, stampExempt: true, vatExempt: true });
+    const free = await create("sales", "quote", exempt.id, [sold(a.id, 3, { unitPrice: ht(10_000) })]);
+    expect([free.total, free.lines[0].priceTtc]).toEqual([3 * ht(10_000), null]);
+  });
+
+  it("can be turned off, without touching what exists", async () => {
+    const a = await priced(10_000);
+    const order = await make("sales", "order", client, [sold(a.id, 100, { unitPrice: ht(10_000) })]);
+    await settings({ exactTtc: false });
+    try {
+      const d = await create("sales", "quote", client, [sold(a.id, 100, { unitPrice: ht(10_000) })]);
+      expect([d.total, d.lines[0].priceTtc]).toEqual([999_957, null]);
+      expect((await ok(convert("sales", order.id, "invoice"))).total).toBe(1_000_000);
+      expect((await read(order.id)).total).toBe(1_000_000);
+    } finally {
+      await settings({ exactTtc: true });
+    }
+  });
+});

@@ -35,6 +35,8 @@ export const lineInput = z.object({
   discountBp: zInt().max(10000).default(0),
   taxBp: zInt().max(10000).default(0),
   fodec: z.boolean().default(false),
+  /** Kept only while it matches the HT price (see exactTtc). */
+  priceTtc: zUnitPrice.nullish(),
 });
 
 export const documentInput = z.object({

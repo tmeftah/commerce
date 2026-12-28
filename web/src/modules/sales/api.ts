@@ -41,6 +41,8 @@ export interface DocLine {
   unitPrice: number;
   /** The unit price is a promotion: the usual price it replaces (set by the server). */
   regularPrice?: number | null;
+  /** The price comes from a TTC list: its TTC price, kept exact in the total (set by the server). */
+  priceTtc?: number | null;
   discountBp: number;
   taxBp: number;
   fodec: boolean;
@@ -106,6 +108,7 @@ export interface SalesSettings {
   invoiceTerms: string;
   belowCostMode: ControlMode;
   freeMode: ControlMode;
+  exactTtc: boolean;
 }
 
 export const useSalesSettings = () => useQuery({ queryKey: ["/sales/settings"], queryFn: () => api.get<SalesSettings>("/sales/settings"), staleTime: 60_000 });

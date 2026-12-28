@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { DropdownMenu } from "radix-ui";
 import { ArrowLeft, Ban, PencilLine, CheckCircle2, ChevronDown, Copy, GripVertical, PackageCheck, PackageOpen, Percent, Printer, Shuffle, Tag, Trash2, TriangleAlert } from "lucide-react";
 import {
-  computeDocument, describeCost, DOCUMENT_FLOW, DOCUMENT_LABELS, formatAmount, formatQty, formatRate, lossBelowCost, STATUS_LABELS,
+  computeDocument, describeCost, DOCUMENT_FLOW, DOCUMENT_LABELS, exactTtc, formatAmount, formatQty, formatRate, lossBelowCost, STATUS_LABELS,
   type DocumentType, type UnitCost,
 } from "@app/shared";
 import { api, errorMessage, FormError, type Paged } from "@/lib/api";
@@ -228,14 +228,47 @@ function Editor() {
   /** TVA at 0 for an exempt customer, except on an avoir: it gives back what was invoiced. */
   const exemptLine = (l: Line) => editable && !!cust?.vatExempt && !(type === "credit_note" && l.sourceLineId);
   const taxOf = (l: Line) => (exemptLine(l) ? 0 : l.taxBp);
+  /* ─────────── promotions and TTC prices ─────────── */
+
+  // Same rule as the server when saving: the line has the promotional price of the list, at its quantity and date.
+  const promoItems = useMemo(
+    () => v.lines.filter((l) => l.variantId && !l.sourceLineId && l.quantity > 0).map((l) => ({ variantId: l.variantId!, qty: l.quantity })),
+    [v.lines],
+  );
+  const promoKey = (variantId: number, qty: number) => `${variantId}:${qty}`;
+  const promos = useQuery({
+    queryKey: ["/products/prices/resolve", effectivePriceList, v.date, promoItems.map((i) => promoKey(i.variantId, i.qty)).join(",")],
+    queryFn: async () => {
+      const r = await api.post<{ variantId: number; qty: number; ht: number | null; regularHt: number | null; exactTtc: number | null }[]>("/products/prices/resolve", {
+        priceListId: effectivePriceList, date: v.date, items: promoItems,
+      });
+      return new Map(r.map((p) => [promoKey(p.variantId, p.qty), p]));
+    },
+    enabled: editable && !!effectivePriceList && !!v.date && promoItems.length > 0,
+    placeholderData: (prev) => prev,
+    staleTime: 60_000,
+  });
+  /** The usual price of a line sold at a promotional price, or null. */
+  const regularPriceOf = (l: Line): number | null => {
+    if (!editable || l.sourceLineId || !l.variantId) return l.regularPrice ?? null;
+    const p = promos.data?.get(promoKey(l.variantId, l.quantity));
+    return p && p.ht === l.unitPrice ? p.regularHt : null;
+  };
+  /** The TTC price to keep exact, as the server will decide it when saving. */
+  const priceTtcOf = (l: Line): number | null => {
+    const p = editable && !l.sourceLineId && l.variantId ? promos.data?.get(promoKey(l.variantId, l.quantity)) : undefined;
+    const priceTtc = p && p.ht === l.unitPrice ? (settings.data?.exactTtc ? p.exactTtc : null) : l.variantId || l.sourceLineId ? l.priceTtc : null;
+    return exactTtc({ ...l, taxBp: taxOf(l), priceTtc }, settings.data?.fodecBp);
+  };
+
   const totals = useMemo(() => {
     const stamp = flow?.stamped && !cust?.stampExempt ? (correcting && doc.data?.stamp) || (settings.data?.stampMillimes ?? 1000) : 0;
     const d = id && !editable ? doc.data : undefined;
-    const computed = computeDocument(v.lines.map((l) => ({ ...l, taxBp: d ? l.taxBp : taxOf(l) })), { fodecBp: settings.data?.fodecBp, stamp: d ? d.stamp : stamp });
+    const computed = computeDocument(v.lines.map((l) => ({ ...l, taxBp: d ? l.taxBp : taxOf(l), priceTtc: d ? l.priceTtc : priceTtcOf(l) })), { fodecBp: settings.data?.fodecBp, stamp: d ? d.stamp : stamp });
     // a validated document shows what was recorded, whatever the settings and the customer have become
     return d ? { ...computed, gross: d.gross, discount: d.discount, net: d.net, fodec: d.fodec, taxGroups: d.taxGroups, tax: d.tax, total: d.total } : computed;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [v.lines, cust, flow, settings.data, id, editable, doc.data]);
+  }, [v.lines, cust, flow, settings.data, id, editable, doc.data, promos.data]);
 
   /* ─────────── lines sold below cost price ─────────── */
 
@@ -261,33 +294,6 @@ function Editor() {
   );
   const lossCount = belowCost.filter(Boolean).length;
   const lossTotal = belowCost.reduce((s, b) => s + (b?.loss ?? 0), 0);
-
-  /* ─────────── promotions ─────────── */
-
-  // Same rule as the server when saving: the line has the promotional price of the list, at its quantity and date.
-  const promoItems = useMemo(
-    () => v.lines.filter((l) => l.variantId && !l.sourceLineId && l.quantity > 0).map((l) => ({ variantId: l.variantId!, qty: l.quantity })),
-    [v.lines],
-  );
-  const promoKey = (variantId: number, qty: number) => `${variantId}:${qty}`;
-  const promos = useQuery({
-    queryKey: ["/products/prices/resolve", effectivePriceList, v.date, promoItems.map((i) => promoKey(i.variantId, i.qty)).join(",")],
-    queryFn: async () => {
-      const r = await api.post<{ variantId: number; qty: number; ht: number | null; regularHt: number | null }[]>("/products/prices/resolve", {
-        priceListId: effectivePriceList, date: v.date, items: promoItems,
-      });
-      return new Map(r.map((p) => [promoKey(p.variantId, p.qty), p]));
-    },
-    enabled: editable && !!effectivePriceList && !!v.date && promoItems.length > 0,
-    placeholderData: (prev) => prev,
-    staleTime: 60_000,
-  });
-  /** The usual price of a line sold at a promotional price, or null. */
-  const regularPriceOf = (l: Line): number | null => {
-    if (!editable || l.sourceLineId || !l.variantId) return l.regularPrice ?? null;
-    const p = promos.data?.get(promoKey(l.variantId, l.quantity));
-    return p && p.ht === l.unitPrice ? p.regularHt : null;
-  };
 
   /* ─────────── persistence ─────────── */
 
@@ -783,6 +789,8 @@ function Editor() {
                   const bc = belowCost[i];
                   const subject = { variantId: l.variantId, sku: l.sku, label: l.description };
                   const regular = regularPriceOf(l);
+                  const ttc = ro ? l.priceTtc : priceTtcOf(l);
+                  const ttcHint = ttc != null && <div className="px-1.5 text-right text-[10.5px] text-fg-subtle tnum" title="Prix de la liste TTC, exact dans le total">{formatAmount(ttc)} TTC</div>;
                   const promo = regular != null && (
                     <span className="shrink-0" title={`Prix en promotion · prix habituel ${formatAmount(regular)} HT`}>
                       <Badge tone="promo">Promo</Badge>
@@ -856,6 +864,7 @@ function Editor() {
                         ) : (
                           <div className="flex items-center gap-1">{warn}<AmountInput className="h-7 min-w-0 flex-1" value={l.unitPrice} onValue={(n) => patchLine(l.key, { unitPrice: n ?? 0, ...((n ?? 0) !== l.unitPrice ? { regularPrice: null } : {}) })} /></div>
                         )}
+                        {ttcHint}
                       </td>
                       <td className="px-1 py-1.5">
                         {priceRo ? <div className="px-1.5 text-right tnum text-fg-muted">{l.discountBp ? formatRate(l.discountBp) : ""}</div> : <RateInput className="h-7" value={l.discountBp} onValue={(n) => patchLine(l.key, { discountBp: n ?? 0 })} suffix="%" />}

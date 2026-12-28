@@ -337,6 +337,13 @@ Rules:
 - **Changing the price list re-prices the lines.** This happens when the « Liste de prix » field
   changes, or when a new customer brings another list. Each catalogue line gets its price in the new
   list at its own quantity; free-text lines keep theirs.
+- **Prices of a TTC list stay exact**: 100 × 10,000 TTC makes 1 000,000, not 999,957. The line remembers its TTC price
+  (`price_ttc`, printed under the HT price); HT is worked out from the total and the TVA is the difference
+  (`computeDocument` in `shared/src/sales.ts`). It follows devis → BL → facture → avoir.
+  - The TVA can differ by a few millimes from base × rate.
+  - A price typed by hand, another TVA rate or an exempt customer puts the line back to HT prices.
+  - *Paramètres → Ventes* can turn it off for new lines. Validated documents never change.
+- **Choosing another price list, or typing the price of a free-text line, needs no special right.**
 - **Changing the quantity applies the quantity breaks** of the list. A price typed by hand is kept.
 - **Changing the customer applies their terms** to the catalogue lines already entered: their price
   list (when it differs) and their discount.

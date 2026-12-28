@@ -1,0 +1,1 @@
+ALTER TABLE `sales_document_lines` ADD `price_ttc` integer;

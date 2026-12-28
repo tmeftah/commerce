@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, inArray, lte, ne } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
-  computeDocument, DEFAULT_FODEC_BP, formatAmount, formatQty, DEFAULT_STAMP_MILLIMES, DOCUMENT_FLOW, DOCUMENT_LABELS, lossBelowCost, type DocumentType,
+  computeDocument, DEFAULT_FODEC_BP, formatAmount, formatQty, DEFAULT_STAMP_MILLIMES, DOCUMENT_FLOW, DOCUMENT_LABELS, exactTtc, lossBelowCost, type DocumentType,
 } from "@app/shared";
 import { users } from "../../core/schema";
 import { can } from "../../core/auth";
@@ -30,6 +30,8 @@ export interface SalesSettings {
   belowCostMode: ControlMode;
   /** Articles at price 0 or with a 100 % discount. */
   freeMode: ControlMode;
+  /** Prices of TTC lists stay exact on documents, whatever the quantity: the TVA takes the rounding. */
+  exactTtc: boolean;
 }
 
 export const DEFAULT_SALES_SETTINGS: SalesSettings = {
@@ -42,6 +44,7 @@ export const DEFAULT_SALES_SETTINGS: SalesSettings = {
   invoiceTerms: "",
   belowCostMode: "block",
   freeMode: "block",
+  exactTtc: true,
 };
 
 export const salesSettings = (tx: Tx = db) => getSetting("sales", DEFAULT_SALES_SETTINGS, tx);
@@ -90,6 +93,7 @@ export function writeDocument(tx: Tx, input: DocumentInput, userId: number, opts
     let { description, sku, unit, taxBp, fodec, unitPrice, discountBp } = l;
     let productId: number | null = null;
     let regularPrice: number | null = null;
+    let priceTtc: number | null = null;
     const src = l.sourceLineId
       ? tx.select().from(salesDocumentLines).where(eq(salesDocumentLines.id, l.sourceLineId)).get()
       : undefined;
@@ -136,16 +140,21 @@ export function writeDocument(tx: Tx, input: DocumentInput, userId: number, opts
       }
       // a price typed by hand is no longer the promotion
       if (p && unitPrice === p.ht) regularPrice = p.regularHt ?? null;
+      // the list decides; once its price has changed, the line keeps the TTC price it had
+      priceTtc = p && unitPrice === p.ht ? (settings.exactTtc ? p.exactTtc ?? null : null) : l.priceTtc ?? null;
     }
     // a transformed line stays marked as on its source, even once the promotion is over
-    if (src) regularPrice = unitPrice === src.unitPrice ? src.regularPrice : null;
+    if (src) {
+      regularPrice = unitPrice === src.unitPrice ? src.regularPrice : null;
+      priceTtc = unitPrice === src.unitPrice ? src.priceTtc : null;
+    }
     // an avoir gives back the TVA that was invoiced, even if the customer is exempt since then
     if (customer.vatExempt && !(src && input.type === "credit_note")) taxBp = 0;
     // made while the customer was exempt, and no longer: the TVA is due again
     if (wasExempt && !customer.vatExempt && !taxBp && unitPrice && !(src && input.type === "credit_note")) taxBp = normalTax(tx, l.variantId);
     return {
       position: i, sourceLineId: l.sourceLineId ?? null, productId, variantId: (src && !opts.canOverridePrices ? src.variantId : l.variantId) ?? null, sku: sku ?? null, description: description || "—", unit: unit ?? null,
-      quantity: l.quantity, unitPrice, regularPrice, discountBp, taxBp, fodec,
+      quantity: l.quantity, unitPrice, regularPrice, priceTtc: exactTtc({ unitPrice, taxBp, fodec, priceTtc }, settings.fodecBp), discountBp, taxBp, fodec,
     };
   });
 

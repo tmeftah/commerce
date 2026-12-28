@@ -5,7 +5,7 @@ import { useForm, useSave } from "@/lib/form";
 import { useHotkey } from "@/lib/hotkeys";
 import { LoadError, loadFailed } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
-import { AmountInput, Field, Input, IntInput, RateInput, Select, Textarea } from "@/components/ui/input";
+import { AmountInput, Checkbox, Field, Input, IntInput, RateInput, Select, Textarea } from "@/components/ui/input";
 import { Card, PageHeader } from "@/components/ui/misc";
 import { useSalesSettings, type ControlMode, type SalesSettings } from "./api";
 
@@ -46,6 +46,14 @@ export function SalesSettingsPage() {
               <Field label="Validité des devis" error={form.errors.quoteValidityDays}>
                 <IntInput value={v.quoteValidityDays} onValue={(n) => set("quoteValidityDays", n ?? 0)} suffix="jours" />
               </Field>
+            </div>
+            <div className="mt-4">
+              <Checkbox
+                checked={v.exactTtc}
+                onChange={(x) => set("exactTtc", x)}
+                label="Garder exacts les prix des listes TTC"
+                hint="100 articles à 10,000 TTC font 1 000,000 et non 999,957 : la TVA est la différence entre le TTC et le HT. Décoché : tout est calculé depuis le prix HT arrondi."
+              />
             </div>
           </Card>
           <Card title="Contrôles à la validation">

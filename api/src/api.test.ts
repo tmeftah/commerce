@@ -372,8 +372,8 @@ describe("permissions", () => {
     expect(res.status).toBe(200);
     const one = async (v: number, q: number) => (await admin.get(`/products/variants/${v}/price?priceListId=${gros}&qty=${q}`)).data.ht;
     expect(res.data).toEqual([
-      { variantId: drill.variantId, qty: 1_000, regularHt: null, taxBp: 1900, ht: await one(drill.variantId, 1_000) },
-      { variantId: hammer.variantId, qty: 5_000, regularHt: null, taxBp: 1900, ht: await one(hammer.variantId, 5_000) },
+      { variantId: drill.variantId, qty: 1_000, regularHt: null, exactTtc: null, taxBp: 1900, ht: await one(drill.variantId, 1_000) },
+      { variantId: hammer.variantId, qty: 5_000, regularHt: null, exactTtc: null, taxBp: 1900, ht: await one(hammer.variantId, 5_000) },
     ]);
     // the wholesale list (cost + 25 %) differs from the retail one
     expect(res.data[0].ht).not.toBe((await admin.get(`/products/variants/${drill.variantId}/price?qty=1000`)).data.ht);

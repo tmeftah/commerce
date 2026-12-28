@@ -311,7 +311,7 @@ const documentsRoutes = new Hono<AppEnv>()
           priceListId: src.priceListId, notes: src.notes, internalNotes: null, ext: src.ext,
           lines: src.lines.map((l) => ({
             sourceLineId: null, variantId: l.variantId, sku: l.sku, description: l.description, unit: l.unit, quantity: l.quantity,
-            unitPrice: l.unitPrice, discountBp: l.discountBp, taxBp: l.taxBp, fodec: l.fodec,
+            unitPrice: l.unitPrice, discountBp: l.discountBp, taxBp: l.taxBp, fodec: l.fodec, priceTtc: l.priceTtc,
           })),
         },
         user.id,
@@ -373,6 +373,7 @@ const settingsInput = z.object({
   invoiceTerms: z.string().max(2000).default(""),
   belowCostMode: zControlMode.default("block"),
   freeMode: zControlMode.default("block"),
+  exactTtc: z.boolean().default(true),
 });
 
 function stats(user: AuthUser) {

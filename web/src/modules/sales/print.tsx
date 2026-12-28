@@ -103,7 +103,10 @@ export function PrintDocument() {
                   {l.regularPrice != null && <div className="text-[9px] text-neutral-600">Promotion : au lieu de {formatAmount(l.regularPrice)} HT</div>}
                 </td>
                 <td className="py-1.5 pr-2 text-right tnum whitespace-nowrap">{formatQty(l.quantity)} {l.unit}</td>
-                <td className="py-1.5 pr-2 text-right tnum">{formatAmount(l.unitPrice)}</td>
+                <td className="py-1.5 pr-2 text-right tnum">
+                  {formatAmount(l.unitPrice)}
+                  {l.priceTtc != null && <div className="text-[9px] text-neutral-600">{formatAmount(l.priceTtc)} TTC</div>}
+                </td>
                 <td className="py-1.5 pr-2 text-right tnum">{l.discountBp ? formatRate(l.discountBp) : ""}</td>
                 <td className="py-1.5 pr-2 text-right tnum">{formatRate(l.taxBp)}</td>
                 <td className="py-1.5 text-right tnum">{formatAmount((l as unknown as { net: number }).net)}</td>

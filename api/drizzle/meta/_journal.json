@@ -99,6 +99,13 @@
       "when": 1798412703243,
       "tag": "0013_date_reception",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1798447740026,
+      "tag": "0014_prix_ttc_exact",
+      "breakpoints": true
     }
   ]
 }

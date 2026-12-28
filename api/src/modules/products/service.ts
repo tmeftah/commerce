@@ -23,6 +23,8 @@ export interface ResolvedPrice {
   ttc: number;
   taxBp: number;
   source: "explicit" | "list" | "cost";
+  /** The TTC price itself, when the list is TTC: `ht` is only its rounding. */
+  exactTtc?: number;
   /** The calculated price was raised to the list's floor (cost price + minimum margin). */
   floored?: boolean;
   /** The price is a promotion: the usual HT price it replaces. */
@@ -154,7 +156,7 @@ function findPrice(
   const make = (amount: number, includesTax: boolean, source: ResolvedPrice["source"]): ResolvedPrice => {
     const ht = includesTax ? htFromTtc(amount, effectiveBp) : amount;
     const ttc = includesTax ? amount : ttcFromHt(amount, effectiveBp);
-    return { priceListId, ht, ttc, taxBp, source };
+    return { priceListId, ht, ttc, taxBp, source, ...(includesTax && effectiveBp ? { exactTtc: amount } : {}) };
   };
 
   const explicit = tx
@@ -196,7 +198,7 @@ function findPrice(
   const cost = unitCosts([variantId], tx).get(variantId)?.cost;
   const floor = cost != null ? roundHalfUp((cost * (BP + list.floorMarginBp)) / BP) : null;
   if (floor == null || calculated.ht >= floor) return calculated;
-  return { ...calculated, ht: floor, ttc: ttcFromHt(floor, effectiveBp), floored: true };
+  return { ...calculated, exactTtc: undefined, ht: floor, ttc: ttcFromHt(floor, effectiveBp), floored: true };
 }
 
 export function defaultPriceListId(tx: Tx = db): number | null {

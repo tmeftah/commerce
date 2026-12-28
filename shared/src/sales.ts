@@ -1,4 +1,4 @@
-import { BP, QTY_SCALE, roundHalfUp } from "./money";
+import { BP, htFromTtc, QTY_SCALE, roundHalfUp } from "./money";
 
 /**
  * Tunisian sales document computation.
@@ -10,6 +10,9 @@ import { BP, QTY_SCALE, roundHalfUp } from "./money";
  *  TVA           = rounded per rate group (as printed on the invoice)
  *  Timbre fiscal = fixed amount added once to invoices (not to quotes)
  *  Total TTC     = HT + FODEC + TVA + timbre
+ *
+ *  A line whose price comes from a TTC list (`priceTtc`) goes the other way, so that 3 × 10,000 TTC makes
+ *  30,000: TTC = qty × TTC price − discount, HT = TTC ÷ (1 + rates), TVA = the difference.
  */
 
 export const DOCUMENT_TYPES = ["quote", "order", "delivery", "invoice", "credit_note"] as const;
@@ -64,6 +67,8 @@ export interface LineInput {
   discountBp: number;
   taxBp: number;
   fodec: boolean;
+  /** TTC price that `unitPrice` was calculated from, to be kept exact. Ignored once they no longer match. */
+  priceTtc?: number | null;
 }
 
 export interface LineTotals {
@@ -107,9 +112,43 @@ export function computeLine(line: LineInput, fodecBp = DEFAULT_FODEC_BP): LineTo
   return { gross, discount, net, fodec, tax, total: net + fodec + tax };
 }
 
+/** The TTC price of a line, or null when its HT price or its taxes were changed since. */
+export function exactTtc(line: Pick<LineInput, "unitPrice" | "taxBp" | "fodec" | "priceTtc">, fodecBp = DEFAULT_FODEC_BP): number | null {
+  if (line.priceTtc == null) return null;
+  const bp = effectiveTaxBp(line.taxBp, line.fodec, fodecBp);
+  return bp > 0 && htFromTtc(line.priceTtc, bp) === line.unitPrice ? line.priceTtc : null;
+}
+
+/**
+ * Lines with an exact TTC price. HT is rounded on the running total of the lines with the same taxes, not on
+ * each line: however long the document, its TVA stays within a millime or so of base × rate.
+ */
+function exactLines(fodecBp: number) {
+  const running = new Map<string, { ttc: number; net: number; fodec: number }>();
+  return (line: LineInput, priceTtc: number): LineTotals => {
+    const fodecRate = line.fodec ? fodecBp / BP : 0;
+    const toHt = (ttc: number) => roundHalfUp(ttc / ((1 + fodecRate) * (1 + line.taxBp / BP)));
+    const full = roundHalfUp((line.quantity * priceTtc) / QTY_SCALE);
+    const total = full - roundHalfUp((full * line.discountBp) / BP);
+    const key = `${line.taxBp}:${line.fodec}`;
+    const before = running.get(key) ?? { ttc: 0, net: 0, fodec: 0 };
+    const ttc = before.ttc + total;
+    const after = { ttc, net: toHt(ttc), fodec: roundHalfUp(toHt(ttc) * fodecRate) };
+    running.set(key, after);
+    const net = after.net - before.net;
+    const fodec = after.fodec - before.fodec;
+    const gross = line.discountBp ? Math.max(net, toHt(full)) : net;
+    return { gross, discount: gross - net, net, fodec, tax: total - net - fodec, total };
+  };
+}
+
 export function computeDocument(lines: LineInput[], opts: ComputeOptions = {}): DocumentTotals {
   const fodecBp = opts.fodecBp ?? DEFAULT_FODEC_BP;
-  const computed = lines.map((l) => computeLine(l, fodecBp));
+  const computeExact = exactLines(fodecBp);
+  const ttcPrices = lines.map((l) => exactTtc(l, fodecBp));
+  const computed = lines.map((l, i) => (ttcPrices[i] == null ? computeLine(l, fodecBp) : computeExact(l, ttcPrices[i])));
+  /** Per rate: base of the lines priced HT, and TVA of the others. */
+  const parts = new Map<number, { base: number; tax: number }>();
   const groups = new Map<number, TaxGroup>();
   let gross = 0, discount = 0, net = 0, fodec = 0;
   computed.forEach((c, i) => {
@@ -121,9 +160,13 @@ export function computeDocument(lines: LineInput[], opts: ComputeOptions = {}): 
     const g = groups.get(rate) ?? { rateBp: rate, base: 0, amount: 0 };
     g.base += c.net + c.fodec;
     groups.set(rate, g);
+    const p = parts.get(rate) ?? { base: 0, tax: 0 };
+    if (ttcPrices[i] == null) p.base += c.net + c.fodec;
+    else p.tax += c.tax;
+    parts.set(rate, p);
   });
   const taxGroups = [...groups.values()]
-    .map((g) => ({ ...g, amount: roundHalfUp((g.base * g.rateBp) / BP) }))
+    .map((g) => ({ ...g, amount: roundHalfUp((parts.get(g.rateBp)!.base * g.rateBp) / BP) + parts.get(g.rateBp)!.tax }))
     .sort((a, b) => a.rateBp - b.rateBp);
   const tax = taxGroups.reduce((s, g) => s + g.amount, 0);
   const stamp = opts.stamp ?? 0;

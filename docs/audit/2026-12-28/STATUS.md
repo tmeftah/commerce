@@ -24,5 +24,8 @@ Also fixed:
 | OPS-03 | No backup before migrations | Fixed; a migration that breaks links is now undone |
 | OPS-04 | Failure of the second copy is invisible and not retried | Fixed: retried every hour, missing copies caught up, shown on the radar |
 | OPS-05 | Partial and damaged backups count as good | Fixed: checked before they get their name; no pruning after a failure |
+| PRD-08 | A TTC price does not come back on quantities | Fixed, with a setting (on by default) |
+| SAL-11 | A seller can choose a price list or type a free price | Allowed: decision of the owner, no change |
+| TAX-4 | Wholesale to *forfait* customers and small distributors | Waiting for the owner's answer |
 
 The other medium and minor findings are still open.

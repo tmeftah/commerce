@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeDocument, computeLine, effectiveTaxBp, lossBelowCost, supplierNetCost } from "./sales";
+import { computeDocument, computeLine, effectiveTaxBp, lossBelowCost, supplierNetCost, exactTtc, type LineInput } from "./sales";
 import { formatAmount, htFromTtc, parseAmount, parseQty, parseRate } from "./money";
 
 describe("money", () => {
@@ -83,5 +83,49 @@ describe("cost price", () => {
   it("includes FODEC in the HT → TTC multiplier", () => {
     expect(effectiveTaxBp(1900, false)).toBe(1900);
     expect(effectiveTaxBp(1900, true)).toBe(2019); // 1.01 × 1.19 = 1.2019
+  });
+});
+
+describe("prices of TTC lists", () => {
+  const line = (priceTtc: number, qty: number, more: Partial<LineInput> = {}): LineInput => {
+    const l = { quantity: qty * 1000, discountBp: 0, taxBp: 1900, fodec: false, ...more };
+    return { ...l, priceTtc, unitPrice: htFromTtc(priceTtc, effectiveTaxBp(l.taxBp, l.fodec)) };
+  };
+  const sum = (n: number[]) => n.reduce((a, b) => a + b, 0);
+
+  it("come back exactly, whatever the quantity", () => {
+    for (const [ttc, qty] of [[10_000, 1], [10_000, 3], [10_000, 100], [1_200, 500], [780, 1000]]) {
+      expect(computeDocument([line(ttc, qty)]).total).toBe(ttc * qty);
+      expect(computeDocument([line(ttc, qty)], { stamp: 1000 }).total).toBe(ttc * qty + 1000);
+    }
+    // without the TTC price, as before
+    expect(computeDocument([{ ...line(10_000, 100), priceTtc: null }]).total).toBe(999_957);
+    // every price, also those that no HT price gives
+    for (let ttc = 5; ttc <= 50_000; ttc += 7) for (const fodec of [false, true]) expect(computeDocument([line(ttc, 1, { fodec })]).total).toBe(ttc);
+  });
+
+  it("add up on long documents, with a TVA close to base × rate", () => {
+    let seed = 7;
+    const rnd = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    for (let i = 0; i < 2000; i++) {
+      const lines = Array.from({ length: 1 + rnd(60) }, () => line(50 + rnd(90_000), 1 + rnd(200), { discountBp: rnd(3) ? 0 : rnd(4000), taxBp: [1900, 700, 1300][rnd(3)], fodec: !rnd(3) }));
+      const d = computeDocument(lines);
+      const expected = sum(lines.map((l) => { const full = (l.quantity / 1000) * l.priceTtc!; return full - Math.round((full * l.discountBp) / 10_000); }));
+      expect(d.total).toBe(expected);
+      expect(sum(d.lines.map((l) => l.total))).toBe(d.total);
+      expect(d.net).toBe(d.gross - d.discount);
+      expect(d.tax).toBe(sum(d.taxGroups.map((g) => g.amount)));
+      for (const l of d.lines) expect(Math.min(l.gross, l.discount, l.net, l.fodec, l.tax)).toBeGreaterThanOrEqual(0);
+      for (const g of d.taxGroups) expect(Math.abs(g.amount - (g.base * g.rateBp) / 10_000)).toBeLessThan(3); // two running totals: with and without FODEC
+    }
+  });
+
+  it("mix with HT prices, and give way to a price or a rate changed by hand", () => {
+    const ht: LineInput = { quantity: 3000, unitPrice: 8_403, discountBp: 0, taxBp: 1900, fodec: false };
+    expect(computeDocument([line(10_000, 3), ht]).total).toBe(30_000 + computeDocument([ht]).total);
+    expect(exactTtc({ ...line(10_000, 1), unitPrice: 8_000 })).toBeNull();
+    expect(exactTtc({ ...line(10_000, 1), taxBp: 700 })).toBeNull();
+    expect(exactTtc({ ...line(10_000, 1), taxBp: 0 })).toBeNull();
+    expect(exactTtc(line(10_000, 1))).toBe(10_000);
   });
 });

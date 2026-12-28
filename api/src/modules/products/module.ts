@@ -489,7 +489,7 @@ export const productsModule: ApiModule = {
         const taxes = new Map(db.select({ id: variants.id, bp: taxRates.rateBp }).from(variants).innerJoin(products, eq(products.id, variants.productId)).innerJoin(taxRates, eq(taxRates.id, products.taxRateId)).where(inArray(variants.id, input.items.map((it) => it.variantId))).all().map((r) => [r.id, r.bp]));
         return c.json(input.items.map((it) => {
           const p = resolvePrice(it.variantId, input.priceListId, it.qty, input.date ?? undefined);
-          return { ...it, ht: p?.ht ?? null, regularHt: p?.regularHt ?? null, taxBp: taxes.get(it.variantId) ?? 0 };
+          return { ...it, ht: p?.ht ?? null, regularHt: p?.regularHt ?? null, exactTtc: p?.exactTtc ?? null, taxBp: taxes.get(it.variantId) ?? 0 };
         }));
       })
       /** Cost price of several articles (CMP, else supplier price), e.g. to flag sales lines sold below cost. */
