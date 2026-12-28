@@ -1,4 +1,5 @@
 import { saveBlob } from "./csv";
+import { recordIncident } from "./incidents";
 
 export class ApiError extends Error {
   constructor(
@@ -35,31 +36,37 @@ export const setUnauthorizedHandler = (fn: () => void) => {
   onUnauthorized = fn;
 };
 
+/** fetch, remembering a server that can't be reached. */
+async function send(method: string, path: string, query?: Query, init: RequestInit = {}): Promise<Response> {
+  try {
+    return await fetch(url(path, query), { method, credentials: "same-origin", ...init });
+  } catch (e) {
+    recordIncident({ status: 0, message: "Serveur injoignable", request: `${method} ${path}` });
+    throw e;
+  }
+}
+
+/** The refusal of the server, as an error. A session to open again is not worth remembering. */
+function refusal(res: Response, e: { code?: string; message?: string; fields?: Record<string, string> }, request: string): ApiError {
+  const error = new ApiError(res.status, e.code ?? "error", e.message ?? `Erreur ${res.status}`, e.fields ?? {});
+  if (res.status !== 401) recordIncident({ status: res.status, message: [error.message, ...Object.values(error.fields).filter((m) => m !== error.message)].join(" · "), request });
+  return error;
+}
+
 async function request<T>(method: string, path: string, body?: unknown, query?: Query): Promise<T> {
-  const res = await fetch(url(path, query), {
-    method,
-    credentials: "same-origin",
-    headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
+  const res = await send(method, path, query, body !== undefined ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : undefined);
   if (res.status === 401 && !path.startsWith("/auth/login")) onUnauthorized();
   const text = await res.text();
   const data = text ? JSON.parse(text) : null;
-  if (!res.ok) {
-    const e = data?.error ?? {};
-    throw new ApiError(res.status, e.code ?? "error", e.message ?? `Erreur ${res.status}`, e.fields ?? {});
-  }
+  if (!res.ok) throw refusal(res, data?.error ?? {}, `${method} ${path}`);
   return data as T;
 }
 
 /** A file made by the server, saved under the name the server gives it. */
 async function downloadFile(path: string, query?: Query): Promise<void> {
-  const res = await fetch(url(path, query), { credentials: "same-origin" });
+  const res = await send("GET", path, query);
   if (res.status === 401) onUnauthorized();
-  if (!res.ok) {
-    const e = (await res.json().catch(() => null))?.error ?? {};
-    throw new ApiError(res.status, e.code ?? "error", e.message ?? `Erreur ${res.status}`, e.fields ?? {});
-  }
+  if (!res.ok) throw refusal(res, (await res.json().catch(() => null))?.error ?? {}, `GET ${path}`);
   const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? "fichier";
   saveBlob(name, await res.blob());
 }

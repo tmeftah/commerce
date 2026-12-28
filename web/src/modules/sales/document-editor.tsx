@@ -12,7 +12,7 @@ import { api, errorMessage, FormError, type Paged } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useValidationConfirm } from "@/lib/document-check";
 import { runDocumentAction, useDocumentQuestions, type DocumentAction } from "@/lib/document-actions";
-import { useForm, useSave } from "@/lib/form";
+import { toastRefusal, useForm, useSave } from "@/lib/form";
 import { LoadError, loadFailed } from "@/components/load-error";
 import { LinkBanner } from "@/components/link-banner";
 import { useBack, useFreshKey } from "@/lib/history";
@@ -549,7 +549,7 @@ function Editor() {
       patchLine(l.key, { unitPrice: ht, regularPrice: null });
       toast.success(`Prix de la liste : ${formatAmount(ht)} HT`, { action: { label: "Rétablir", onClick: () => patchLine(l.key, { unitPrice: l.unitPrice, regularPrice: l.regularPrice }) } });
     } catch (e) {
-      toast.error(errorMessage(e));
+      toastRefusal(errorMessage(e));
     }
   };
   const lineMenu = useLineMenu({ variantIds: useMemo(() => v.lines.map((l) => l.variantId), [v.lines]), warehouseId: (v.ext.stock as { warehouseId?: number } | undefined)?.warehouseId });

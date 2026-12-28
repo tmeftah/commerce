@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { ApiError, errorMessage } from "./api";
+import { helpAction } from "@/modules/help/explain";
 import { clearUnsaved, isUnsaved, markUnsaved } from "./unsaved";
 
 export function useForm<T extends object | null>(initial: T) {
@@ -42,6 +43,12 @@ export function useForm<T extends object | null>(initial: T) {
     setDirty(false);
   }, [setDirty]);
   return { values, set, setValues: (fn: (v: T) => T) => { setValues(fn); setDirty(true); }, errors, setErrors, reset, dirty, setDirty, release, track, unsaved };
+}
+
+/** A refusal, with "Que faire ?" when the handbook explains it: then it stays long enough to be reached. */
+export function toastRefusal(message: string, description?: string) {
+  const action = helpAction(description, message);
+  toast.error(message, { description, action, ...(action && { duration: 9000 }) });
 }
 
 /**
@@ -88,9 +95,10 @@ export function useSave<TInput, TOut>(
           return;
         }
         // field errors on rows (e.g. lines.3.quantity) may not have a visible label: name the first one
-        toast.error(e.message, fieldMessages.length && fieldMessages[0] !== e.message ? { description: fieldMessages[0] } : undefined);
+        const description = fieldMessages.length && fieldMessages[0] !== e.message ? fieldMessages[0] : undefined;
+        toastRefusal(e.message, description);
       } else {
-        toast.error(errorMessage(e));
+        toastRefusal(errorMessage(e));
       }
     },
   });
