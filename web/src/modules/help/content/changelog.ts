@@ -6,12 +6,22 @@ import type { Release } from "../types";
  */
 export const CHANGELOG: Release[] = [
   {
-    version: "0.7.0",
+    version: "0.8.0",
     date: "2026-12-28",
-    title: "Manuel intégré, comptabilité et radar",
-    summary: "L'aide est maintenant dans l'application, et la déclaration du mois se prépare toute seule.",
+    title: "Manuel intégré",
+    summary: "L'aide est maintenant dans l'application, sur chaque écran.",
     changes: [
       { kind: "new", topic: "start", text: "**Manuel interactif** : des exemples à jouer, des visites guidées et l'explication des messages. [[f1]] ouvre l'aide de l'écran en cours.", article: "obtenir-de-l-aide" },
+      { kind: "new", topic: "start", text: "**Que faire ?** : quand l'application refuse ou prévient, elle explique pourquoi et comment continuer.", article: "obtenir-de-l-aide" },
+      { kind: "new", topic: "start", text: "**Message pour le support** : préparé avec la version, l'écran et les dernières erreurs. Il ne reste qu'à l'envoyer.", article: "obtenir-de-l-aide" },
+    ],
+  },
+  {
+    version: "0.7.0",
+    date: "2026-12-28",
+    title: "Comptabilité, radar et corrections",
+    summary: "La déclaration du mois se prépare toute seule, et le radar montre ce qui demande une action.",
+    changes: [
       { kind: "new", topic: "start", text: "**Radar** : ce qui demande une action, ce qui est à surveiller, et l'argent attendu sur six semaines.", article: "radar" },
       { kind: "new", topic: "accounting", text: "**Déclaration mensuelle** calculée depuis vos factures et règlements, avec les contrôles à faire avant le dépôt.", article: "declaration-mensuelle" },
       { kind: "new", topic: "accounting", text: "**Dossier fiscal** en un fichier Excel pour l'expert-comptable, et journaux des ventes, achats et retenues.", article: "dossier-expert" },
@@ -26,6 +36,7 @@ export const CHANGELOG: Release[] = [
       { kind: "better", topic: "sales", text: "Matricule fiscal obligatoire sur la facture d'une société. Un avoir part toujours de sa facture.", article: "faire-avoir" },
       { kind: "better", topic: "purchases", text: "Facture fournisseur arrivée en retard : la TVA est déduite le mois de sa réception.", article: "facture-fournisseur" },
       { kind: "better", topic: "core", text: "Les sauvegardes sont vérifiées, et une sauvegarde est faite avant chaque mise à jour.", article: "sauvegardes" },
+      { kind: "fixed", topic: "start", text: "Un raccourci n'ouvre plus qu'un seul écran : [[g g]] le radar, [[g q]] les certificats TEJ, [[g z]] le dossier fiscal.", article: "raccourcis" },
       { kind: "fixed", topic: "stock", text: "Un inventaire validé plus tard ne perd plus les ventes faites depuis le comptage.", article: "faire-inventaire" },
       { kind: "fixed", topic: "start", text: "Un chargement qui échoue affiche une erreur, et non plus une liste vide." },
     ],
