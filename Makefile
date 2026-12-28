@@ -1,7 +1,8 @@
 # Gestion commerciale — common tasks. Run `make` to list them.
 SHELL := /bin/bash
 DEV  := docker compose -f docker-compose.dev.yml
-PROD := docker compose -f docker-compose.yml
+# with DOMAIN set in .env, production is also routed through Traefik
+PROD := docker compose -f docker-compose.yml $(if $(shell grep -E '^DOMAIN=.' .env 2>/dev/null),-f docker-compose.traefik.yml)
 
 .DEFAULT_GOAL := help
 .PHONY: help dev dev-up dev-down dev-logs dev-shell dev-backup dev-reset db-generate seed-demo audit \

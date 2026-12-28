@@ -75,11 +75,10 @@ make prod         # creates .env from .env.example if missing, builds, starts on
 2. In *Paramètres → Société*, enter the matricule fiscal. Invoices and credit notes can't be
    validated without it.
 3. In `.env`, set `BACKUP_COPY_PATH` to a folder on another disk or a network share.
-4. Production runs behind Traefik, which handles HTTPS: route the domain to the app container's
-   port 3000 and set `COOKIE_SECURE=true` in `.env`. `APP_PORT` is also published on
-   the host, and Docker ports usually bypass `ufw`: set `APP_PORT=127.0.0.1:8080` so the app can't be
-   reached without HTTPS. Traefik must then reach the app over a shared Docker network, or run on
-   the host itself.
+4. Production runs behind Traefik, which handles HTTPS: set `DOMAIN` and the three `TRAEFIK_…` names in
+   `.env`, then `make prod`. This adds `docker-compose.traefik.yml`: the app joins Traefik's Docker network
+   (which must exist) and gets its routing labels. `APP_PORT` is also published on the host, and Docker
+   ports usually bypass `ufw`: set `APP_PORT=127.0.0.1:8080` so the app can't be reached without HTTPS.
 
 One container serves the API and the built web app. A second container runs a backup at startup
 (unless a recent one exists), then every `BACKUP_INTERVAL_HOURS`, and keeps the newest
@@ -104,7 +103,9 @@ the host in `./data` (the SQLite DB) and `./backups`. Migrations run automatical
 | `APP_PORT` | 8080 | Host port |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | admin / change-me-now | Superadmin, created on first start only |
 | `MODULES` | all | Comma-separated module ids to enable, e.g. `core,products` |
-| `COOKIE_SECURE` | false | `true` behind HTTPS (Traefik) |
+| `DOMAIN` | | Domain served through Traefik; empty = no Traefik |
+| `TRAEFIK_NETWORK` / `TRAEFIK_ENTRYPOINT` / `TRAEFIK_CERTRESOLVER` | traefik / websecure / letsencrypt | Names used by your Traefik |
+| `COOKIE_SECURE` | false | `true` behind HTTPS; always `true` when `DOMAIN` is set |
 | `SESSION_DAYS` | 14 | Session lifetime |
 | `BACKUP_INTERVAL_HOURS` / `BACKUP_KEEP` | 24 / 30 | Automatic backups |
 | `BACKUP_COPY_PATH` | | Second folder that receives a copy of each automatic backup |
