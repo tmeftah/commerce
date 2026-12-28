@@ -11,6 +11,7 @@ import { useAuth } from "@/lib/auth";
 import { useForm, useSave } from "@/lib/form";
 import { useBack } from "@/lib/history";
 import { useHotkey } from "@/lib/hotkeys";
+import { useNavSection } from "@/lib/nav-section";
 import { Slot } from "@/modules/slots";
 import { cn, formatDate, formatDateTime, todayISO } from "@/lib/utils";
 import { LoadError, loadFailed } from "@/components/load-error";
@@ -54,6 +55,7 @@ export function PaymentNew() {
 function NewPayment() {
   const { kind: slug } = useParams();
   const kind = kindFromSlug(slug);
+  useNavSection(kind ? `/payments/t/${KIND_SLUGS[kind]}` : null);
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -375,6 +377,7 @@ export function PaymentView() {
   const { can } = useAuth();
   const q = useQuery({ queryKey: ["/payments/payments", id], queryFn: () => api.get<Payment>(`/payments/payments/${id}`) });
   const back = useBack(q.data ? `/payments/t/${KIND_SLUGS[q.data.partyKind]}` : "/");
+  useNavSection(q.data ? `/payments/t/${KIND_SLUGS[q.data.partyKind]}` : null);
   const [relettre, setRelettre] = useState(false);
   const [certificateOpen, setCertificateOpen] = useState(false);
 

@@ -14,6 +14,7 @@ export const CHANGELOG: Release[] = [
       { kind: "new", topic: "start", text: "**Manuel interactif** : des exemples à jouer, des visites guidées et l'explication des messages. [[f1]] ouvre l'aide de l'écran en cours.", article: "obtenir-de-l-aide" },
       { kind: "new", topic: "start", text: "**Que faire ?** : quand l'application refuse ou prévient, elle explique pourquoi et comment continuer.", article: "obtenir-de-l-aide" },
       { kind: "new", topic: "start", text: "**Message pour le support** : préparé avec la version, l'écran et les dernières erreurs. Il ne reste qu'à l'envoyer.", article: "obtenir-de-l-aide" },
+      { kind: "fixed", topic: "start", text: "Le menu de gauche indique où vous êtes, même dans un règlement, un document ou un relevé de compte ouvert.", article: "premiers-pas" },
     ],
   },
   {

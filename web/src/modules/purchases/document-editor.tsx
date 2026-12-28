@@ -15,6 +15,7 @@ import { LoadError, loadFailed } from "@/components/load-error";
 import { LinkBanner } from "@/components/link-banner";
 import { useBack, useFreshKey } from "@/lib/history";
 import { useHotkey } from "@/lib/hotkeys";
+import { useNavSection } from "@/lib/nav-section";
 import { cn, formatDateTime, narrowStale, todayISO, useDebounced } from "@/lib/utils";
 import { useCatalogOptions } from "@/modules/products/api";
 import { LineButtons, useLineMenu, type LineEdit } from "@/components/line-menu";
@@ -66,6 +67,7 @@ function Editor() {
 
   const doc = useQuery({ queryKey: ["/purchases/documents", id], queryFn: () => api.get<PurchaseDocument>(`/purchases/documents/${id}`), enabled: !!id });
   const type: PurchaseType | null = id ? doc.data?.type ?? null : purchaseTypeFromSlug(typeSlug);
+  useNavSection(type ? `/purchases/t/${PURCHASE_SLUGS[type]}` : null);
   const form = useForm<Header>({ supplierId: (!idParam && Number(params.get("supplierId"))) || null, date: todayISO(), dueDate: null, receivedOn: null, supplierReference: "", notes: "", internalNotes: "", applyStamp: true, lines: [], ext: {} });
   const { values: v, set, errors } = form;
   const loadedFor = useRef<string | null>(null);

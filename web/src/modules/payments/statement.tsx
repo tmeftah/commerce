@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useBack, useVisitState } from "@/lib/history";
 import { useHotkey } from "@/lib/hotkeys";
+import { useNavSection } from "@/lib/nav-section";
 import { Slot } from "@/modules/slots";
 import { cn, formatDate } from "@/lib/utils";
 import { LoadError, loadFailed } from "@/components/load-error";
@@ -36,6 +37,7 @@ export function StatementPage() {
   const navigate = useNavigate();
   const { can } = useAuth();
   const back = useBack(kind ? `/payments/balances/${KIND_SLUGS[kind]}` : "/");
+  useNavSection(kind ? `/payments/balances/${KIND_SLUGS[kind]}` : null);
   const [from, setFrom] = useVisitState("from", `${new Date().getFullYear()}-01-01`);
   const [to, setTo] = useVisitState("to", "");
   const st = useStatement(kind, Number(id), from, to);

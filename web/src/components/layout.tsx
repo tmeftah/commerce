@@ -1,10 +1,11 @@
 import { DropdownMenu } from "radix-ui";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
+import { Link, NavLink, Outlet, useLocation, useMatch, useNavigate } from "react-router";
 import { ArrowLeft, ArrowRight, BookOpen, ChevronsUpDown, KeyRound, LogOut, Moon, Search } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { hasUnsaved } from "@/lib/unsaved";
 import { BACK_KEYS, FORWARD_KEYS, useHistoryNav } from "@/lib/history";
 import { shortcutLabel, useHotkey } from "@/lib/hotkeys";
+import { useCurrentSection } from "@/lib/nav-section";
 import { cn, isMac, modKey } from "@/lib/utils";
 import { HelpPanel } from "@/modules/help/panel";
 import { useHelpState } from "@/modules/help/state";
@@ -20,21 +21,21 @@ import { toggleTheme } from "./theme";
 function NavEntry({ item }: { item: NavItem }) {
   const navigate = useNavigate();
   useHotkey(item.shortcut ?? "__none", () => navigate(item.to), { enabled: !!item.shortcut });
+  const matches = !!useMatch({ path: item.to, end: !!item.exact });
+  const isActive = useCurrentSection() === item.to || matches;
   return (
-    <NavLink
+    <Link
       to={item.to}
-      end={item.exact}
-      className={({ isActive }) =>
-        cn(
-          "group flex h-[30px] items-center gap-2.5 rounded-md px-2 text-[13px] transition-colors",
-          isActive ? "bg-panel font-medium text-fg shadow-soft ring-1 ring-border" : "text-fg-muted hover:bg-hover hover:text-fg",
-        )
-      }
+      aria-current={isActive ? "page" : undefined}
+      className={cn(
+        "group flex h-[30px] items-center gap-2.5 rounded-md px-2 text-[13px] transition-colors",
+        isActive ? "bg-panel font-medium text-fg shadow-soft ring-1 ring-border" : "text-fg-muted hover:bg-hover hover:text-fg",
+      )}
     >
       <item.icon size={15} strokeWidth={1.75} className="shrink-0" />
       <span className="truncate">{item.label}</span>
       {item.shortcut && <Kbd className="ml-auto opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">{item.shortcut}</Kbd>}
-    </NavLink>
+    </Link>
   );
 }
 

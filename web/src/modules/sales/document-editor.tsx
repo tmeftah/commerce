@@ -17,6 +17,7 @@ import { LoadError, loadFailed } from "@/components/load-error";
 import { LinkBanner } from "@/components/link-banner";
 import { useBack, useFreshKey } from "@/lib/history";
 import { useHotkey } from "@/lib/hotkeys";
+import { useNavSection } from "@/lib/nav-section";
 import { cn, formatDate, formatDateTime, narrowStale, todayISO, useDebounced } from "@/lib/utils";
 import { useCatalogOptions } from "@/modules/products/api";
 import { LineButtons, useLineMenu, type LineEdit } from "@/components/line-menu";
@@ -83,6 +84,7 @@ function Editor() {
 
   const doc = useQuery({ queryKey: ["/sales/documents", id], queryFn: () => api.get<SalesDocument>(`/sales/documents/${id}`), enabled: !!id });
   const type: DocumentType | null = id ? doc.data?.type ?? null : typeFromSlug(typeSlug);
+  useNavSection(type ? `/sales/t/${TYPE_SLUGS[type]}` : null);
   const form = useForm<Header>({ customerId: (!idParam && Number(params.get("customerId"))) || null, date: todayISO(), dueDate: null, reference: "", priceListId: null, notes: "", internalNotes: "", lines: [], ext: {} });
   const { values: v, set, errors } = form;
   const loadedFor = useRef<string | null>(null);
