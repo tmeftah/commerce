@@ -15,6 +15,17 @@ export const printTemplates = sqliteTable("print_templates", {
   ...timestamps(),
 }, (t) => [index("print_templates_kind_idx").on(t.kind)]);
 
+/** What a template was before its last changes: LIMITS.versions of them at most. */
+export const printTemplateVersions = sqliteTable("print_template_versions", {
+  id: id(),
+  templateId: integer("template_id").notNull().references(() => printTemplates.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  content: text("content", { mode: "json" }).$type<PrintTemplate>().notNull(),
+  /** By whom and when this version had been saved, not when it was replaced. */
+  savedBy: integer("saved_by").references(() => users.id, { onDelete: "set null" }),
+  savedAt: integer("saved_at", { mode: "timestamp_ms" }).notNull(),
+}, (t) => [index("print_template_versions_template_idx").on(t.templateId)]);
+
 /** Logos, stamps, signatures. In the database, so that a backup holds them. */
 export const printImages = sqliteTable("print_images", {
   id: id(),

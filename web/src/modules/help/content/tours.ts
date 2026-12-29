@@ -79,9 +79,9 @@ export const TOURS: Tour[] = [
     id: "modele", title: "Votre premier modèle d'impression", right: "printing.templates.manage",
     steps: [
       { say: "Ouvrez les modèles d'impression.", target: { nav: "/printing" }, until: /^\/printing/ },
-      { say: "Créez un modèle pour le document de votre choix, et prenez un point de départ.", target: { button: "Nouveau modèle" }, until: /^\/printing\/.+/ },
+      { say: "Choisissez un document à gauche, puis un point de départ ici. La page s'affiche en grand : cliquez alors sur « Créer un modèle ».", target: { css: "[data-print-starts]" }, until: /^\/printing\/.+/ },
       { say: "Voici la feuille. Cliquez sur une cellule et tapez : comme dans Excel.", target: { css: "[data-print-grid]" } },
-      { say: "Les informations de vos documents sont ici. Un clic les met dans la cellule choisie.", target: { button: "Champs" } },
+      { say: "Les informations de vos documents sont ici, par groupe. Un clic sur l'une d'elles la met dans la cellule choisie.", target: { button: "Champs" } },
       { say: "Regardez le résultat sur la page.", target: { button: "Aperçu" } },
       { say: "Enregistrez quand il vous plaît. Tant que vous ne le choisissez pas par défaut, rien ne change à l'impression.", target: { button: "Enregistrer" } },
     ],

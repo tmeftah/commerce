@@ -147,7 +147,7 @@ export interface PrintTemplate {
   copies: string[];
 }
 
-export const LIMITS = { cols: 52, rows: 300, text: 4000, copies: 5, imageBytes: 1_400_000 } as const;
+export const LIMITS = { cols: 52, rows: 300, text: 4000, copies: 5, imageBytes: 1_400_000, /** Kept besides the one in use. */ versions: 3 } as const;
 
 /** Paper size in mm, turned if needed. A roll has no height. */
 export function paperOf(page: PrintTemplate["page"]): { w: number; h: number | null } {

@@ -1,5 +1,5 @@
 import { DropdownMenu } from "radix-ui";
-import { Link, NavLink, Outlet, useLocation, useMatch, useNavigate } from "react-router";
+import { Link, matchPath, NavLink, Outlet, useLocation, useMatch, useNavigate } from "react-router";
 import { ArrowLeft, ArrowRight, BookOpen, ChevronsUpDown, KeyRound, LogOut, Moon, Search } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { hasUnsaved } from "@/lib/unsaved";
@@ -91,11 +91,12 @@ export function Layout() {
   const visible = (n: NavItem) => !n.perm || can(n.perm);
   const settings = mods.flatMap((m) => m.settings ?? []).filter(visible);
   const commands = mods.flatMap((m) => m.commands ?? []).filter((c) => c.shortcut && (!c.perm || can(c.perm)));
+  const focus = mods.some((m) => m.routes.some((r) => r.focus && matchPath(r.path, location.pathname)));
   const initials = me?.user.name.split(" ").map((s) => s[0]).slice(0, 2).join("").toUpperCase();
 
   return (
     <div className="flex h-full">
-      <aside className="no-print flex w-[248px] shrink-0 flex-col border-r border-border bg-bg">
+      <aside className={cn("no-print w-[248px] shrink-0 flex-col border-r border-border bg-bg", focus ? "hidden" : "flex")}>
         <div className="flex h-[56px] items-center gap-2.5 pl-4 pr-3">
           <div className="flex size-7 items-center justify-center rounded-md bg-accent text-[12px] font-bold text-accent-fg">{(me?.company.name ?? "G")[0]}</div>
           <div className="min-w-0">

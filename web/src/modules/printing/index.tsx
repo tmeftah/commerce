@@ -1,4 +1,4 @@
-import { LayoutTemplate } from "lucide-react";
+import { Printer } from "lucide-react";
 import type { WebModule } from "../types";
 import { TemplateEditor } from "./editor";
 import { TemplatesPage } from "./templates";
@@ -9,9 +9,9 @@ export const printingModule: WebModule = {
   id: "printing",
   label: "Impression",
   nav: [],
-  settings: [{ to: "/printing", label: "Modèles d'impression", icon: LayoutTemplate, perm: MANAGE }],
+  settings: [{ to: "/printing", label: "Modèles d'impression", icon: Printer, perm: MANAGE }],
   routes: [
     { path: "/printing", element: <TemplatesPage />, perm: MANAGE },
-    { path: "/printing/:id", element: <TemplateEditor />, perm: MANAGE },
+    { path: "/printing/:id", element: <TemplateEditor />, perm: MANAGE, focus: true },
   ],
 };

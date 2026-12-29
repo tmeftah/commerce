@@ -1,5 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { BANDS, cellName, colName, contentWidth, coveredBy, fieldOf, rangeOf, splitText, wholeRange, type PrintKind, type PrintTemplate, type Range, type Sheet } from "@app/shared";
+import { EyeOff } from "lucide-react";
 import { cn, isMac } from "@/lib/utils";
 import { cellCss, Columns, MM, sheetCss, SheetRows } from "@/components/print/sheet-table";
 
@@ -8,6 +9,10 @@ export interface Selection { at: Pos; to: Pos }
 /** Text being typed. `bar`: in the formula bar rather than in the cell. */
 export interface Typing { text: string; bar: boolean }
 export interface GridHandle { focus: () => void; insert: (text: string) => void; field: () => HTMLTextAreaElement | null }
+
+/** A size chosen by the user, or the best one for the room there is. */
+export type Zoom = number | "auto";
+export const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
 const HEAD_W = 74;
 const HEAD_H = 22;
@@ -28,7 +33,11 @@ const hint = (kind: PrintKind, source: string) =>
 /** The sheet: cells, selection, typing in place, and the edges that change the sizes. */
 export const Grid = forwardRef<GridHandle, {
   sheet: Sheet;
-  zoom: number;
+  zoom: Zoom;
+  /** Another size asked for with the wheel. */
+  onZoom: (z: number) => void;
+  /** The size really used. */
+  onShown: (z: number) => void;
   selection: Selection;
   onSelect: (s: Selection) => void;
   typing: Typing | null;
@@ -45,8 +54,10 @@ export const Grid = forwardRef<GridHandle, {
   onDrop: (p: Pos, data: DataTransfer) => void;
   /** Cells copied, outlined until something else happens. */
   copied: Range | null;
-}>(function Grid({ sheet, zoom: k, selection, onSelect, typing, onTyping, onCommit, onKey, onCopy, onPaste, onColWidth, onRowHeight, onMenu, onDrop, copied }, ref) {
+}>(function Grid({ sheet, zoom, onZoom, onShown, selection, onSelect, typing, onTyping, onCommit, onKey, onCopy, onPaste, onColWidth, onRowHeight, onMenu, onDrop, copied }, ref) {
   const t = sheet.template;
+  const [best, setBest] = useState(1);
+  const k = zoom === "auto" ? best : zoom;
   const px = MM * k;
   const body = useRef<HTMLTableSectionElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -67,6 +78,37 @@ export const Grid = forwardRef<GridHandle, {
     if (trs.length) next.push(trs[trs.length - 1].offsetTop + trs[trs.length - 1].offsetHeight);
     setTops((now) => (now.length === next.length && now.every((x, i) => x === next[i]) ? now : next));
   });
+  // as wide as there is room for, but no taller than the window: the least to scroll through, and never too small to read.
+  // Only when the room or the paper changes: the sheet must not move while it is being written.
+  const [room, setRoom] = useState({ w: 0, h: 0 });
+  useLayoutEffect(() => {
+    const el = scroller.current!;
+    const measure = () => setRoom({ w: el.offsetWidth, h: el.offsetHeight });
+    measure();
+    const seen = new ResizeObserver(measure);
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, []);
+  const across = contentWidth(t) * MM, measured = tops.length > 0;
+  useLayoutEffect(() => {
+    if (!room.w || !measured) return;
+    const wide = (room.w - HEAD_W - 28) / across, high = (room.h - HEAD_H - 28) / ((tops[tops.length - 1] || 1) / k);
+    setBest(Math.floor(Math.max(0.6, Math.min(wide, Math.max(1, high), 1.6)) * 100) / 100);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [room, across, measured]);
+  useEffect(() => onShown(k), [k, onShown]);
+  const wheel = useRef<(e: WheelEvent) => void>(() => {});
+  wheel.current = (e) => {
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault(); // else the browser zooms the whole application
+    const next = e.deltaY < 0 ? ZOOMS.find((z) => z > k + 0.01) : ZOOMS.findLast((z) => z < k - 0.01);
+    if (next) onZoom(next);
+  };
+  useEffect(() => {
+    const el = scroller.current!, on = (e: WheelEvent) => wheel.current(e);
+    el.addEventListener("wheel", on, { passive: false });
+    return () => el.removeEventListener("wheel", on);
+  }, []);
   const box = (x: Range) => ({ left: lefts[x.c1], top: tops[x.r1] ?? 0, width: (lefts[x.c2 + 1] ?? lefts[lefts.length - 1]) - lefts[x.c1], height: (tops[x.r2 + 1] ?? tops[tops.length - 1] ?? 0) - (tops[x.r1] ?? 0) });
 
   const focus = useCallback(() => field.current?.focus({ preventScroll: true }), []);
@@ -222,8 +264,8 @@ export const Grid = forwardRef<GridHandle, {
   const head = "flex shrink-0 select-none items-center justify-center border-border bg-subtle text-[11px] text-fg-muted";
 
   return (
-    <div ref={scroller} className="relative min-h-0 flex-1 overflow-auto bg-muted" data-print-grid>
-      <div style={{ width: Math.max(width, paper) + HEAD_W + 60, height: height + HEAD_H + 60 }} className="relative">
+    <div ref={scroller} className="relative min-h-0 min-w-0 flex-1 overflow-auto bg-muted" data-print-grid>
+      <div style={{ width: Math.max(width, paper) + HEAD_W + 12, height: height + HEAD_H + 12 }} className="relative">
         {/* column letters */}
         <div className="sticky top-0 z-20 flex" style={{ height: HEAD_H, width: width + HEAD_W }}>
           <button type="button" tabIndex={-1} aria-label="Tout sélectionner" className={cn(head, "sticky left-0 z-10 border-b border-r")} style={{ width: HEAD_W }} onMouseDown={(e) => { e.preventDefault(); if (typing) onCommit(); onSelect({ at: { r: 0, c: 0 }, to: { r: t.rows.length - 1, c: t.cols.length - 1 } }); focus(); }} />
@@ -253,7 +295,7 @@ export const Grid = forwardRef<GridHandle, {
                 onContextMenu={(e) => onMenu(e, "row")}
               >
                 <span className={cn("absolute left-0 top-0 h-full w-1", BAND_TONE[row.band])} />
-                <span className="mr-auto pl-2.5 text-[9.5px] font-medium text-fg-muted">{BAND_SHORT[row.band]}{(row.if || row.hideEmpty) && <span className="ml-0.5 text-fg-subtle">?</span>}</span>
+                <span className="mr-auto pl-2.5 text-[9.5px] font-medium text-fg-muted">{BAND_SHORT[row.band]}{(row.if || row.hideEmpty) && <EyeOff size={11} className={cn("inline text-fg-subtle", BAND_SHORT[row.band] && "ml-1")} aria-label="Pas toujours imprimée" />}</span>
                 {r + 1}
                 <span className="absolute bottom-0 left-0 z-10 h-1.5 w-full cursor-row-resize" data-resize={`r${r}`} onMouseDown={(e) => resize("r", r, e)} />
               </div>

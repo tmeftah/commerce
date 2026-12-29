@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, ne } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { BANDS, BORDER_STYLES, CELL_FORMATS, coveredBy, isPrintKind, LIMITS, PAGE_RULES, PAPER, PRINT_FONTS, PRINT_KIND_IDS, PRINT_KINDS, type PrintKind, type PrintTemplate } from "@app/shared";
@@ -9,7 +9,7 @@ import { db, type Tx } from "../../db/client";
 import { AppError, conflict, notFound, validationError } from "../../lib/errors";
 import { body, idParam, zId, zStr } from "../../lib/http";
 import type { ApiModule, AppEnv } from "../types";
-import { printImages, printTemplates } from "./schema";
+import { printImages, printTemplates, printTemplateVersions } from "./schema";
 
 const MANAGE = "printing.templates.manage";
 const ENTITY = "printing.template";
@@ -78,12 +78,33 @@ function assertImages(tx: Tx, t: PrintTemplate) {
   const known = new Set(tx.select({ id: printImages.id }).from(printImages).all().map((x) => x.id));
   if ([...wanted].some((id) => !known.has(id))) throw validationError({ content: "Une image du modèle n'existe plus : choisissez-en une autre." });
 }
+/** Keeps what a save is about to replace, and lets go of the oldest. */
+function keepVersion(tx: Tx, t: typeof printTemplates.$inferSelect) {
+  const of = eq(printTemplateVersions.templateId, t.id);
+  tx.insert(printTemplateVersions).values({ templateId: t.id, name: t.name, content: t.content, savedBy: t.updatedBy, savedAt: t.updatedAt }).run();
+  const old = tx.select({ id: printTemplateVersions.id }).from(printTemplateVersions).where(of).orderBy(desc(printTemplateVersions.id)).all().slice(LIMITS.versions);
+  if (old.length) tx.delete(printTemplateVersions).where(inArray(printTemplateVersions.id, old.map((x) => x.id))).run();
+}
+/** An old version doesn't hold its images back: those deleted since leave their cell empty. */
+function withoutLostImages(t: PrintTemplate, known: Set<number>) {
+  let lostImages = 0;
+  const rows = t.rows.map((r) => ({ ...r, cells: r.cells.map((c) => { if (!c?.img || known.has(c.img)) return c; lostImages++; const { img: _, ...rest } = c; return rest; }) }));
+  return { content: lostImages ? { ...t, rows } : t, lostImages };
+}
 const label = (kind: PrintKind, name: string) => `${PRINT_KINDS[kind].label} — ${name}`;
 
 const templates = new Hono<AppEnv>()
   // everyone prints, so everyone reads them
   .get("/", (c) => c.json({ items: db.select(summary).from(printTemplates).leftJoin(users, eq(users.id, printTemplates.updatedBy)).orderBy(asc(printTemplates.kind), asc(printTemplates.id)).all() }))
   .get("/:id", (c) => c.json(load(idParam(c))))
+  /** The versions before the one in use, newest first. */
+  .get("/:id/versions", requirePerm(MANAGE), (c) => {
+    const { id } = load(idParam(c));
+    const known = new Set(db.select({ id: printImages.id }).from(printImages).all().map((x) => x.id));
+    const v = printTemplateVersions;
+    const items = db.select({ id: v.id, name: v.name, content: v.content, savedAt: v.savedAt, savedByName: users.name }).from(v).leftJoin(users, eq(users.id, v.savedBy)).where(eq(v.templateId, id)).orderBy(desc(v.id)).all();
+    return c.json({ items: items.map((x) => ({ ...x, ...withoutLostImages(x.content, known) })) });
+  })
   .post("/", requirePerm(MANAGE), async (c) => {
     const x = await body(c, input.extend({ kind: z.enum(PRINT_KIND_IDS as [PrintKind, ...PrintKind[]]), isDefault: z.boolean().default(false) }));
     const user = c.get("user");
@@ -106,6 +127,8 @@ const templates = new Hono<AppEnv>()
       if (x.updatedAt && new Date(x.updatedAt).getTime() !== t.updatedAt.getTime()) throw new AppError(409, "stale", "Ce modèle a été modifié entre-temps par quelqu'un d'autre. Rechargez-le avant de continuer.");
       assertName(tx, t.kind, x.name, id);
       assertImages(tx, x.content as PrintTemplate);
+      // another name alone is not another version
+      if (JSON.stringify(t.content) !== JSON.stringify(x.content)) keepVersion(tx, t);
       tx.update(printTemplates).set({ name: x.name, content: x.content as PrintTemplate, updatedBy: user.id, updatedAt: nextVersion(t.updatedAt) }).where(eq(printTemplates.id, id)).run();
       audit(user, "update", ENTITY, id, label(t.kind, x.name), undefined, tx);
     });

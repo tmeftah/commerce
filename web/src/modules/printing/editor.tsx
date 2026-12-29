@@ -1,40 +1,41 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import {
-  AlertTriangle, ArrowDownToLine, ArrowLeft, ArrowLeftToLine, ArrowRightToLine, ArrowUpToLine, Check, ClipboardPaste, Columns2, Copy, Eraser, Eye, Merge, Paintbrush, Rows3, Save, Scissors, Star, Table2, Trash2, X,
+  AlertTriangle, ArrowDownToLine, ArrowLeft, ArrowLeftToLine, ArrowRightToLine, ArrowUpToLine, Check, ClipboardPaste, Copy, Eraser, Eye, History, PaintRoller, PanelRight, Rows3, Save, Scissors, Star, Table2, TableCellsMerge, TableCellsSplit, Trash2, X,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
-  BANDS, cellName, checkTemplate, clearContents, clearStyles, colIndex, contentWidth, copyCells, coveredBy, deleteCols, deleteRows, insertCols, insertRows, isPrintKind, LIMITS, merge, mergeRefusal, paperOf, pasteOver, presetTemplate, PRESETS, PRINT_KINDS,
-  rangeOf, retarget, samplePrintData, setBorders, setColWidth, setImage, setRows, setStyle, setText, Sheet, sheetWidth, unmerge, wholeRange, type Band, type CellStyle, type Clip, type PresetId, type PrintData, type PrintKind, type PrintTemplate, type Range,
+  BANDS, cellName, checkTemplate, clearContents, clearStyles, colIndex, contentWidth, copyCells, coveredBy, deleteCols, deleteRows, insertCols, insertRows, isPrintKind, LIMITS, merge, mergeRefusal, pasteOver, presetTemplate, PRESETS, PRINT_KINDS,
+  rangeOf, retarget, setBorders, setColWidth, setImage, setRows, setStyle, setText, Sheet, sheetWidth, unmerge, wholeRange, type Band, type CellStyle, type Clip, type PresetId, type PrintData, type PrintKind, type PrintTemplate, type Range,
 } from "@app/shared";
 import { api } from "@/lib/api";
-import { useAuth } from "@/lib/auth";
 import { copyText } from "@/lib/clipboard";
 import { useForm, useSave } from "@/lib/form";
 import { useHotkey } from "@/lib/hotkeys";
 import { cn, isMac } from "@/lib/utils";
 import { openAppMenuAt } from "@/components/app-menu";
 import { LoadError, loadFailed } from "@/components/load-error";
-import { PrintPages } from "@/components/print/pages";
-import { MM } from "@/components/print/sheet-table";
+import { FitSwitch, PageStage, useFit } from "@/components/print/stage";
 import { TEMPLATES, usePrintTemplates, useSavedTemplate, type SavedTemplate } from "@/components/print/templates";
 import type { MenuEntry } from "@/components/row-menu";
 import { Button, Spinner } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/dialog";
-import { inputClass, Select } from "@/components/ui/input";
+import { inputClass } from "@/components/ui/input";
 import { EmptyState } from "@/components/ui/misc";
-import { activeModules } from "../registry";
 import { CELLS_TYPE, parseHtml, parseTsv, toTsv, type Pasted } from "./clipboard";
-import { Grid, type GridHandle, type Pos, type Selection, type Typing } from "./grid";
+import { Grid, ZOOMS, type GridHandle, type Pos, type Selection, type Typing, type Zoom } from "./grid";
+import { KIND_ICONS } from "./icons";
 import { ImageDialog, useUploadImage } from "./images";
 import { FIELD_TYPE, Panel, type PanelTab } from "./panel";
 import { useSheetHistory } from "./state";
 import { Suggest } from "./suggest";
 import { Pop, Toolbar } from "./toolbar";
+import { TrialSelect, useTrial } from "./trial";
+import { VersionsDialog, type TemplateVersion } from "./versions";
 
-const EXAMPLE = "exemple", LONG = "long";
+const ZOOM = "print-sheet-zoom", TOOLS = "print-tools";
+const isTab = (x: string | null): x is PanelTab => x === "fields" || x === "formulas" || x === "row" || x === "page";
 const usedIn = (t: PrintTemplate) => t.rows.some((r) => r.cells.some((c) => c?.t || c?.img));
 
 /** Opens a saved template, or a new one started from a preset (`?preset=`) or another template (`?from=`). */
@@ -74,7 +75,6 @@ interface Start { kind: PrintKind; name: string; content: PrintTemplate; saved: 
 function Editor({ start }: { start: () => Start }) {
   const [initial] = useState(start);
   const { kind } = initial;
-  const { me, can } = useAuth();
   const nav = useNavigate();
   const qc = useQueryClient();
   const confirm = useConfirm();
@@ -98,31 +98,32 @@ function Editor({ start }: { start: () => Start }) {
   const cell = view.rows[active.r].cells[active.c];
 
   const [typing, setTyping] = useState<Typing | null>(null);
-  const [zoom, setZoom] = useState(() => Number(localStorage.getItem("print-zoom")) || 1);
-  const [panel, setPanel] = useState<PanelTab>("fields");
+  const [zoom, setZoom] = useState<Zoom>(() => Number(localStorage.getItem(ZOOM)) || "auto");
+  const [shown, setShown] = useState(1);
+  const [fit, setFit] = useFit();
+  const [pages, setPages] = useState(0);
+  const [panel, setPanel] = useState<PanelTab | null>(() => { const x = localStorage.getItem(TOOLS); return x === "none" ? null : isTab(x) ? x : "fields"; });
+  const showPanel = (x: PanelTab | null) => { setPanel(x); localStorage.setItem(TOOLS, x ?? "none"); back(); };
   const [preview, setPreview] = useState(false);
   /** The printed page next to the sheet, always up to date. Remembered; at first, only where there is room for it. */
-  const [beside, setBeside] = useState(() => (localStorage.getItem("print-beside") ?? String(window.innerWidth >= 1500)) === "true");
+  const [beside, setBeside] = useState(() => (localStorage.getItem("print-beside") ?? String(window.innerWidth >= 1280)) === "true");
   const [brush, setBrush] = useState<CellStyle | null>(null);
   const [copied, setCopied] = useState<Range | null>(null);
   const [picking, setPicking] = useState(false);
+  const [browsing, setBrowsing] = useState(false);
   const clip = useRef<{ clip: Clip; plain: string } | null>(null);
   const asText = useRef(false);
   const grid = useRef<GridHandle>(null);
   const bar = useRef<HTMLTextAreaElement>(null);
   const back = useCallback(() => setTimeout(() => grid.current?.focus()), []);
   useEffect(() => { if (!preview) back(); }, [preview, back]);
-  useEffect(() => localStorage.setItem("print-zoom", String(zoom)), [zoom]);
+  useEffect(() => localStorage.setItem(ZOOM, String(zoom)), [zoom]);
   const showBeside = (on: boolean) => { setBeside(on); localStorage.setItem("print-beside", String(on)); back(); };
 
   /* ─────────── the document it is tried on ─────────── */
 
-  const company = useMemo(() => me?.company ?? {}, [me?.company]);
-  const source = activeModules(me).flatMap((m) => m.prints ?? []).find((p) => p.kind === kind && can(p.perm));
-  const recent = useQuery({ queryKey: ["print-recent", kind], queryFn: () => source!.recent(), enabled: !!source });
-  const [on, setOn] = useState(EXAMPLE);
-  const real = useQuery({ queryKey: ["print-try", kind, on], queryFn: () => source!.load(on, company), enabled: !!source && on !== EXAMPLE && on !== LONG });
-  const data = useMemo(() => real.data && on !== EXAMPLE && on !== LONG ? real.data : samplePrintData(kind, company, on === LONG ? 60 : undefined), [kind, company, on, real.data]);
+  const trial = useTrial(kind);
+  const { data, real } = trial;
   const sheet = useMemo(() => new Sheet(kind, view, data), [kind, view, data]);
   /** What is being typed, already worked out: null when there is nothing to work out. */
   const typed = useMemo(() => {
@@ -324,8 +325,8 @@ function Editor({ start }: { start: () => Start }) {
       { id: "cell-clear", label: "Effacer le contenu", icon: Eraser, shortcut: "delete", run: () => { change((x) => clearContents(x, range)); back(); } },
     ];
     const shape: MenuEntry[] = [
-      { id: "merge", label: merged ? "Défusionner les cellules" : "Fusionner les cellules", icon: Merge, disabled: !merged && single ? "Sélectionnez plusieurs cellules." : undefined, run: () => { mergeCells(); back(); } },
-      { id: "brush", label: "Reproduire la mise en forme", icon: Paintbrush, run: () => { setBrush(cell?.s ?? {}); back(); } },
+      { id: "merge", label: merged ? "Défusionner les cellules" : "Fusionner les cellules", icon: merged ? TableCellsSplit : TableCellsMerge, disabled: !merged && single ? "Sélectionnez plusieurs cellules." : undefined, run: () => { mergeCells(); back(); } },
+      { id: "brush", label: "Reproduire la mise en forme", icon: PaintRoller, run: () => { setBrush(cell?.s ?? {}); back(); } },
     ];
     const target = e.currentTarget as Element;
     openAppMenuAt(target.closest("[data-print-grid]") ?? target, e.clientX, e.clientY, where === "row" ? [cells, rowEntries, bands] : where === "col" ? [cells, colEntries] : [cells, rowEntries, colEntries, shape]);
@@ -361,6 +362,14 @@ function Editor({ start }: { start: () => Start }) {
       },
     },
   );
+  const restore = (v: TemplateVersion) => {
+    setBrowsing(false);
+    setTyping(null);
+    setCopied(null);
+    change(() => v.content);
+    toast.info("Version reprise. Enregistrez pour la garder, ou annulez avec Ctrl+Z.");
+    back();
+  };
   const saveNow = () => {
     commit();
     // what was being typed is in `now` by then
@@ -378,43 +387,40 @@ function Editor({ start }: { start: () => Start }) {
   const errors = issues.filter((i) => i.level === "error").length;
   const [w, max] = [sheetWidth(view), contentWidth(view)];
 
+  const KindIcon = KIND_ICONS[kind];
+
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="flex h-[52px] shrink-0 items-center gap-2.5 border-b border-border bg-panel px-3">
-        <Link to="/printing" aria-label="Modèles d'impression" title="Tous les modèles" className="flex size-8 items-center justify-center rounded-md text-fg-muted hover:bg-hover hover:text-fg"><ArrowLeft size={16} /></Link>
-        <div className="flex min-w-0 flex-1 items-baseline gap-2.5">
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-panel px-3">
+        <Link to={`/printing?doc=${kind}${saved ? `&modele=${saved.id}` : ""}`} aria-label="Modèles d'impression" title="Tous les modèles" className="flex size-8 items-center justify-center rounded-md text-fg-muted hover:bg-hover hover:text-fg"><ArrowLeft size={16} /></Link>
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <span className="flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-subtle px-2 text-[12px] font-medium text-fg-muted"><KindIcon size={14} strokeWidth={1.75} />{PRINT_KINDS[kind].label}</span>
           <input
             aria-label="Nom du modèle" aria-invalid={!!form.errors.name || undefined} title={form.errors.name} value={form.values.name} maxLength={80} onChange={(e) => form.set("name", e.target.value)} onKeyDown={(e) => e.key === "Enter" && back()}
             className={cn(inputClass, "w-[250px] border-transparent bg-transparent px-2 text-[14.5px] font-semibold shadow-none")}
           />
-          <span className="truncate text-[12.5px] text-fg-muted">{PRINT_KINDS[kind].label}</span>
           {form.errors.name && <span className="truncate text-[12px] text-danger">{form.errors.name}</span>}
         </div>
-        <label className="flex shrink-0 items-center gap-2 text-[12px] text-fg-muted">
-          Essai avec
-          <Select className="w-[200px]" value={on} onChange={(e) => { setOn(e.target.value); back(); }}>
-            <option value={EXAMPLE}>Un exemple</option>
-            <option value={LONG}>Un exemple de 60 lignes</option>
-            {!!recent.data?.length && <optgroup label="Vos documents">{recent.data.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}</optgroup>}
-          </Select>
-        </label>
+        <TrialSelect trial={trial} onDone={back} className="w-[200px]" />
+        {preview && <><span className="tnum text-[12px] text-fg-muted">{pages > 1 ? `${pages} pages` : "1 page"}</span><FitSwitch fit={fit} onFit={setFit} /></>}
+        {saved && <Button variant="ghost" size="icon" aria-label="Versions" title="Versions : revoir ou reprendre une version précédente" onClick={() => { if (typing) commit(); setBrowsing(true); }}><History size={16} strokeWidth={1.75} /></Button>}
         {saved && (
           <Button variant="ghost" size="icon" aria-pressed={isDefault} aria-label={isDefault ? "Modèle par défaut" : "Utiliser par défaut"} title={isDefault ? "Modèle par défaut : cliquez pour revenir au modèle Classique" : "Utiliser ce modèle par défaut"} onClick={() => makeDefault.mutate({ id: isDefault ? null : saved.id })}>
             <Star size={15} fill={isDefault ? "currentColor" : "none"} />
           </Button>
         )}
         {!preview && (
-          <Button variant="ghost" size="icon" aria-pressed={beside} className={cn(beside && "bg-muted text-fg")} aria-label="Résultat à côté de la feuille" title="Résultat à côté de la feuille : la page se met à jour pendant que vous tapez" onClick={() => showBeside(!beside)}><Columns2 size={15} /></Button>
+          <Button variant="ghost" size="icon" aria-pressed={beside} className={cn(beside && "bg-muted text-fg")} aria-label="Résultat à côté de la feuille" title="Résultat à côté de la feuille : la page se met à jour pendant que vous tapez" onClick={() => showBeside(!beside)}><PanelRight size={16} strokeWidth={1.75} /></Button>
         )}
         <Button icon={preview ? <Table2 size={14} /> : <Eye size={14} />} shortcut="mod+p" onClick={() => { if (typing) commit(); setPreview(!preview); }}>{preview ? "Feuille" : "Aperçu"}</Button>
         <Button variant="primary" icon={<Save size={14} />} shortcut="mod+s" loading={save.isPending} disabled={!form.dirty && !!saved && !typing} onClick={saveNow}>Enregistrer</Button>
       </header>
 
       {preview ? (
-        <div className="min-h-0 flex-1 overflow-auto bg-muted py-6">
-          {loadFailed(real) && <div className="mx-auto mb-4 max-w-lg px-4"><LoadError query={real} compact /></div>}
-          <div className="mx-auto w-fit"><PrintPages kind={kind} template={t} data={data} /></div>
-        </div>
+        <>
+          {loadFailed(real) && <LoadError query={real} compact />}
+          <PageStage kind={kind} template={t} data={data} fit={fit} onReady={setPages} pad={24} />
+        </>
       ) : (
         <>
           <Toolbar
@@ -422,7 +428,7 @@ function Editor({ start }: { start: () => Start }) {
             onBorders={(p, b) => change((x) => setBorders(x, range, p, b))} onMerge={mergeCells} onPaint={() => { setBrush(brush ? null : cell?.s ?? {}); back(); }} onImage={() => { if (typing) commit(); setPicking(true); }} onClear={() => change((x) => clearStyles(x, range))}
             undo={history.canUndo ? () => { setTyping(null); history.undo(); } : undefined} redo={history.canRedo ? () => { setTyping(null); history.redo(); } : undefined}
           />
-          <div className="flex shrink-0 items-start gap-1.5 border-b border-border bg-panel px-3 py-1.5" data-help="print-formula">
+          <div className="flex shrink-0 items-start gap-1.5 border-b border-border bg-panel px-3 py-1" data-help="print-formula">
             <NameBox address={address} onGo={(s) => { setPicked(s); back(); }} t={t} />
             {typing && (
               <>
@@ -453,7 +459,7 @@ function Editor({ start }: { start: () => Start }) {
           )}
           <div className="flex min-h-0 flex-1">
             <Grid
-              ref={grid} sheet={sheet} zoom={zoom} selection={selection} onSelect={select} typing={typing} onTyping={(x) => { setTyping(x); if (x) setBrush(null); }} onCommit={commit} onKey={onKey} onCopy={onCopy} onPaste={onPaste} onMenu={onMenu} copied={copied}
+              ref={grid} sheet={sheet} zoom={zoom} onZoom={setZoom} onShown={setShown} selection={selection} onSelect={select} typing={typing} onTyping={(x) => { setTyping(x); if (x) setBrush(null); }} onCommit={commit} onKey={onKey} onCopy={onCopy} onPaste={onPaste} onMenu={onMenu} copied={copied}
               onColWidth={(a, b, mm, done) => { const f = (x: PrintTemplate) => setColWidth(x, a, b, mm); setLive(done ? null : f(t)); if (done) change(f); }}
               onRowHeight={(a, b, mm, done) => { const f = (x: PrintTemplate) => setRows(x, a, b, { h: Math.min(400, mm) }); setLive(done ? null : f(t)); if (done) change(f); }}
               onDrop={(p, d) => {
@@ -464,13 +470,13 @@ function Editor({ start }: { start: () => Start }) {
               }}
             />
             {beside && <Beside kind={kind} template={page} data={data} onClose={() => showBeside(false)} />}
-            <Panel tab={panel} onTab={setPanel} kind={kind} sheet={sheet} range={range} change={change} onField={insertField} onFunction={(name) => typeInto(typing ? `${name}(` : `=${name}(`)} />
+            <Panel tab={panel} onTab={showPanel} kind={kind} sheet={sheet} range={range} change={change} onField={insertField} onFunction={(name) => typeInto(typing ? `${name}(` : `=${name}(`)} />
           </div>
           {typing && <Suggest kind={kind} text={typing.text} field={textField} />}
         </>
       )}
 
-      <footer className="flex h-8 shrink-0 items-center gap-4 border-t border-border bg-panel px-3 text-[12px] text-fg-muted">
+      <footer className="flex h-7 shrink-0 items-center gap-4 border-t border-border bg-panel px-3 text-[12px] text-fg-muted">
         {issues.length ? (
           <Pop
             label="Points à vérifier" width={440} onClosed={() => {}}
@@ -492,35 +498,44 @@ function Editor({ start }: { start: () => Start }) {
         <span className="min-w-0 flex-1 truncate">{wrong ? wrong.message : brush ? "Cliquez sur les cellules à mettre en forme. Esc pour arrêter." : `Ligne ${active.r + 1} : ${BANDS[view.rows[active.r].band].label.toLowerCase()}. ${BANDS[view.rows[active.r].band].hint}.`}</span>
         <span className={cn("tnum", w > max + 0.5 && "text-warn")} title="Largeur des colonnes et largeur du papier entre les marges">{Math.round(w)} / {Math.round(max)} mm</span>
         {!preview && (
-          <select aria-label="Zoom" title="Zoom" className="rounded bg-transparent text-right outline-none hover:text-fg" value={zoom} onChange={(e) => { setZoom(Number(e.target.value)); back(); }}>
-            {[0.75, 1, 1.25, 1.5, 2].map((z) => <option key={z} value={z}>{z * 100} %</option>)}
+          <select aria-label="Zoom" title="Zoom (Ctrl + molette)" className="rounded bg-transparent text-right outline-none hover:text-fg" value={zoom} onChange={(e) => { setZoom(e.target.value === "auto" ? "auto" : Number(e.target.value)); back(); }}>
+            <option value="auto">Ajusté ({Math.round(shown * 100)} %)</option>
+            {ZOOMS.map((z) => <option key={z} value={z}>{z * 100} %</option>)}
           </select>
         )}
       </footer>
+      {browsing && saved && <VersionsDialog saved={saved} kind={kind} data={data} onClose={() => { setBrowsing(false); back(); }} onRestore={restore} />}
       <ImageDialog open={picking} onClose={() => { setPicking(false); back(); }} onPick={(image) => { setPicking(false); change((x) => setImage(x, active.r, active.c, image)); back(); }} />
     </div>
   );
 }
 
-/** The printed pages, at the width there is. */
+const BESIDE = "print-beside-width";
+/** The printed page, whole, next to the sheet. Its edge can be dragged. */
 function Beside({ kind, template, data, onClose }: { kind: PrintKind; template: PrintTemplate; data: PrintData; onClose: () => void }) {
-  const box = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(0);
-  useEffect(() => {
-    const seen = new ResizeObserver(([e]) => setWidth(e.contentRect.width));
-    seen.observe(box.current!);
-    return () => seen.disconnect();
-  }, []);
-  const zoom = Math.min(1, width / (paperOf(template.page).w * MM));
+  const box = useRef<HTMLElement>(null);
+  const [width, setWidth] = useState(() => Number(localStorage.getItem(BESIDE)) || null);
+  const drag = (e: MouseEvent) => {
+    e.preventDefault(); // the sheet keeps the focus
+    const right = box.current!.getBoundingClientRect().right;
+    let size = width;
+    const move = (x: globalThis.MouseEvent) => setWidth((size = Math.round(Math.max(220, Math.min(window.innerWidth * 0.5, right - x.clientX)))));
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      if (size) localStorage.setItem(BESIDE, String(size));
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
   return (
-    <section aria-label="Résultat" className="flex w-[36%] min-w-[320px] max-w-[720px] shrink-0 flex-col border-l border-border bg-muted" data-print-beside>
-      <header className="flex h-[23px] shrink-0 items-center justify-between border-b border-border bg-subtle pl-3 pr-1 text-[11.5px] text-fg-muted">
+    <section ref={box} aria-label="Résultat" style={{ width: width ?? "clamp(260px, 44vw - 290px, 640px)", maxWidth: "50vw" }} className="relative flex shrink-0 flex-col border-l border-border bg-muted" data-print-beside>
+      <span className="absolute -left-1 top-0 z-20 h-full w-2 cursor-col-resize hover:bg-fg/10" title="Glissez pour changer la largeur. Double-clic : largeur d'origine" onMouseDown={drag} onDoubleClick={() => { setWidth(null); localStorage.removeItem(BESIDE); }} />
+      <header className="flex h-[22px] shrink-0 items-center justify-between border-b border-border bg-subtle pl-3 pr-1 text-[11.5px] text-fg-muted">
         Résultat
         <button type="button" tabIndex={-1} aria-label="Fermer le résultat" title="Fermer" className="p-0.5 hover:text-fg" onMouseDown={(e) => e.preventDefault()} onClick={onClose}><X size={13} /></button>
       </header>
-      <div className="min-h-0 flex-1 overflow-y-scroll p-3">
-        <div ref={box}>{width > 0 && <div className="mx-auto w-fit" style={{ zoom }}><PrintPages kind={kind} template={template} data={data} /></div>}</div>
-      </div>
+      <PageStage kind={kind} template={template} data={data} fit="page" pad={12} />
     </section>
   );
 }

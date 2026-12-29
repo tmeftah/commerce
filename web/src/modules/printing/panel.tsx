@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { ArrowLeftRight, Plus, X } from "lucide-react";
+import { ArrowLeftRight, Braces, ChevronRight, FileCog, PanelRightClose, Plus, Rows3, Sigma, X, type LucideIcon } from "lucide-react";
 import { BANDS, contentWidth, fieldsOf, fitCols, FUNCTIONS, LIMITS, normalizeSearch, PAGE_RULES, PAPER, paperOf, PRINT_FONTS, setRows, sheetWidth, type Band, type PageRule, type PaperId, type PrintField, type PrintFont, type PrintKind, type PrintTemplate, type Range, type Sheet, type TemplateRow } from "@app/shared";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Checkbox, Field, Input, Select } from "@/components/ui/input";
-import { Tabs } from "@/components/ui/misc";
+import { groupIcon } from "./icons";
 
 export type PanelTab = "fields" | "formulas" | "row" | "page";
 type Change = (fn: (t: PrintTemplate) => PrintTemplate, key?: string) => void;
@@ -36,9 +36,28 @@ function Condition({ value, onValue }: { value: string; onValue: (s: string) => 
 
 export const FIELD_TYPE = "application/x-print-field";
 
+/** A group that opens over the others: the list stays short. */
+function Fold({ title, note, icon: Icon, count, open, onToggle, children }: { title: string; note?: string; icon?: LucideIcon; count: number; open: boolean; onToggle?: () => void; children: ReactNode }) {
+  return (
+    <section>
+      <button type="button" tabIndex={-1} aria-expanded={open} disabled={!onToggle} onMouseDown={(e) => e.preventDefault()} onClick={onToggle} className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[12.5px] font-medium enabled:hover:bg-hover">
+        {Icon && <Icon size={15} strokeWidth={1.75} className="shrink-0 text-fg-muted" />}
+        <span className="min-w-0 flex-1 truncate" title={note ? `${title} (${note})` : title}>{title}</span>
+        <span className="tnum text-[11.5px] font-normal text-fg-subtle">{count}</span>
+        {onToggle && <ChevronRight size={13} className={cn("shrink-0 text-fg-subtle transition-transform", open && "rotate-90")} />}
+      </button>
+      {open && <div className="mb-1.5 ml-[15px] border-l border-border pl-1.5">{note && <p className="px-2 py-0.5 text-[11.5px] text-fg-subtle">{note}</p>}{children}</div>}
+    </section>
+  );
+}
+
 /** The data of the document: each with its name and what it is worth in the document the template is tried on. */
-function Fields({ kind, sheet, onField }: { kind: PrintKind; sheet: Sheet; onField: (key: string) => void }) {
+function Fields({ kind, sheet, onLine, onField }: { kind: PrintKind; sheet: Sheet; onLine: boolean; onField: (key: string) => void }) {
   const [q, setQ] = useState("");
+  // all the groups at a glance; on a row of articles, the fields of an article open by themselves
+  const usual = useMemo(() => { const all = fieldsOf(kind); return (onLine ? all.find((f) => f.line)?.group : undefined) ?? null; }, [kind, onLine]);
+  const [open, setOpen] = useState<string | null>(usual);
+  useEffect(() => setOpen(usual), [usual]);
   const groups = useMemo(() => {
     const words = normalizeSearch(q).split(" ").filter(Boolean);
     const out = new Map<string, PrintField[]>();
@@ -52,23 +71,22 @@ function Fields({ kind, sheet, onField }: { kind: PrintKind; sheet: Sheet; onFie
     <>
       <div className="sticky top-0 z-10 bg-panel px-3 pb-2 pt-3"><Input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Chercher un champ" /></div>
       <div className="px-1.5 pb-4">
-        <p className="px-2 pb-2 text-[11.5px] text-fg-subtle">Cliquez pour ajouter à la cellule, ou glissez sur la feuille.</p>
+        <p className="px-2 pb-2 text-[11.5px] text-fg-subtle">Ouvrez un groupe, puis cliquez sur un champ pour l'ajouter à la cellule, ou glissez-le sur la feuille.</p>
         {groups.map(([name, fields]) => (
-          <section key={name} className="mb-2">
-            <h4 className="px-2 py-1 text-[11.5px] font-medium text-fg-subtle">{name}{fields[0].line && " (une valeur par ligne)"}</h4>
+          <Fold key={name} title={name.replace(/ \(.*/, "")} note={fields[0].line ? "Une valeur par ligne" : /\((.*)\)/.exec(name)?.[1]} icon={groupIcon(name, fields[0].line)} count={fields.length} open={!!q.trim() || open === name} onToggle={q.trim() ? undefined : () => setOpen(open === name ? null : name)}>
             {fields.map((f) => {
               const value = sheet.example(f.key).replace(/\n/g, ", ");
               return (
                 <button
-                  key={f.key} type="button" tabIndex={-1} draggable title={`{${f.key}}`} className="flex w-full cursor-grab flex-col rounded-md px-2 py-1 text-left hover:bg-hover"
+                  key={f.key} type="button" tabIndex={-1} draggable title={`${f.label} : {${f.key}}`} className="flex w-full cursor-grab flex-col rounded-md px-2 py-1 text-left hover:bg-hover"
                   onMouseDown={(e) => e.button !== 0 && e.preventDefault()} onDragStart={(e) => { e.dataTransfer.setData(FIELD_TYPE, f.key); e.dataTransfer.effectAllowed = "copy"; }} onClick={() => onField(f.key)}
                 >
-                  <span className="text-[12.5px]">{f.label}</span>
+                  <span className="text-[12.5px]">{f.label.replace(/ \(.*\)$/, "")}</span>
                   <span className="w-full truncate text-[11.5px] text-fg-subtle">{value || "vide dans cet essai"}</span>
                 </button>
               );
             })}
-          </section>
+          </Fold>
         ))}
         {!groups.length && <p className="px-2 py-6 text-center text-[12.5px] text-fg-muted">Aucun champ ne correspond.</p>}
       </div>
@@ -84,19 +102,19 @@ const FORMULAS: [title: string, names: string[]][] = [
 ];
 /** To work something out from the fields. Most templates need none. */
 function Formulas({ onFunction }: { onFunction: (name: string) => void }) {
+  const [open, setOpen] = useState<string | null>(FORMULAS[0][0]);
   return (
     <div className="px-1.5 pb-4 pt-3">
       <p className="px-2 pb-2 text-[11.5px] leading-snug text-fg-muted">Pour calculer, ou écrire selon une condition. Une formule commence par = et occupe toute la cellule.</p>
       {FORMULAS.map(([title, names]) => (
-        <section key={title} className="mb-2">
-          <h4 className="px-2 py-1 text-[11.5px] font-medium text-fg-subtle">{title}</h4>
+        <Fold key={title} title={title} count={names.length} open={open === title} onToggle={() => setOpen(open === title ? null : title)}>
           {names.map((name) => (
             <button key={name} type="button" tabIndex={-1} className="flex w-full flex-col rounded-md px-2 py-1 text-left hover:bg-hover" onClick={() => onFunction(name)}>
               <span className="text-[12.5px]"><span className="font-medium">{name}</span> : {FUNCTIONS[name].help.toLocaleLowerCase("fr")}</span>
               <span className="break-all text-[11.5px] text-fg-subtle">={FUNCTIONS[name].example}</span>
             </button>
           ))}
-        </section>
+        </Fold>
       ))}
     </div>
   );
@@ -182,14 +200,40 @@ function Page({ t, change }: { t: PrintTemplate; change: Change }) {
   );
 }
 
+const TABS: { value: PanelTab; label: string; icon: LucideIcon; title: string }[] = [
+  { value: "fields", label: "Champs", icon: Braces, title: "Les informations de vos documents" },
+  { value: "formulas", label: "Formules", icon: Sigma, title: "Calculer, ou écrire selon une condition" },
+  { value: "row", label: "Ligne", icon: Rows3, title: "À quoi sert la ligne choisie, et quand elle s'imprime" },
+  { value: "page", label: "Page", icon: FileCog, title: "Papier, marges, police et exemplaires" },
+];
+
+/** The tools at the right of the sheet. A click on the open one puts it away. */
 export function Panel({ tab, onTab, kind, sheet, range, change, onField, onFunction }: {
-  tab: PanelTab; onTab: (t: PanelTab) => void; kind: PrintKind; sheet: Sheet; range: Range; change: Change; onField: (key: string) => void; onFunction: (name: string) => void;
+  tab: PanelTab | null; onTab: (t: PanelTab | null) => void; kind: PrintKind; sheet: Sheet; range: Range; change: Change; onField: (key: string) => void; onFunction: (name: string) => void;
 }) {
+  const now = TABS.find((x) => x.value === tab);
   return (
-    <aside className="flex w-[270px] shrink-0 flex-col border-l border-border bg-panel" data-help="print-panel">
-      <Tabs value={tab} onChange={onTab} className="border-b border-border px-3" tabs={[{ value: "fields", label: "Champs" }, { value: "formulas", label: "Formules" }, { value: "row", label: "Ligne" }, { value: "page", label: "Page" }]} />
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {tab === "fields" ? <Fields kind={kind} sheet={sheet} onField={onField} /> : tab === "formulas" ? <Formulas onFunction={onFunction} /> : tab === "row" ? <Row key={`${range.r1}-${range.r2}`} t={sheet.template} range={range} change={change} /> : <Page t={sheet.template} change={change} />}
+    <aside className="flex shrink-0 border-l border-border bg-panel" data-help="print-panel">
+      {now && (
+        <div className="flex w-[236px] flex-col">
+          <header className="flex h-9 shrink-0 items-center justify-between border-b border-border pl-3.5 pr-1.5 text-[12.5px] font-semibold">
+            {now.label}
+            <button type="button" tabIndex={-1} aria-label="Replier" title="Replier : plus de place pour la feuille" className="rounded-md p-1 text-fg-muted hover:bg-hover hover:text-fg" onMouseDown={(e) => e.preventDefault()} onClick={() => onTab(null)}><PanelRightClose size={15} strokeWidth={1.75} /></button>
+          </header>
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {tab === "fields" ? <Fields kind={kind} sheet={sheet} onLine={sheet.template.rows[range.r1].band === "line"} onField={onField} /> : tab === "formulas" ? <Formulas onFunction={onFunction} /> : tab === "row" ? <Row key={`${range.r1}-${range.r2}`} t={sheet.template} range={range} change={change} /> : <Page t={sheet.template} change={change} />}
+          </div>
+        </div>
+      )}
+      <div role="tablist" aria-orientation="vertical" className={cn("flex w-[58px] flex-col gap-1 p-1", now && "border-l border-border")}>
+        {TABS.map(({ value, label, icon: Icon, title }) => (
+          <button
+            key={value} type="button" role="tab" aria-selected={tab === value} title={title} onMouseDown={(e) => e.preventDefault()} onClick={() => onTab(tab === value ? null : value)}
+            className={cn("flex h-[50px] flex-col items-center justify-center gap-1 rounded-md text-[10.5px] font-medium transition-colors", tab === value ? "bg-muted text-fg" : "text-fg-muted hover:bg-hover hover:text-fg")}
+          >
+            <Icon size={18} strokeWidth={1.75} />{label}
+          </button>
+        ))}
       </div>
     </aside>
   );

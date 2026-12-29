@@ -59,6 +59,31 @@ describe("print templates", () => {
     expect((await admin.put(`${URL}/${t.id}`, { name: "Partagé 3", content: content(), updatedAt: first.data.updatedAt })).status).toBe(200);
   });
 
+  it("keep the last three versions, for those who may change them", async () => {
+    const titled = (text: string) => content((t) => (t.rows[0].cells[0] = { ...t.rows[0].cells[0], t: text }));
+    const { id } = (await make("Versions", { content: titled("v1") })).data;
+    const save = (text: string, name = "Versions") => admin.put(`${URL}/${id}`, { name, content: titled(text) });
+    const kept = async () => (await admin.get(`${URL}/${id}/versions`)).data.items.map((v: any) => v.content.rows[0].cells[0].t);
+    expect(await kept()).toEqual([]);
+    await save("v1", "Autre nom de version"); // neither a new name nor saving again makes a version
+    await save("v1");
+    expect(await kept()).toEqual([]);
+    for (const v of ["v2", "v3", "v4"]) await save(v);
+    expect(await kept()).toEqual(["v3", "v2", "v1"]);
+    await save("v5");
+    expect(await kept()).toEqual(["v4", "v3", "v2"]);
+    // taking an old one back is a save like any other: the one it replaces stays
+    await save("v2");
+    expect(await kept()).toEqual(["v5", "v4", "v3"]);
+    expect((await admin.get(`${URL}/${id}/versions`)).data.items[0]).toMatchObject({ name: "Versions", savedByName: expect.any(String), lostImages: 0 });
+    expect((await seller.get(`${URL}/${id}/versions`)).status).toBe(403);
+    // a refused save leaves no trace
+    expect((await admin.put(`${URL}/${id}`, { name: "Versions", content: titled("v6"), updatedAt: new Date(0).toISOString() })).status).toBe(409);
+    expect(await kept()).toEqual(["v5", "v4", "v3"]);
+    await admin.del(`${URL}/${id}`);
+    expect((await admin.get(`${URL}/${id}/versions`)).status).toBe(404);
+  });
+
   it("have one default per document, or none for the one of the application", async () => {
     const a = (await make("Défaut A")).data, b = (await make("Défaut B")).data, q = (await make("Devis", { kind: "sales.quote" })).data;
     const set = (kind: string, id: number | null) => admin.put(`/printing/defaults/${kind}`, { id });
@@ -88,7 +113,11 @@ describe("images of the templates", () => {
     const t = (await make("Avec logo", { content: content((x) => (x.rows[0].cells = x.rows[0].cells.map((_, i) => (i ? null : { img: image.id })))) })).data;
     const refused = await admin.del(`/printing/images/${image.id}`);
     expect([refused.status, refused.data.error.message]).toEqual([409, expect.stringContaining("Avec logo")]);
-    await admin.del(`${URL}/${t.id}`);
+    // only the template in use holds it: an old version comes back without it
+    await admin.put(`${URL}/${t.id}`, { name: "Avec logo", content: content() });
     expect((await admin.del(`/printing/images/${image.id}`)).status).toBe(200);
+    const [old] = (await admin.get(`${URL}/${t.id}/versions`)).data.items;
+    expect(old.lostImages).toBe(1);
+    expect((await admin.put(`${URL}/${t.id}`, { name: "Avec logo", content: old.content })).status).toBe(200);
   });
 });

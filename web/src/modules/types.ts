@@ -38,6 +38,8 @@ export interface RouteDef {
   perm?: string | string[];
   /** Render without the app shell (e.g. print views). */
   bare?: boolean;
+  /** The whole window for the work: the menu is put away, the rest of the shell (palette, help) stays. */
+  focus?: boolean;
 }
 
 /** Entry a module adds to the right-click menu of a row in another module's list. */

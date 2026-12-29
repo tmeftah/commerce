@@ -210,6 +210,12 @@ The engine has no DOM and is tested in `shared/src/print/print.test.ts`.
 - **Drafts and cancelled documents** always bear a watermark: no template can hide it.
 - A template with errors or missing legal mentions can be saved: `checkTemplate` warns.
 - A module offers its documents to the editor's preview with `prints` in its `WebModule`.
+- **On screen**, pages are drawn at the size of the window by `PageStage` with a CSS transform, never `zoom`: the text
+  must break as on paper. Miniatures (`PrintThumb`) are laid out one after the other, so that a click is never held up.
+- A route with `focus: true` puts the menu away and gives the whole window to the screen (the template editor).
+- **Versions.** A save that changes the sheet keeps the one it replaces (`print_template_versions`, `LIMITS.versions` = 3 at
+  most). Taking one back is done in the editor, as an unsaved change: there is no restore in the API. Versions don't
+  hold images back; one deleted since leaves an empty cell.
 - One permission: `printing.templates.manage`. Everyone who prints can choose among the templates.
 
 ### Accounts and rights
