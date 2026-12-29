@@ -43,6 +43,8 @@ export interface PaymentRow {
   partyName: string;
   partyCode: string;
   allocated: number;
+  createdBy: number | null;
+  createdByName: string | null;
 }
 
 export interface Payment {

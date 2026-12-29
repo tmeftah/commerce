@@ -1,6 +1,7 @@
 // Cross-module extension points. A module emits a hook; any enabled module may handle it,
 // so modules never import each other's internals (e.g. sales doesn't know about stock).
-import type { DocumentType, PurchaseType, RadarPart, RadarSettings } from "@app/shared";
+import type { SQL } from "drizzle-orm";
+import type { DocumentType, PayTag, PurchaseType, RadarPart, RadarSettings } from "@app/shared";
 import type { Tx } from "../db/client";
 import type { Issue } from "./issues";
 import { enabledModules } from "./state";
@@ -55,6 +56,9 @@ export interface HookMap {
   /** Adds fields to rows of the sales / purchase document lists (e.g. payment state). Returns extra fields per document id. */
   "sales.documents.list": (rows: DocumentListRow[]) => Map<number, Record<string, unknown>>;
   "purchases.documents.list": (rows: DocumentListRow[]) => Map<number, Record<string, unknown>>;
+  /** Condition on `sales_documents` / `purchase_documents`: the payment state of the row is `state`. */
+  "sales.documents.payState": (state: PayTag) => SQL;
+  "purchases.documents.payState": (state: PayTag) => SQL;
   /**
    * Adds fields to product lookup rows (document line entry). Returns extra fields per variant id.
    * `query` is the lookup's query string, so handlers can read their own parameters (warehouseId…).

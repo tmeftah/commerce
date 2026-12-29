@@ -1,7 +1,7 @@
 import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import {
   agingBucket, AGING_BUCKETS, BP, formatAmount, formatRate, INSTRUMENT_METHODS, NORMAL_DIRECTION, roundHalfUp, settlementState, tejOperation,
-  type AgingKey, type PartyKind, type PaymentDirection, type WithholdingRate,
+  type AgingKey, type PartyKind, type PaymentDirection, type WithholdingRate, type PayTag,
 } from "@app/shared";
 import { users } from "../../core/schema";
 import { assertPostingDate, getSetting, nextSequence } from "../../core/services";
@@ -80,6 +80,20 @@ const settledSql = (module: DocModule, docId: SQL, excludePaymentId?: number) =>
   where a.module = ${module} and (a.document_id = ${docId} or a.credit_document_id = ${docId})
     and (a.payment_id is null or ${ACTIVE_PAYMENT})
     ${excludePaymentId ? sql`and (a.payment_id is null or a.payment_id <> ${excludePaymentId})` : sql``})`;
+
+/** The same states as `settlementState`, as a condition on the documents of a list. */
+export function payStateSql(module: DocModule, state: PayTag): SQL {
+  const t = DOC_TABLE[module].table;
+  const settled = settledSql(module, sql`${t}.id`);
+  const late = sql`(${t}.type = 'invoice' and ${t}.due_date is not null and ${t}.due_date < ${localToday()})`;
+  return sql`(${t}.status = 'validated' and ${t}.type in ('invoice', 'credit_note') and ${{
+    open: sql`${settled} < ${t}.total`,
+    paid: sql`${settled} >= ${t}.total`,
+    overdue: sql`${settled} < ${t}.total and ${late}`,
+    partial: sql`${settled} < ${t}.total and ${settled} > 0 and not ${late}`,
+    unpaid: sql`${settled} < ${t}.total and ${settled} <= 0 and not ${late}`,
+  }[state]})`;
+}
 
 /* An advance given back: `payment_refunds` ties the refund to the money it returned. */
 

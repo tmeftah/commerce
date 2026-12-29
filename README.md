@@ -171,6 +171,12 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
 - **Totals of lists.** The last row adds up the amounts of the whole selection, not of the page: the API sends them as
   `sums`, by column key (`paged(…, sums)`); a table that holds all its rows gives its columns a `sum` instead. Cancelled
   documents and payments are left out. Unit prices, rates, mixed-unit quantities and the TVA credit have no total.
+- **Filter tags.** The search of the sales, purchase, payment and cheque lists turns words into tags ("ce mois", "échu",
+  "> 1000", a client, a user): `suggestTags` in `shared/src/tags.ts` knows the words, `GET …/tags` finds the names.
+  Tags are in the address (`?tag=customer:12&tag=date:month`), relative dates are worked out by the server, and an
+  unknown tag is refused. Same kind: either; different kinds: both,
+  so the limits of dates (`after`, `from`, `before`, `to`) are kinds of their own. The payment state comes from the hooks
+  `sales|purchases.documents.payState`.
 - **Columns per user.** A list with a `tableId` lets each user hide and move its columns (*Colonnes* at the end of the
   headers, or dragging a header). Saved in `user_table_layouts`, sent with `/auth/me`. Renaming a `tableId` or a column
   key loses what users chose. Exports always hold every column.
@@ -602,6 +608,7 @@ Modules never import each other's internals. They meet through two extension poi
   - `products.costs`: gives the actual unit cost (CMP) of articles
   - `products.usage`: tells which articles are in use, so they can't be deleted
   - `sales.documents.list` and `purchases.documents.list`: add fields to document list rows
+  - `sales.documents.payState` and `purchases.documents.payState`: filter those lists by payment state
   Stock handles the document hooks, adds stock to lookups and gives the CMP; purchases adds supplier terms to lookups;
   payments imputes credit notes, guards cancellations, checks credit limits and adds payment state to lists.
 - **Web slots** (`web/src/modules/slots.tsx`). A screen renders `<Slot name="…" />`, and modules

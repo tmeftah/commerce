@@ -3,19 +3,22 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { DOCUMENT_TYPES, NORMAL_DIRECTION, normalizeSearch, PAYMENT_LABELS, type PartyKind } from "@app/shared";
 import { can, requirePerm } from "../../core/auth";
+import { byCount, creatorHits, readTags, tagLabels, tagWhere, type TagHit } from "../../lib/tags";
+import { users } from "../../core/schema";
 import { assertOpenPeriod, audit, setSetting } from "../../core/services";
 import { db } from "../../db/client";
 import { conflict, forbidden, notFound, validationError } from "../../lib/errors";
 import { body, idParam, localToday, pageQuery, paged, zStr } from "../../lib/http";
 import { isModuleEnabled } from "../hooks";
 import { suppliers } from "../products/schema";
+import { searchWords } from "../products/service";
 import { customers } from "../sales/schema";
 import type { ApiModule, AppEnv, AuthUser } from "../types";
 import { paymentAllocations, paymentDeposits, payments } from "./schema";
 import { paymentsRadar } from "./radar";
 import { seedPaymentsDemo } from "./seed";
 import {
-  assertNotRefunded, assertOperation, refundLinkedSql, checkCreditLimit, DEFAULT_PAYMENT_SETTINGS, documentSettlement, imputeCreditNote, imputeOn, instrumentAction, listSettlements, loadPayment,
+  assertNotRefunded, assertOperation, refundLinkedSql, checkCreditLimit, payStateSql, DEFAULT_PAYMENT_SETTINGS, documentSettlement, imputeCreditNote, imputeOn, instrumentAction, listSettlements, loadPayment,
   assertUnsettled, MODULE_OF, onDocumentCancelled, openDocuments, partyBalances, partyStatement, partySummary, paymentSettings, setAllocations, targetType, writePayment,
   type DocModule,
 } from "./service";
@@ -65,6 +68,7 @@ function listWhere(user: AuthUser, qs: Record<string, string | undefined>, q: st
     Number(qs.depositId) ? eq(payments.depositId, Number(qs.depositId)) : undefined,
     qs.from ? gte(qs.dateField === "due" ? payments.dueDate : payments.date, qs.from) : undefined,
     qs.to ? lte(qs.dateField === "due" ? payments.dueDate : payments.date, qs.to) : undefined,
+    tagWhere(readTags(qs.tags), { customer: payments.customerId, supplier: payments.supplierId, user: payments.createdBy, date: qs.dateField === "due" ? payments.dueDate : payments.date, amount: payments.amount, method: payments.method }, user),
     qs.unallocated === "1" ? sql`${payments.amount} + ${payments.withholding} > (${allocatedSql})` : undefined,
     ...words.map((w) => or(like(payments.number, `%${w.toUpperCase()}%`), like(payments.instrumentNumber, `%${w}%`), like(payments.reference, `%${w}%`), like(customers.search, `%${w}%`), like(suppliers.search, `%${w}%`))),
   );
@@ -146,11 +150,12 @@ const paymentRoutes = new Hono<AppEnv>()
         id: payments.id, partyKind: payments.partyKind, direction: payments.direction, number: payments.number, status: payments.status, date: payments.date,
         method: payments.method, amount: payments.amount, withholding: payments.withholding, instrumentNumber: payments.instrumentNumber, bank: payments.bank,
         dueDate: payments.dueDate, instrumentStatus: payments.instrumentStatus, reference: payments.reference, depositId: payments.depositId,
-        partyId: sql<number>`coalesce(${payments.customerId}, ${payments.supplierId})`, partyName, partyCode, allocated: allocatedSql,
+        partyId: sql<number>`coalesce(${payments.customerId}, ${payments.supplierId})`, partyName, partyCode, allocated: allocatedSql, createdBy: payments.createdBy, createdByName: users.name,
       })
       .from(payments)
       .leftJoin(customers, eq(customers.id, payments.customerId))
       .leftJoin(suppliers, eq(suppliers.id, payments.supplierId))
+      .leftJoin(users, eq(users.id, payments.createdBy))
       .where(where)
       .orderBy(...(dueOrder ? [sql`${payments.dueDate} asc`, payments.id] : [desc(payments.date), desc(payments.id)]))
       .limit(p.pageSize)
@@ -163,7 +168,19 @@ const paymentRoutes = new Hono<AppEnv>()
       .leftJoin(suppliers, eq(suppliers.id, payments.supplierId))
       .where(where)
       .get()!;
-    return c.json(paged(items, agg.n, p, { amount: agg.sum }));
+    return c.json({ ...paged(items, agg.n, p, { amount: agg.sum }), tagLabels: tagLabels(readTags(qs.tags), { customer: customers, supplier: suppliers }) });
+  })
+  /** Clients, suppliers and users found in this list, to filter it by. */
+  .get("/tags", (c) => {
+    const where = listWhere(c.get("user"), { ...c.req.query(), tags: undefined }, "");
+    const q = c.req.query("q") ?? "";
+    if (!normalizeSearch(q)) return c.json({ items: [] });
+    const parties = ([["customer", customers, payments.customerId], ["supplier", suppliers, payments.supplierId]] as const).flatMap(([kind, t, col]) =>
+      db.select({ id: t.id, name: t.name, n: count() }).from(payments).innerJoin(t, eq(t.id, col))
+        .where(and(where, searchWords(t.search, q))).groupBy(t.id).orderBy(byCount).limit(5).all()
+        .map((r): TagHit => ({ tag: `${kind}:${r.id}`, label: r.name, count: r.n })));
+    const creators = db.select({ id: users.id, name: users.name, n: count() }).from(payments).innerJoin(users, eq(users.id, payments.createdBy)).where(where).groupBy(users.id).orderBy(byCount).all();
+    return c.json({ items: [...parties.sort((a, b) => b.count - a.count).slice(0, 5), ...creatorHits(creators, q)] });
   })
   .get("/:id", (c) => {
     const p = loadPayment(idParam(c));
@@ -445,6 +462,8 @@ export const paymentsModule: ApiModule = {
     "purchases.document.cancelled": (tx, doc) => onDocumentCancelled(tx, "purchases", doc.id, doc.type),
     "sales.documents.list": (rows) => listSettlements("sales", rows),
     "purchases.documents.list": (rows) => listSettlements("purchases", rows),
+    "sales.documents.payState": (state) => payStateSql("sales", state),
+    "purchases.documents.payState": (state) => payStateSql("purchases", state),
     "radar.report": ({ user, today, settings }) => paymentsRadar(viewableKinds(user), today, settings),
   },
 };

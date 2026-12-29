@@ -4,10 +4,11 @@ import { FileStack, Hash, Landmark, Printer, RotateCcw, ShieldCheck, XCircle } f
 import { formatAmount } from "@app/shared";
 import { useAuth } from "@/lib/auth";
 import { copyText } from "@/lib/clipboard";
+import { useListTags } from "@/lib/list-tags";
 import { cn, formatDate, todayISO } from "@/lib/utils";
 import { ListPage, useServerList } from "@/components/list-page";
 import { Button } from "@/components/ui/button";
-import { EmptyState, Tabs } from "@/components/ui/misc";
+import { CreatedBy, EmptyState, Tabs } from "@/components/ui/misc";
 import { viewPerms, type PaymentRow } from "./api";
 import { effectsMenu, usePaymentActions, usePaymentMenu, type BulkAction } from "./payment-actions";
 import { InstrumentBadge, MethodText } from "./components";
@@ -27,7 +28,11 @@ export function PortfolioPage() {
   const tabs = (
     <Tabs
       value={tab}
-      onChange={(t) => setParams({ tab: t }, { replace: true })}
+      onChange={(t) => {
+        const next = new URLSearchParams(params); // the filter tags stay
+        next.set("tab", t);
+        setParams(next, { replace: true });
+      }}
       tabs={[
         { value: "receivable", label: "À remettre", hidden: !canCustomers },
         { value: "deposited", label: "Remis en banque", hidden: !canCustomers },
@@ -55,9 +60,16 @@ function EffectsList({ tab, tabs }: { tab: Exclude<Tab, "deposits">; tabs: React
       paid: { instrumentStatus: "paid" },
     }[tab],
   };
-  const list = useServerList<PaymentRow>("/payments/payments", filters, 100);
+  const filter = useListTags({
+    path: "/payments/payments/tags",
+    params: filters,
+    kinds: [...(viewPerms("customer").some(can) ? ["customer" as const] : []), ...(viewPerms("supplier").some(can) ? ["supplier" as const] : []), "user", "date", "min", "max", "method"],
+    words: { user: "Saisi par", date: "Échéance", method: "Effet" },
+    due: true,
+  });
+  const list = useServerList<PaymentRow>("/payments/payments", { ...filters, tags: filter.param }, 100);
   const [selected, setSelected] = useState<Set<number>>(new Set());
-  useEffect(() => setSelected(new Set()), [list.rows.length]);
+  useEffect(() => setSelected(new Set()), [list.rows.length, filter.param]);
   const manage = can("payments.instruments.manage");
   const rows = list.rows.filter((r) => selected.has(r.id));
   const sum = rows.reduce((s, r) => s + r.amount, 0);
@@ -79,6 +91,13 @@ function EffectsList({ tab, tabs }: { tab: Exclude<Tab, "deposits">; tabs: React
       <ListPage
         title="Effets — chèques et traites"
         tableId="payments.effects"
+        filter={filter}
+        rowTags={(r) => [
+        { tag: `${r.partyKind}:${r.partyId}`, label: r.partyName },
+        ...(r.createdBy ? [{ tag: `user:${r.createdBy}`, label: r.createdByName ?? undefined }] : []),
+        { tag: `method:${r.method}` },
+        ...(r.dueDate ? [{ tag: `date:${r.dueDate.slice(0, 7)}` }] : []),
+      ]}
         list={list}
         tabs={tabs}
         rowKey={(r) => r.id}
@@ -112,6 +131,7 @@ function EffectsList({ tab, tabs }: { tab: Exclude<Tab, "deposits">; tabs: React
           { key: "number", header: "Règlement", width: "120px", cell: (r) => <span className="font-mono text-[11.5px] text-fg-muted">{r.number}</span> },
           { key: "state", header: "État", width: "140px", cell: (r) => <InstrumentBadge status={r.instrumentStatus} direction={r.direction} /> },
           { key: "amount", header: "Montant", width: "130px", align: "right", cell: (r) => <span className="font-medium">{formatAmount(r.amount)}</span> },
+          { key: "user", header: "Saisi par", width: "108px", cell: (r) => <CreatedBy name={r.createdByName} /> },
         ]}
       />
       {actions.dialog}

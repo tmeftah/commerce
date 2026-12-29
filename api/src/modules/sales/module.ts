@@ -3,6 +3,8 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { DOCUMENT_LABELS, DOCUMENT_TYPES, formatAmount, normalizeSearch, type DocumentType } from "@app/shared";
 import { can, requirePerm } from "../../core/auth";
+import { byCount, creatorHits, readTags, tagLabels, tagWhere, type TagHit } from "../../lib/tags";
+import { users } from "../../core/schema";
 import { assertOpenPeriod, audit, DEFAULT_COMPANY, getSetting, setSetting } from "../../core/services";
 import { db, type Tx } from "../../db/client";
 import { nextCode } from "../../lib/codes";
@@ -102,12 +104,14 @@ const documentsRoutes = new Hono<AppEnv>()
     const types = (qs.type ? (qs.type.split(",") as DocumentType[]) : viewableTypes(user)).filter((t) => canDoc(user, t, "view"));
     if (!types.length) throw forbidden();
     const words = normalizeSearch(p.q).split(" ").filter(Boolean);
+    const tags = readTags(qs.tags);
     const where = and(
       inArray(salesDocuments.type, types),
       qs.status ? inArray(salesDocuments.status, qs.status.split(",") as ("draft" | "validated" | "cancelled")[]) : undefined,
       Number(qs.customerId) ? eq(salesDocuments.customerId, Number(qs.customerId)) : undefined,
       qs.from ? gte(salesDocuments.date, qs.from) : undefined,
       qs.to ? lte(salesDocuments.date, qs.to) : undefined,
+      tagWhere(tags, { customer: salesDocuments.customerId, user: salesDocuments.createdBy, date: salesDocuments.date, amount: salesDocuments.total, pay: (state) => runHook("sales.documents.payState", state)[0] }, user),
       ...words.map((w) => or(like(salesDocuments.number, `%${w}%`), like(customers.search, `%${w}%`), like(salesDocuments.reference, `%${w}%`))),
     );
     const items = db
@@ -115,7 +119,7 @@ const documentsRoutes = new Hono<AppEnv>()
         id: salesDocuments.id, type: salesDocuments.type, status: salesDocuments.status, number: salesDocuments.number,
         date: salesDocuments.date, dueDate: salesDocuments.dueDate, reference: salesDocuments.reference,
         customerId: salesDocuments.customerId, customerName: customers.name, customerCode: customers.code,
-        net: salesDocuments.net, tax: salesDocuments.tax, total: salesDocuments.total,
+        createdBy: salesDocuments.createdBy, createdByName: users.name, net: salesDocuments.net, tax: salesDocuments.tax, total: salesDocuments.total,
         lineCount: sql<number>`(select count(*) from sales_document_lines l where l.document_id = ${salesDocuments.id})`,
         closed: sql<boolean>`${salesDocuments.closedAt} is not null`.mapWith(Boolean),
         derivedCount: sql<number>`(select count(*) from sales_document_links k join sales_documents t on t.id = k.target_id where k.source_id = ${salesDocuments.id} and t.status <> 'cancelled')`,
@@ -124,6 +128,7 @@ const documentsRoutes = new Hono<AppEnv>()
       })
       .from(salesDocuments)
       .innerJoin(customers, eq(customers.id, salesDocuments.customerId))
+      .leftJoin(users, eq(users.id, salesDocuments.createdBy))
       .where(where)
       .orderBy(desc(salesDocuments.date), desc(salesDocuments.id))
       .limit(p.pageSize)
@@ -139,7 +144,24 @@ const documentsRoutes = new Hono<AppEnv>()
       .innerJoin(customers, eq(customers.id, salesDocuments.customerId))
       .where(where)
       .get()!;
-    return c.json(paged(enrichRows(items, runHook("sales.documents.list", items)), agg.n, p, { net: agg.net, total: agg.total }));
+    return c.json({ ...paged(enrichRows(items, runHook("sales.documents.list", items)), agg.n, p, { net: agg.net, total: agg.total }), tagLabels: tagLabels(tags, { customer: customers }) });
+  })
+  /** Customers and users found in this list, to filter it by. */
+  .get("/tags", (c) => {
+    const user = c.get("user");
+    const qs = c.req.query();
+    const types = (qs.type ? (qs.type.split(",") as DocumentType[]) : viewableTypes(user)).filter((t) => canDoc(user, t, "view"));
+    if (!types.length) throw forbidden();
+    const q = qs.q ?? "";
+    if (!normalizeSearch(q)) return c.json({ items: [] });
+    const where = and(
+      inArray(salesDocuments.type, types),
+      qs.status ? inArray(salesDocuments.status, qs.status.split(",") as ("draft" | "validated" | "cancelled")[]) : undefined,
+    );
+    const parties = db.select({ id: customers.id, name: customers.name, n: count() }).from(salesDocuments).innerJoin(customers, eq(customers.id, salesDocuments.customerId))
+      .where(and(where, searchWords(customers.search, q))).groupBy(customers.id).orderBy(byCount).limit(5).all();
+    const creators = db.select({ id: users.id, name: users.name, n: count() }).from(salesDocuments).innerJoin(users, eq(users.id, salesDocuments.createdBy)).where(where).groupBy(users.id).orderBy(byCount).all();
+    return c.json({ items: [...parties.map((r): TagHit => ({ tag: `customer:${r.id}`, label: r.name, count: r.n })), ...creatorHits(creators, q)] });
   })
   .get("/:id", (c) => {
     const doc = loadDocument(idParam(c));
