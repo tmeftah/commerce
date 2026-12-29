@@ -1,4 +1,4 @@
-import { BP, htFromTtc, QTY_SCALE, roundHalfUp } from "./money";
+import { BP, htFromTtc, QTY_SCALE, roundHalfUp, ttcFromHt } from "./money";
 
 /**
  * Tunisian sales document computation.
@@ -206,6 +206,19 @@ export function supplierNetCost(
     .filter((r) => r.supplierId && r.purchasePrice != null && (r.variantSku == null || r.variantSku === variantSku))
     .sort((a, b) => Number(a.variantSku == null) - Number(b.variantSku == null) || Number(b.isPreferred) - Number(a.isPreferred) || a.purchasePrice! - b.purchasePrice!)[0];
   return best ? roundHalfUp((best.purchasePrice! * (BP - (best.discountBp ?? 0))) / BP) : null;
+}
+
+/** Selling price (HT or TTC, as the price list) that adds `markupBp` to an HT cost: 10,000 + 30 % = 13,000. */
+export function priceFromCost(cost: number, markupBp: number, effectiveBp: number, includesTax: boolean): number {
+  const ht = roundHalfUp((cost * (BP + markupBp)) / BP);
+  return includesTax ? ttcFromHt(ht, effectiveBp) : ht;
+}
+
+/** What a selling price adds to its HT cost, in bp. Null without a cost to compare with. */
+export function markupOnCost(price: number, cost: number, effectiveBp: number, includesTax: boolean): number | null {
+  if (cost <= 0) return null;
+  const ht = includesTax ? htFromTtc(price, effectiveBp) : price;
+  return roundHalfUp(((ht - cost) * BP) / cost);
 }
 
 /**

@@ -239,6 +239,8 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
   - on the product sheet, each price below cost shows a warning, and so does the block when the
     price its list computes falls below cost. Until the product is saved, the supplier price is
     the one typed in the form.
+  - next to each price typed on the product sheet, « Coût + % » fills in the price from the cost, and shows what a
+    typed price adds to it (`priceFromCost`, `markupOnCost`). The percentage is not saved: the price stays fixed.
   - on sales documents, a line whose net HT (after discount) is below quantity × cost is flagged,
     and the totals show how many lines are below cost and the estimated loss. Credit notes are
     not checked.

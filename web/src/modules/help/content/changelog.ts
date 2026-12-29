@@ -17,6 +17,7 @@ export const CHANGELOG: Release[] = [
       { kind: "new", topic: "start", text: "**Tri par colonne** : cliquez sur un titre pour trier toute la liste, par exemple du plus gros montant au plus petit. Un deuxième clic inverse le sens.", article: "listes-colonnes-totaux" },
       { kind: "new", topic: "start", text: "**Colonnes à votre goût** : masquez-les ou déplacez-les avec {{Colonnes}}, à droite des titres. Le réglage est pour vous seul.", article: "listes-colonnes-totaux" },
       { kind: "new", topic: "start", text: "**Qui a créé le document** : une colonne le dit dans les listes des ventes, des achats et des règlements.", article: "journal-activite" },
+      { kind: "new", topic: "products", text: "**Prix de vente depuis le coût** : dans la fiche d'un article, tapez un pourcentage dans {{Coût + %}} et le prix se calcule. Plus besoin de chercher le prix d'achat ni de calculatrice.", article: "creer-article" },
       { kind: "better", topic: "payments", text: "Dans les encaissements et les décaissements, un **remboursement** s'affiche avec le signe moins et se soustrait du total.", article: "listes-colonnes-totaux" },
       { kind: "fixed", topic: "payments", text: "Le nombre de bordereaux affiché tient compte de la recherche." },
     ],
