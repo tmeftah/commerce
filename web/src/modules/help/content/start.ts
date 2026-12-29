@@ -69,6 +69,7 @@ export const START: Article[] = [
       ] },
       { t: "p", x: "Aussi dans les soldes, les retenues à la source et le stock. Les listes sans étiquettes ni choix, comme les clients, n'en ont pas." },
       { t: "tip", x: "Encore plus vite : clic droit sur une ligne, puis « Filtrer : » suivi de son client, de son mois ou de son état." },
+      { t: "p", x: "Pour **changer une valeur**, double-cliquez sur l'étiquette : dans « TTC ≥ 1 000 », tapez 2000 puis [[enter]]. [[escape]] garde l'ancienne. Cela marche aussi pour une date, un client ou un état." },
       { t: "p", x: "Pour enlever une étiquette, cliquez sur sa croix, ou appuyez sur [[backspace]] quand la recherche est vide. Un mot qui ne correspond à aucune proposition reste une recherche ordinaire." },
     ],
     related: ["listes-colonnes-totaux", "raccourcis"],

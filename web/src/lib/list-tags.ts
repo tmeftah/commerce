@@ -1,5 +1,5 @@
 import { useSearchParams } from "react-router";
-import { addTag, DATE_LIMITS, hasKind, parseTag, tagLabel, type TagKind } from "@app/shared";
+import { addTag, DATE_LIMITS, hasKind, parseTag, replaceTag, tagLabel, type TagKind } from "@app/shared";
 
 /** Names given with the suggestions: a tag just added reads well before the list answers. */
 const names = new Map<string, string>();
@@ -16,6 +16,8 @@ export interface ListTags {
   /** For the request of the list. */
   param: string | undefined;
   add: (tag: string, name?: string) => void;
+  /** Another value for a tag, in its place. */
+  replace: (old: string, tag: string, name?: string) => void;
   remove: (tag: string) => void;
   clear: () => void;
 }
@@ -40,6 +42,10 @@ export function useListTags(o: Pick<ListTags, "path" | "params" | "kinds" | "wor
     add: (tag, name) => {
       if (name) names.set(tag, name);
       set(addTag(tags, tag));
+    },
+    replace: (old, tag, name) => {
+      if (name) names.set(tag, name);
+      set(replaceTag(tags, old, tag));
     },
     remove: (tag) => set(tags.filter((t) => t !== tag)),
     clear: () => set([]),

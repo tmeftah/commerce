@@ -174,7 +174,7 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
 - **Filter tags.** The search of the sales, purchase, payment and cheque lists turns words into tags ("ce mois", "échu",
   "> 1000", a client, a user): `suggestTags` in `shared/src/tags.ts` knows the words, `GET …/tags` finds the names.
   Tags are in the address (`?tag=customer:12&tag=date:month`), relative dates are worked out by the server, and an
-  unknown tag is refused. Same kind: either; different kinds: both,
+  unknown tag is refused. A double click on a tag changes its value (`retypeTag`). Same kind: either; different kinds: both,
   so the limits of dates (`after`, `from`, `before`, `to`) are kinds of their own. The payment state comes from the hooks
   `sales|purchases.documents.payState`.
 - **Saved filters.** Per user and list (`user_list_filters`, sent with `/auth/me`): the query string of the page under a

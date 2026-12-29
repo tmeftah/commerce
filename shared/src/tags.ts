@@ -1,4 +1,4 @@
-import { formatAmount, parseAmount } from "./money";
+import { amountToInput, formatAmount, parseAmount } from "./money";
 import { PAYMENT_METHOD_LABELS, PAYMENT_METHODS, SETTLEMENT_LABELS, type PaymentMethod, type SettlementState } from "./payments";
 import { normalizeSearch } from "./text";
 
@@ -228,7 +228,9 @@ export function suggestTags(typed: string, today: string, { kinds, due }: { kind
 
   const out: string[] = [];
   const unpaid = /^(non|pas) (paye|regle)e?s?$/.test(q);
-  const payMeans = (known: string) => (unpaid ? known.includes("impayes") : means(q, known));
+  // "réglé" begins "régler" too, which says the opposite
+  const paid = /^regle(?!r)/.test(q);
+  const payMeans = (known: string) => (paid && known === PAY_WORDS.open ? false : unpaid ? known.includes("impayes") : means(q, known));
   if (has("pay")) for (const k of Object.keys(PAY_TAG_LABELS) as PayTag[]) if (payMeans(PAY_WORDS[k])) out.push(`pay:${k}`);
   if (has("method")) for (const k of PAYMENT_METHODS) if (means(q, PAYMENT_METHOD_LABELS[k])) out.push(`method:${k}`);
   if (has("user") && means(q, "moi", "par mes cree saisi documents")) out.push("user:me");
@@ -239,4 +241,40 @@ export function suggestTags(typed: string, today: string, { kinds, due }: { kind
     if (dates.length === 1 && !Object.hasOwn(PERIODS, dates[0])) out.push(`from:${dates[0]}`, `to:${dates[0]}`);
   }
   return [...new Set(out)].slice(0, 6);
+}
+
+/* ─────────── changing the value of a tag ─────────── */
+
+/** What is typed in front of a value to say the same limit. */
+const LIMIT_PREFIX: Partial<Record<TagKind, string>> = { min: ">", max: "<", after: "après", from: "depuis", before: "avant", to: "<=" };
+/** Kinds one tag may turn into while it is edited: "> 1000" may become "< 500", not a client. */
+const FAMILIES: TagKind[][] = [["min", "max"], ["date", ...DATE_LIMITS]];
+export const sameFamily = (a: TagKind, b: TagKind) => a === b || FAMILIES.some((f) => f.includes(a) && f.includes(b));
+
+/** The value of a tag, ready to be typed over: "1000", "28/12/2026". null: a name only the server knows. */
+export function tagInput(tag: Tag): string | null {
+  if (tag.kind === "min" || tag.kind === "max") return amountToInput(Number(tag.value)).replace(/,000$/, "");
+  if (DATE_LIMITS.includes(tag.kind)) return dateWords(tag.value).replace(/^(?:l[ea] |l')/, "");
+  return tagLabel(tag);
+}
+
+/** What a tag may become with the value typed. A bare value keeps the limit it had: 2000 in "≥ 1000" gives "≥ 2000". */
+export function retypeTag(tag: Tag, typed: string, today: string, options: { kinds: readonly TagKind[]; due?: boolean }): string[] {
+  if (!typed.trim()) return [];
+  const prefix = LIMIT_PREFIX[tag.kind];
+  const kindOf = (t: string) => t.slice(0, t.indexOf(":")) as TagKind;
+  return [...new Set([
+    ...(prefix ? suggestTags(`${prefix} ${typed}`, today, options).filter((t) => kindOf(t) === tag.kind) : []),
+    ...suggestTags(typed, today, options).filter((t) => sameFamily(kindOf(t), tag.kind)),
+  ])];
+}
+
+/** Puts a tag in the place of another. */
+export function replaceTag(tags: string[], old: string, next: string): string[] {
+  const at = tags.indexOf(old);
+  if (at < 0 || old === next) return tags;
+  const others = addTag(tags.filter((t) => t !== old && t !== next), next).filter((t) => t !== next);
+  // those before it that are still there
+  const before = tags.slice(0, at).filter((t) => others.includes(t)).length;
+  return [...others.slice(0, before), next, ...others.slice(before)];
 }
