@@ -81,7 +81,7 @@ export const START: Article[] = [
     keywords: "trier tri classer croissant décroissant colonne masquer cacher afficher déplacer ordre position total somme addition tableau personnaliser",
     blocks: [
       { t: "h", x: "Les totaux" },
-      { t: "p", x: "Sous les colonnes de montants, la ligne **Total** additionne tout ce que la recherche et les filtres retiennent, même quand la liste a plusieurs pages. Dans les ventes, les achats et les règlements, elle laisse de côté les lignes annulées. Les brouillons comptent : pour les écarter, choisissez l'onglet {{Validés}}." },
+      { t: "p", x: "Sous les colonnes de montants, la ligne **Total** additionne tout ce que la recherche et les filtres retiennent, même quand la liste a plusieurs pages. Dans les ventes, les achats et les règlements, elle laisse de côté les lignes annulées. Dans les encaissements et les décaissements, un **remboursement** porte le signe moins et se soustrait : le total est ce que vous avez vraiment reçu ou payé. Les brouillons comptent : pour les écarter, choisissez l'onglet {{Validés}}." },
       { t: "h", x: "Trier" },
       { t: "p", x: "Cliquez sur le titre d'une colonne : une flèche montre le sens. Les montants et les quantités commencent par **le plus grand**, les noms et les dates par **le premier**." },
       { t: "list", items: [

@@ -103,7 +103,7 @@ export function PaymentsPage() {
           key: "alloc", header: "Lettrage", width: "120px",
           cell: (r) => r.status === "cancelled" ? null : r.allocated >= r.amount + r.withholding ? <span className="text-[12px] text-fg-subtle">Lettré</span> : <Badge tone="warn">Acompte {formatAmount(r.amount + r.withholding - r.allocated)}</Badge>,
         },
-        { key: "amount", header: "Montant", width: "130px", align: "right", cell: (r) => <span className={r.status === "cancelled" ? "text-fg-subtle line-through" : "font-medium"}>{formatAmount(r.amount)}</span> },
+        { key: "amount", header: "Montant", width: "130px", align: "right", cell: (r) => <span className={r.status === "cancelled" ? "text-fg-subtle line-through" : "font-medium"}>{formatAmount(tab !== "refunds" && r.direction !== NORMAL_DIRECTION[kind] ? -r.amount : r.amount)}</span> },
         { key: "user", header: "Saisi par", width: "108px", cell: (r) => <CreatedBy name={r.createdByName} /> },
       ]}
     />

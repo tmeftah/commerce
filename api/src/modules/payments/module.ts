@@ -151,8 +151,11 @@ const paymentRoutes = new Hono<AppEnv>()
     const qs = c.req.query();
     const where = listWhere(user, qs, p.q);
     const dueOrder = qs.dateField === "due";
+    // one party's payments, refunds among them: money that went the other way counts against the total
+    const usual = !dueOrder && !qs.direction && qs.partyKind ? NORMAL_DIRECTION[kindParam(qs.partyKind)] : null;
+    const signed = usual ? sql<number>`case when ${payments.direction} = ${usual} then ${payments.amount} else -${payments.amount} end` : sql<number>`${payments.amount}`;
     const order = sorting(qs.sort, {
-      number: payments.number, date: payments.date, due: payments.dueDate, party: byText(partyName), method: byLabel(payments.method, PAYMENT_METHOD_LABELS), bank: byText(payments.bank), amount: payments.amount, user: byText(users.name),
+      number: payments.number, date: payments.date, due: payments.dueDate, party: byText(partyName), method: byLabel(payments.method, PAYMENT_METHOD_LABELS), bank: byText(payments.bank), amount: signed, user: byText(users.name),
     }, dueOrder ? [sql`${payments.dueDate} asc`, asc(payments.id)] : [desc(payments.date), desc(payments.id)]);
     const items = db
       .select({
@@ -171,7 +174,7 @@ const paymentRoutes = new Hono<AppEnv>()
       .offset(p.offset)
       .all();
     const agg = db
-      .select({ n: count(), sum: sql<number>`coalesce(sum(case when ${payments.status} = 'validated' then ${payments.amount} else 0 end), 0)` })
+      .select({ n: count(), sum: sql<number>`coalesce(sum(case when ${payments.status} = 'validated' then ${signed} else 0 end), 0)` })
       .from(payments)
       .leftJoin(customers, eq(customers.id, payments.customerId))
       .leftJoin(suppliers, eq(suppliers.id, payments.supplierId))

@@ -77,7 +77,7 @@ describe("on the server", () => {
     ["/sales/documents?type=invoice", { net: active("net"), total: active("total") }],
     ["/sales/documents?type=quote&q=salah", { net: active("net"), total: active("total") }],
     ["/purchases/documents?type=invoice", { net: active("net"), total: active("total") }],
-    ["/payments/payments?partyKind=customer", { amount: active("amount") }],
+    ["/payments/payments?partyKind=customer", { amount: (r) => active("amount")(r) * (r.direction === "in" ? 1 : -1) }],
     ["/payments/deposits", { count: (r) => r.count, pending: (r) => r.pending, total: (r) => r.total }],
     ["/payments/deposits?q=BIAT", { count: (r) => r.count, pending: (r) => r.pending, total: (r) => r.total }],
     ["/payments/withholdings/supplier", { base: (r) => r.withholdingBase, withholding: (r) => r.withholding, net: (r) => r.amount }],
@@ -96,6 +96,27 @@ describe("on the server", () => {
     expect(sums.balance).toBe(add(items, (r) => r.balance));
     expect(sums.pending).toBe(add(items, (r) => r.pending));
     for (const k of Object.keys(items[0].aging)) expect(sums[k]).toBe(add(items, (r) => r.aging[k]));
+  });
+
+  it("subtracts refunds from the payments of clients and suppliers, and sorts them below zero", async () => {
+    for (const [kind, usual] of [["customer", "in"], ["supplier", "out"]]) {
+      const partyId = (await gerant.get(`/payments/balances/${kind}?filter=all`)).data.items[0].id;
+      const path = `/payments/payments?partyKind=${kind}&pageSize=500`;
+      const before = (await gerant.get(path)).data.sums.amount;
+      const { status, data } = await gerant.post("/payments/payments", {
+        partyKind: kind, direction: usual === "in" ? "out" : "in", partyId, date: new Date().toLocaleDateString("sv-SE"), method: "cash", amount: 7_000, withholding: 0, allocations: [],
+      });
+      expect(status, JSON.stringify(data)).toBe(201);
+      const after = (await gerant.get(`${path}&sort=amount`)).data;
+      expect(after.sums.amount, kind).toBe(before - 7_000);
+      const shown = after.items.map((r: any) => (r.direction === usual ? r.amount : -r.amount));
+      expect(shown[0]).toBeLessThan(0);
+      expect(shown).toEqual(shown.toSorted((a: number, b: number) => a - b));
+      // alone in their tab, they are what is being added up
+      const refunds = (await gerant.get(`${path}&direction=${usual === "in" ? "out" : "in"}`)).data;
+      expect(refunds.sums.amount).toBe(add(refunds.items, active("amount")));
+      expect(refunds.sums.amount).toBeGreaterThanOrEqual(7_000);
+    }
   });
 
   it("says who created each document", async () => {
@@ -147,7 +168,7 @@ describe("on the server", () => {
       ["/sales/documents?type=invoice", documents("customer", "reference")],
       ["/sales/documents?type=quote", documents("customer", "reference")],
       ["/purchases/documents?type=invoice", { ...documents("supplier", "supplierReference"), due: "dueDate" }],
-      ["/payments/payments?partyKind=customer", { number: "number", date: "date", due: "dueDate", party: "partyName", method: null, bank: "bank", amount: "amount", user: "createdByName" }],
+      ["/payments/payments?partyKind=customer", { number: "number", date: "date", due: "dueDate", party: "partyName", method: null, bank: "bank", amount: null, user: "createdByName" }],
       ["/payments/payments?partyKind=customer&dateField=due&instrumentStatus=pending", { number: "number", date: "date", due: "dueDate", party: "partyName", method: null, bank: "bank", amount: "amount", user: "createdByName" }],
       ["/payments/deposits", { number: "number", date: "date", bank: "bank", count: "count", total: "total", pending: "pending" }],
       ["/payments/withholdings/supplier", { date: "date", number: "number", party: "partyName", ref: "withholdingRef", rate: "withholdingBp", base: "withholdingBase", withholding: "withholding", net: "amount" }],
