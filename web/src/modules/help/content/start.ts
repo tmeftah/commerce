@@ -31,7 +31,7 @@ export const START: Article[] = [
     keywords: "filtre enregistrer sauvegarder favori mémoriser par défaut filtrer étiquette tag recherche trier période date après avant depuis entre mois client fournisseur montant impayé créé par utilisateur",
     blocks: [
       { t: "steps", items: [
-        "Dans les ventes, les achats, les encaissements, les décaissements ou les effets, appuyez sur [[/]].",
+        "Dans les ventes, les achats, les encaissements, les décaissements, les effets ou les soldes, appuyez sur [[/]].",
         "Tapez un mot. L'application propose ce qu'il peut vouloir dire.",
         "[[enter]] garde la proposition en évidence, [[arrowdown]] passe à la suivante. L'étiquette se place à côté de la recherche, qui redevient vide.",
         "Ajoutez-en d'autres : la liste et ses **totaux** suivent.",
@@ -44,10 +44,11 @@ export const START: Article[] = [
         ["`avant le 15/12`, `jusqu'au 15/12`", "Avant ce jour, ou ce jour compris"],
         ["`du 1/12 au 15/12`, `de mars à mai`", "Entre ces deux dates, comprises"],
         ["`échu`, `impayé`, `partiel`, `réglé`", "Les factures dans cet état de règlement"],
-        ["`> 1000`, `moins de 50`", "Selon le montant, TTC pour les documents"],
+        ["`> 1000`, `moins de 50`", "Selon le montant : TTC pour les documents, solde pour les soldes clients et fournisseurs"],
         ["`moi`, ou le nom d'un collègue", "Ce que cette personne a créé"],
         ["`chèque`, `virement`", "Les règlements de ce mode"],
       ] },
+      { t: "p", x: "Dans les soldes, seuls le nom et le montant font des étiquettes : un solde n'a ni date ni auteur. Pour les retards, prenez l'onglet {{En retard}}." },
       { t: "h", x: "Combiner" },
       { t: "list", items: [
         "Deux étiquettes de **même sorte** s'ajoutent : deux clients donnent les documents de l'un et de l'autre.",

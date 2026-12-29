@@ -11,7 +11,7 @@ export const CHANGELOG: Release[] = [
     title: "Filtres, tri, totaux et colonnes",
     summary: "Les listes se filtrent en quelques mots, se trient d'un clic, additionnent leurs montants, et chacun choisit ses colonnes.",
     changes: [
-      { kind: "new", topic: "start", text: "**Filtres par étiquettes** : tapez « ce mois », « après le 28/12 », « du 1/12 au 15/12 », « échu », « > 1000 » ou un nom dans la recherche des ventes, achats, règlements et effets, puis [[enter]]. Aussi par clic droit sur une ligne. Un double-clic sur une étiquette change sa valeur.", article: "filtrer-une-liste" },
+      { kind: "new", topic: "start", text: "**Filtres par étiquettes** : tapez « ce mois », « après le 28/12 », « du 1/12 au 15/12 », « échu », « > 1000 » ou un nom dans la recherche des ventes, achats, règlements, effets et soldes, puis [[enter]]. Aussi par clic droit sur une ligne. Un double-clic sur une étiquette change sa valeur.", article: "filtrer-une-liste" },
       { kind: "new", topic: "start", text: "**Vos filtres enregistrés** : gardez un filtre sous un nom et retrouvez-le dans {{Mes filtres}}. L'étoile l'applique à chaque ouverture de la liste.", article: "filtrer-une-liste" },
       { kind: "new", topic: "start", text: "**Totaux** sous chaque colonne de montants, pour toutes les pages de la liste : HT et TTC, soldes par ancienneté, retenues, effets, facturé par client…", article: "listes-colonnes-totaux" },
       { kind: "new", topic: "start", text: "**Tri par colonne** : cliquez sur un titre pour trier toute la liste, par exemple du plus gros montant au plus petit. Un deuxième clic inverse le sens.", article: "listes-colonnes-totaux" },

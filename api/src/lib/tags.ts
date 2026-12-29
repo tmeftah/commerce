@@ -51,6 +51,14 @@ export function tagWhere(tags: Tag[], cols: TagColumns, user: AuthUser): SQL | u
   );
 }
 
+/** The same for rows worked out in code: `of` gives what each kind of tag looks at. */
+export function tagTest<T>(tags: Tag[], of: { party: "customer" | "supplier"; id: (row: T) => number; amount: (row: T) => number }): (row: T) => boolean {
+  if (tags.some((t) => ![of.party, "min", "max"].includes(t.kind))) throw badRequest("Filtre inconnu.");
+  const values = (k: TagKind) => tags.filter((t) => t.kind === k).map((t) => Number(t.value));
+  const [ids, min, max] = [values(of.party), values("min"), values("max")];
+  return (row) => (!ids.length || ids.includes(of.id(row))) && (!min.length || min.some((v) => of.amount(row) >= v)) && (!max.length || max.some((v) => of.amount(row) <= v));
+}
+
 type Named = SQLiteColumn;
 /** Names of the clients, suppliers and users the tags speak of. */
 export function tagLabels(tags: Tag[], parties: Partial<Record<"customer" | "supplier", { id: Named; name: Named }>>): Record<string, string> {

@@ -2,6 +2,7 @@ import { useNavigate, useParams, useSearchParams } from "react-router";
 import { Scale } from "lucide-react";
 import { AGING_BUCKETS, formatAmount } from "@app/shared";
 import { useAuth } from "@/lib/auth";
+import { useListTags } from "@/lib/list-tags";
 import { cn } from "@/lib/utils";
 import { usePartyMenu } from "@/components/party-menu";
 import { ListPage, useServerList } from "@/components/list-page";
@@ -21,7 +22,8 @@ export function BalancesPage() {
   const navigate = useNavigate();
   const { can } = useAuth();
   const filter = params.get("filter") ?? "open";
-  const list = useServerList<BalanceRow>(`/payments/balances/${kind}`, { filter }, 500, kind);
+  const tags = useListTags({ path: `/payments/balances/${kind}/tags`, params: { filter }, kinds: [kind ?? "customer", "min", "max"], words: { min: "Solde", max: "Solde" } });
+  const list = useServerList<BalanceRow>(`/payments/balances/${kind}`, { filter, tags: tags.param }, 500, kind);
   const menu = usePartyMenu(kind ?? "customer");
   const totals = (list.query.data as { totals?: Totals } | undefined)?.totals;
 
@@ -37,10 +39,12 @@ export function BalancesPage() {
       title={customer ? "Soldes clients" : "Soldes fournisseurs"}
       subtitle={customer ? "Ce que les clients nous doivent, effets en cours et retards" : "Ce que nous devons aux fournisseurs et nos retards"}
       list={list}
+      filter={tags}
+      rowTags={(r) => [{ tag: `${kind}:${r.id}`, label: r.name }]}
       rowKey={(r) => r.id}
       onOpen={(r) => navigate(`/payments/statement/${KIND_SLUGS[kind]}/${r.id}`)}
       menu={(r) => menu(r, `/payments/statement/${KIND_SLUGS[kind]}/${r.id}`)}
-      searchPlaceholder={customer ? "Client, code, ville…" : "Fournisseur, code, ville…"}
+      searchPlaceholder={customer ? "Client, code, ville ou « > 1000 »…" : "Fournisseur, code, ville ou « > 1000 »…"}
       emptyIcon={<Scale size={18} />}
       emptyText={filter === "overdue" ? "Aucun retard de paiement" : "Aucun solde ouvert"}
       tabs={

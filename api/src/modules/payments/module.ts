@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { DOCUMENT_TYPES, NORMAL_DIRECTION, normalizeSearch, PAYMENT_LABELS, PAYMENT_METHOD_LABELS, type PartyKind } from "@app/shared";
 import { can, requirePerm } from "../../core/auth";
-import { byCount, creatorHits, readTags, tagLabels, tagWhere, type TagHit } from "../../lib/tags";
+import { byCount, creatorHits, readTags, tagLabels, tagTest, tagWhere, type TagHit } from "../../lib/tags";
 import { users } from "../../core/schema";
 import { assertOpenPeriod, audit, setSetting } from "../../core/services";
 import { db } from "../../db/client";
@@ -140,6 +140,15 @@ function listWithholdings(kind: PartyKind, qs: Record<string, string | undefined
     .from(payments).leftJoin(customers, onCustomer).leftJoin(suppliers, onSupplier)
     .where(where).orderBy(...order.orderBy).limit(p.pageSize).offset(p.offset).all();
   return { ...paged(items, totals.count, p, undefined, order.sorts), ...common };
+}
+
+/** Balances of the tab and the search asked for. */
+function listBalances(kind: PartyKind, qs: Record<string, string | undefined>) {
+  const words = normalizeSearch(qs.q ?? "").split(" ").filter(Boolean);
+  const filter = qs.filter ?? "open";
+  return partyBalances(db, kind, { q: words }).filter((r) =>
+    filter === "all" ? r.invoiced || r.paid || r.refunded || r.credited : filter === "overdue" ? r.overdue > 0 : r.balance !== 0 || r.pending > 0 || r.unallocated > 0,
+  );
 }
 
 /* ───────────────────────────── payments ───────────────────────────── */
@@ -347,11 +356,8 @@ export const paymentsModule: ApiModule = {
       .get("/balances/:kind", (c) => {
         const kind = kindParam(c.req.param("kind"));
         assertKind(c.get("user"), kind, "view");
-        const words = normalizeSearch(c.req.query("q") ?? "").split(" ").filter(Boolean);
-        const filter = c.req.query("filter") ?? "open";
-        const rows = partyBalances(db, kind, { q: words }).filter((r) =>
-          filter === "all" ? r.invoiced || r.paid || r.refunded || r.credited : filter === "overdue" ? r.overdue > 0 : r.balance !== 0 || r.pending > 0 || r.unallocated > 0,
-        );
+        const tags = readTags(c.req.query("tags"));
+        const rows = listBalances(kind, c.req.query()).filter(tagTest(tags, { party: kind, id: (r) => r.id, amount: (r) => r.balance }));
         const totals = rows.reduce(
           (t, r) => {
             t.balance += r.balance;
@@ -366,7 +372,14 @@ export const paymentsModule: ApiModule = {
           code: (r) => r.code, name: (r) => r.name, current: (r) => r.aging.current, d30: (r) => r.aging.d30, d60: (r) => r.aging.d60, d90: (r) => r.aging.d90, older: (r) => r.aging.older,
           ...(kind === "customer" ? { pending: (r: (typeof rows)[number]) => r.pending } : {}), balance: (r) => r.balance,
         });
-        return c.json({ items: sorted.rows, sorts: sorted.sorts, total: rows.length, totals, sums: { ...totals.aging, pending: totals.pending, balance: totals.balance } });
+        return c.json({ items: sorted.rows, sorts: sorted.sorts, tagLabels: tagLabels(tags, { [kind]: kind === "customer" ? customers : suppliers }), total: rows.length, totals, sums: { ...totals.aging, pending: totals.pending, balance: totals.balance } });
+      })
+      /** Clients or suppliers found in this list, to filter it by. */
+      .get("/balances/:kind/tags", (c) => {
+        const kind = kindParam(c.req.param("kind"));
+        assertKind(c.get("user"), kind, "view");
+        const found = normalizeSearch(c.req.query("q") ?? "") ? listBalances(kind, c.req.query()) : [];
+        return c.json({ items: found.slice(0, 5).map((r) => ({ tag: `${kind}:${r.id}`, label: r.name })) });
       })
       .get("/withholdings/:kind", (c) => {
         const kind = kindParam(c.req.param("kind"));

@@ -171,7 +171,7 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
 - **Totals of lists.** The last row adds up the amounts of the whole selection, not of the page: the API sends them as
   `sums`, by column key (`paged(…, sums)`); a table that holds all its rows gives its columns a `sum` instead. Cancelled
   documents and payments are left out. Unit prices, rates, mixed-unit quantities and the TVA credit have no total.
-- **Filter tags.** The search of the sales, purchase, payment and cheque lists turns words into tags ("ce mois", "échu",
+- **Filter tags.** The search of the sales, purchase, payment, cheque and balance lists turns words into tags ("ce mois", "échu",
   "> 1000", a client, a user): `suggestTags` in `shared/src/tags.ts` knows the words, `GET …/tags` finds the names.
   Tags are in the address (`?tag=customer:12&tag=date:month`), relative dates are worked out by the server, and an
   unknown tag is refused. A double click on a tag changes its value (`retypeTag`). Same kind: either; different kinds: both,

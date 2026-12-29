@@ -288,6 +288,24 @@ describe("on the server", () => {
       await same(`to:${b.slice(0, 7)}`, (d) => d.slice(0, 7) <= b.slice(0, 7));
     });
 
+    it.each(["customer", "supplier"])("filters the balances of each %s by name and by amount", async (kind) => {
+      const path = `/payments/balances/${kind}?filter=open`;
+      const all = (await list(path, "")).items;
+      const middle = all.map((r: any) => r.balance).toSorted((a: number, b: number) => a - b)[Math.floor(all.length / 2)];
+      const more = await list(path, `min:${middle}`);
+      expect(more.items.length).toBeLessThan(all.length);
+      expect(ids(more.items)).toEqual(ids(all.filter((r: any) => r.balance >= middle)));
+      expect(more.sums.balance).toBe(add(more.items, (r) => r.balance));
+      const [a, b] = all;
+      const two = await list(path, `${kind}:${a.id},${kind}:${b.id}`);
+      expect(ids(two.items)).toEqual(ids([a, b]));
+      expect(two.tagLabels[`${kind}:${a.id}`]).toBe(a.name);
+      const hits = (await gerant.get(`/payments/balances/${kind}/tags?filter=open&q=${encodeURIComponent(a.name)}`)).data.items;
+      expect(hits).toContainEqual({ tag: `${kind}:${a.id}`, label: a.name });
+      expect((await gerant.get(`${path}&tags=date:month`)).status).toBe(400);
+      expect((await clerk.get(`/payments/balances/${kind}/tags?q=a`)).status).toBe((await clerk.get(path)).status);
+    });
+
     it("refuses a tag it doesn't know rather than show everything", async () => {
       for (const t of ["color:red", "customer:x", "supplier:1"]) expect((await gerant.get(`/sales/documents?type=invoice&tags=${t}`)).status, t).toBe(400);
     });
