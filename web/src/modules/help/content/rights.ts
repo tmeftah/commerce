@@ -6,6 +6,7 @@ export const RIGHTS: Record<string, string> = {
   "core.audit.view": "Consulter le journal d'activité",
   "core.backup.download": "Télécharger une sauvegarde de la base",
   "core.radar.view": "Voir le radar (chacun n'y voit que ce que ses autres droits permettent)",
+  "printing.templates.manage": "Créer et modifier les modèles d'impression",
   "products.items.view": "Consulter les produits",
   "products.items.create": "Créer des produits",
   "products.items.edit": "Modifier des produits",

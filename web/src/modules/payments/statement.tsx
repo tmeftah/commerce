@@ -1,6 +1,6 @@
 import { Link, useNavigate, useParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Plus, Printer } from "lucide-react";
+import { ArrowLeft, Plus } from "lucide-react";
 import { formatAmount, type PartyKind } from "@app/shared";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -10,6 +10,7 @@ import { useNavSection } from "@/lib/nav-section";
 import { Slot } from "@/modules/slots";
 import { cn, formatDate } from "@/lib/utils";
 import { LoadError, loadFailed } from "@/components/load-error";
+import { PrintButton } from "@/components/print/view";
 import { Button, Spinner } from "@/components/ui/button";
 import { inputClass } from "@/components/ui/input";
 import { Card, EmptyState, PageHeader } from "@/components/ui/misc";
@@ -68,7 +69,7 @@ export function StatementPage() {
         actions={
           <>
             <div className="mr-2 flex items-center gap-4"><Slot name="party.links" kind={kind} id={Number(id)} from="statement" hotkeys /></div>
-            <Button variant="ghost" icon={<Printer size={14} />} onClick={() => window.open(printUrl, "_blank")} shortcut="mod+p">Imprimer</Button>
+            <PrintButton kind="payments.statement" url={printUrl} />
             {can(payPerm(kind, "edit")) && (
               <Button variant="primary" icon={<Plus size={14} />} onClick={() => navigate(`/payments/new/${KIND_SLUGS[kind]}?partyId=${id}`)} shortcut="e">
                 {kind === "customer" ? "Encaisser" : "Régler"}
@@ -119,12 +120,12 @@ function Kpi({ label, value, strong, danger }: { label: string; value: number; s
   );
 }
 
-export function StatementTable({ st, print }: { st: Statement; print?: boolean }) {
-  const cell = print ? "border-b border-neutral-200 px-2 py-1" : "px-3 py-1.5";
+function StatementTable({ st }: { st: Statement }) {
+  const cell = "px-3 py-1.5";
   return (
-    <table className={cn("w-full", print ? "border-collapse text-[10px]" : "text-[12.5px]")}>
-      <thead className={print ? "bg-neutral-100 text-[9px] uppercase" : "text-[11px] uppercase tracking-[0.04em] text-fg-subtle"}>
-        <tr className={print ? "" : "border-b border-border"}>
+    <table className="w-full text-[12.5px]">
+      <thead className="text-[11px] uppercase tracking-[0.04em] text-fg-subtle">
+        <tr className="border-b border-border">
           <th className={cn(cell, "w-[90px] text-left font-medium")}>Date</th>
           <th className={cn(cell, "text-left font-medium")}>Libellé</th>
           <th className={cn(cell, "w-[120px] text-left font-medium")}>N°</th>
@@ -134,18 +135,18 @@ export function StatementTable({ st, print }: { st: Statement; print?: boolean }
         </tr>
       </thead>
       <tbody>
-        <tr className={print ? "" : "border-b border-border/70 text-fg-muted"}>
+        <tr className="border-b border-border/70 text-fg-muted">
           <td className={cell} />
           <td className={cn(cell, "italic")}>Solde antérieur</td>
           <td className={cell} colSpan={3} />
           <td className={cn(cell, "text-right tnum")}>{formatAmount(st.opening)}</td>
         </tr>
         {st.lines.map((l, i) => (
-          <tr key={i} className={print ? "" : cn("border-b border-border/70", l.kind === "rejected" && "text-danger")}>
+          <tr key={i} className={cn("border-b border-border/70", l.kind === "rejected" && "text-danger")}>
             <td className={cn(cell, "tnum")}>{formatDate(l.date)}</td>
             <td className={cell}>{l.label}</td>
-            <td className={cn(cell, "font-mono", print ? "" : "text-[11.5px]")}>
-              {!print && l.link ? <Link to={l.link} className="hover:underline">{l.number}</Link> : l.number}
+            <td className={cn(cell, "font-mono text-[11.5px]")}>
+              {l.link ? <Link to={l.link} className="hover:underline">{l.number}</Link> : l.number}
             </td>
             <td className={cn(cell, "text-right tnum")}>{l.debit ? formatAmount(l.debit) : ""}</td>
             <td className={cn(cell, "text-right tnum")}>{l.credit ? formatAmount(l.credit) : ""}</td>
@@ -153,11 +154,11 @@ export function StatementTable({ st, print }: { st: Statement; print?: boolean }
           </tr>
         ))}
         {!st.lines.length && (
-          <tr><td colSpan={6} className={cn(cell, "py-6 text-center", !print && "text-fg-subtle")}>Aucun mouvement sur la période</td></tr>
+          <tr><td colSpan={6} className={cn(cell, "py-6 text-center text-fg-subtle")}>Aucun mouvement sur la période</td></tr>
         )}
       </tbody>
       <tfoot>
-        <tr className={print ? "font-semibold" : "bg-subtle/50 font-medium"}>
+        <tr className="bg-subtle/50 font-medium">
           <td className={cell} colSpan={3}>Solde au {formatDate(st.lines[st.lines.length - 1]?.date ?? new Date())}</td>
           <td className={cn(cell, "text-right tnum")}>{formatAmount(st.lines.reduce((s, l) => s + l.debit, 0))}</td>
           <td className={cn(cell, "text-right tnum")}>{formatAmount(st.lines.reduce((s, l) => s + l.credit, 0))}</td>

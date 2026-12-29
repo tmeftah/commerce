@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, ArchiveRestore, ArrowLeft, Copy, Plus, Sparkles, Star, Trash2, TriangleAlert, X } from "lucide-react";
-import { describeCost, effectiveTaxBp, formatAmount, formatRate, htFromTtc, supplierNetCost, ttcFromHt, type UnitCost } from "@app/shared";
+import { describeCost, effectiveTaxBp, formatAmount, formatRate, htFromTtc, markupOnCost, priceFromCost, supplierNetCost, ttcFromHt, type UnitCost } from "@app/shared";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useForm, useSave } from "@/lib/form";
@@ -318,7 +318,7 @@ export function ProductEditor() {
 
             {/* ─────────── Prix ─────────── */}
             <Section id="prices" n={3} title="Prix de vente" actions={tax && <span className="text-[12px] text-fg-subtle">TVA {formatRate(tax.rateBp)}{v.fodec ? " + FODEC 1 %" : ""}</span>}>
-              <fieldset disabled={!canPrices} className="flex flex-col gap-4">
+              <fieldset disabled={!canPrices} className="min-w-0 flex flex-col gap-4">
                 {!canPrices && <p className="text-[12px] text-fg-subtle">Lecture seule : vous n'avez pas la permission de modifier les prix.</p>}
                 {o.priceLists.map((pl) => (
                   <PriceListBlock
@@ -330,6 +330,9 @@ export function ProductEditor() {
                     unit={unit?.symbol}
                     resolved={resolved.find((r) => r.priceListId === pl.id && r.variantId === defaultVariantId)}
                     effectiveBp={effBp}
+                    showCost={canCosts}
+                    costFor={costFor}
+                    supplierCost={variantMode ? null : supplierNetCost(v.suppliers ?? [], null)}
                     belowCost={(p) => {
                       const c = p.price != null ? costFor(p.variantSku) : null;
                       return c && toHt(p.price!, pl.pricesIncludeTax) < c.cost ? c : null;
@@ -572,7 +575,7 @@ function VariantsEditor({ form, options, setForm, errors }: { form: ProductForm;
 /* ───────────────────────────── prices ───────────────────────────── */
 
 function PriceListBlock({
-  pl, options, rows, variants, unit, resolved, effectiveBp, belowCost, calculatedBelowCost, onChange, onRemove, onAdd,
+  pl, options, rows, variants, unit, resolved, effectiveBp, showCost, costFor, supplierCost, belowCost, calculatedBelowCost, onChange, onRemove, onAdd,
 }: {
   pl: CatalogOptions["priceLists"][number];
   options: CatalogOptions;
@@ -582,6 +585,12 @@ function PriceListBlock({
   resolved?: { ht: number; ttc: number; source?: string; floored?: boolean };
   /** HT → TTC multiplier (TVA, with FODEC when the product is subject to it). */
   effectiveBp: number;
+  /** The user may see costs: the price can then be worked out from the cost. */
+  showCost: boolean;
+  /** Cost price of what a price applies to (the highest one when it covers several variants). */
+  costFor: (variantSku: string | null) => UnitCost | null;
+  /** Supplier price as typed in the form, shown next to a CMP that differs from it. */
+  supplierCost: number | null;
   /** Cost price a typed price falls below, if it does (null when the cost is unknown or not visible). */
   belowCost: (p: PriceForm) => UnitCost | null;
   /** Cost price a price computed by the list's rule falls below, if any. */
@@ -594,6 +603,7 @@ function PriceListBlock({
   const below = rows.map(({ p }) => belowCost(p));
   const belowCount = below.filter(Boolean).length;
   const worst = below.reduce<UnitCost | null>((w, c) => (c && (!w || c.cost > w.cost) ? c : w), null);
+  const cost = showCost ? costFor(null) : null;
   const adjustment = pl.adjustmentBp ?? 0;
   const floor = pl.basis !== "manual" && pl.floorAtCost ? `, jamais sous le coût${pl.floorMarginBp ? ` + ${formatRate(pl.floorMarginBp)}` : ""}` : "";
   const rule =
@@ -614,12 +624,14 @@ function PriceListBlock({
         </span>
       </div>
       {rows.length > 0 && (
+        <div className="overflow-x-auto">
         <table className="w-full text-[12.5px]">
           <thead className="text-[11px] uppercase tracking-[0.04em] text-fg-subtle">
             <tr>
               {variants.length > 0 && <th className="h-7 px-2 text-left font-medium">Variante</th>}
-              <th className="w-[110px] px-2 text-right font-medium">À partir de</th>
+              <th className="w-[110px] whitespace-nowrap px-2 text-right font-medium">{variants.length > 0 ? "Dès" : "À partir de"}</th>
               <th className="w-[150px] px-2 text-right font-medium">Prix {pl.pricesIncludeTax ? "TTC" : "HT"}</th>
+              {showCost && <th className="w-[96px] whitespace-nowrap px-2 text-right font-medium" title="Tapez un pourcentage : le prix se calcule depuis le coût de revient HT">Coût + %</th>}
               <th className="w-[110px] px-2 text-right font-medium">{pl.pricesIncludeTax ? "Soit HT" : "Soit TTC"}</th>
               <th className="w-[132px] px-2 text-left font-medium">Du</th>
               <th className="w-[132px] px-2 text-left font-medium">Au</th>
@@ -631,14 +643,19 @@ function PriceListBlock({
               <tr key={i} className="border-t border-border/70">
                 {variants.length > 0 && (
                   <td className="p-1.5 pl-2">
-                    <Select className="h-7 min-w-[140px]" value={p.variantSku ?? ""} onChange={(e) => onChange(i, { variantSku: e.target.value || null })}>
+                    <Select className="h-7 min-w-[96px]" value={p.variantSku ?? ""} onChange={(e) => onChange(i, { variantSku: e.target.value || null })}>
                       <option value="">Toutes</option>
                       {variants.map((x) => <option key={x.sku} value={x.sku}>{x.name ?? x.sku}</option>)}
                     </Select>
                   </td>
                 )}
-                <td className="p-1.5"><QtyInput className="h-7" value={p.minQty} onValue={(n) => onChange(i, { minQty: n })} suffix={unit} /></td>
-                <td className="p-1.5"><AmountInput autoFocus={p.price == null} className="h-7 font-medium" value={p.price} onValue={(n) => onChange(i, { price: n })} /></td>
+                <td className="p-1.5"><QtyInput className="h-7 min-w-[64px]" value={p.minQty} onValue={(n) => onChange(i, { minQty: n })} suffix={unit} /></td>
+                <td className="p-1.5"><AmountInput autoFocus={p.price == null} className="h-7 min-w-[86px] font-medium" value={p.price} onValue={(n) => onChange(i, { price: n })} /></td>
+                {showCost && (
+                  <td className="p-1.5">
+                    <MarkupInput price={p.price} cost={costFor(p.variantSku)} effectiveBp={effectiveBp} includesTax={pl.pricesIncludeTax} onPrice={(price) => onChange(i, { price })} />
+                  </td>
+                )}
                 <td className="p-1.5 text-right tnum text-fg-muted">
                   {p.price != null && (
                     <span
@@ -650,18 +667,26 @@ function PriceListBlock({
                     </span>
                   )}
                 </td>
-                <td className="p-1.5"><input type="date" className={cn(inputClass, "h-7")} value={p.validFrom ?? ""} onChange={(e) => onChange(i, { validFrom: e.target.value || null })} /></td>
-                <td className="p-1.5"><input type="date" className={cn(inputClass, "h-7")} value={p.validTo ?? ""} onChange={(e) => onChange(i, { validTo: e.target.value || null })} /></td>
+                <td className="p-1.5"><input type="date" className={cn(inputClass, "h-7", variants.length > 0 && "px-1.5 text-[12px]")} value={p.validFrom ?? ""} onChange={(e) => onChange(i, { validFrom: e.target.value || null })} /></td>
+                <td className="p-1.5"><input type="date" className={cn(inputClass, "h-7", variants.length > 0 && "px-1.5 text-[12px]")} value={p.validTo ?? ""} onChange={(e) => onChange(i, { validTo: e.target.value || null })} /></td>
                 <td className="p-1.5 pr-2"><Button size="icon" variant="ghost" className="size-7" onClick={() => onRemove(i)} title="Supprimer"><X size={13} /></Button></td>
               </tr>
             ))}
           </tbody>
         </table>
+        </div>
       )}
       <div className="flex items-center gap-3 px-2 py-1.5">
         <Button size="sm" variant="ghost" icon={<Plus size={13} />} onClick={onAdd}>
           {rows.length ? "Ajouter un palier / prix" : "Définir un prix"}
         </Button>
+        {showCost && rows.length > 0 && (
+          <span className="text-[12px] text-fg-subtle">
+            {cost
+              ? `${variants.length > 1 ? "Coût le plus haut" : "Coût"} : ${describeCost(cost, formatAmount)}${cost.source === "cmp" && supplierCost != null && supplierCost !== cost.cost ? ` · prix fournisseur ${formatAmount(supplierCost)} HT` : ""}`
+              : "Pour calculer le prix depuis le coût, indiquez un prix d'achat dans Fournisseurs."}
+          </span>
+        )}
         {(worst || calculatedBelowCost) && (
           <span className="ml-auto flex items-center gap-1.5 pr-1 text-[12px] text-warn">
             <TriangleAlert size={13} />
@@ -672,6 +697,36 @@ function PriceListBlock({
         )}
       </div>
     </div>
+  );
+}
+
+/**
+ * What the price adds to the cost, in %. Typing it fills in the price, and typing the price updates it.
+ * The percentage only helps to find the price: it is not saved, and a later change of cost leaves the price alone.
+ */
+function MarkupInput({ price, cost, effectiveBp, includesTax, onPrice }: { price: number | null; cost: UnitCost | null; effectiveBp: number; includesTax: boolean; onPrice: (price: number) => void }) {
+  // the percentage as typed: worked out again from the rounded price, 33,33 could come back as 33,38
+  const [typed, setTyped] = useState<{ bp: number | null; price: number | null; from: string } | null>(null);
+  const from = `${cost?.cost}/${effectiveBp}`;
+  const usable = cost != null && cost.cost > 0;
+  const value = typed && typed.price === price && typed.from === from ? typed.bp
+    : usable && price != null ? markupOnCost(price, cost.cost, effectiveBp, includesTax)
+    : null;
+  return (
+    <RateInput
+      className="h-7 min-w-[68px]"
+      suffix="%"
+      aria-label="Coût + %"
+      disabled={!usable}
+      title={usable ? `Calculé sur : ${describeCost(cost, formatAmount)}` : "Coût inconnu : indiquez un prix d'achat dans Fournisseurs"}
+      value={value}
+      onValue={(bp) => {
+        const next = bp == null || !usable ? price : priceFromCost(cost.cost, bp, effectiveBp, includesTax);
+        setTyped({ bp, price: next, from });
+        if (next != null && next !== price) onPrice(next);
+      }}
+      onBlur={() => { if (typed?.bp == null) setTyped(null); }}
+    />
   );
 }
 

@@ -1,6 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { computeDocument, computeLine, effectiveTaxBp, lossBelowCost, supplierNetCost, exactTtc, type LineInput } from "./sales";
+import { computeDocument, computeLine, effectiveTaxBp, lossBelowCost, markupOnCost, priceFromCost, supplierNetCost, exactTtc, type LineInput } from "./sales";
 import { formatAmount, htFromTtc, parseAmount, parseQty, parseRate } from "./money";
+
+describe("price from the cost", () => {
+  it("adds a percentage to the cost, HT or TTC", () => {
+    expect(priceFromCost(10_000, 3000, 1900, false)).toBe(13_000);
+    expect(priceFromCost(10_000, 3000, 1900, true)).toBe(15_470);
+    expect(priceFromCost(10_000, 3000, effectiveTaxBp(1900, true), true)).toBe(15_625); // with FODEC
+  });
+  it("reads the percentage back from a price", () => {
+    expect(markupOnCost(13_000, 10_000, 1900, false)).toBe(3000);
+    expect(markupOnCost(15_470, 10_000, 1900, true)).toBe(3000);
+    expect(markupOnCost(9_000, 10_000, 1900, false)).toBe(-1000);
+    expect(markupOnCost(9_000, 0, 1900, false)).toBeNull();
+  });
+});
 
 describe("money", () => {
   it("parses french input", () => {

@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { DropdownMenu } from "radix-ui";
-import { ArrowLeft, Ban, PencilLine, CheckCircle2, ChevronDown, Copy, GripVertical, PackageCheck, PackageOpen, Percent, Printer, Shuffle, Tag, Trash2, TriangleAlert } from "lucide-react";
+import { ArrowLeft, Ban, PencilLine, CheckCircle2, ChevronDown, Copy, GripVertical, PackageCheck, PackageOpen, Percent, Shuffle, Tag, Trash2, TriangleAlert } from "lucide-react";
 import {
   computeDocument, describeCost, DOCUMENT_FLOW, DOCUMENT_LABELS, exactTtc, formatAmount, formatQty, formatRate, lossBelowCost, STATUS_LABELS,
   type DocumentType, type UnitCost,
@@ -23,6 +23,7 @@ import { useCatalogOptions } from "@/modules/products/api";
 import { LineButtons, useLineMenu, type LineEdit } from "@/components/line-menu";
 import { LineSearch, scanArticle, type LookupItem } from "@/modules/products/line-search";
 import { Slot } from "@/modules/slots";
+import { PrintButton } from "@/components/print/view";
 import { Button, Spinner } from "@/components/ui/button";
 import { Autocomplete } from "@/components/ui/combobox";
 import { useConfirm } from "@/components/ui/dialog";
@@ -605,7 +606,7 @@ function Editor() {
         subtitle={d ? `Créé par ${d.createdByName ?? "—"} le ${formatDateTime(d.createdAt)}${d.validatedAt ? ` · validé par ${d.validatedByName} le ${formatDateTime(d.validatedAt)}` : ""}` : undefined}
         actions={
           <>
-            {id && <Button variant="ghost" icon={<Printer size={14} />} onClick={() => window.open(`/sales/${id}/print`, "_blank")} shortcut="mod+p">Imprimer</Button>}
+            {id && <PrintButton kind={`sales.${type}`} url={`/sales/${id}/print`} />}
             {id && !correcting && (
               <DropdownMenu.Root>
                 <DropdownMenu.Trigger asChild><Button variant="ghost" icon={<ChevronDown size={14} />}>Plus</Button></DropdownMenu.Trigger>

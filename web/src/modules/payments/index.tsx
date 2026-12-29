@@ -4,6 +4,7 @@ import { BalancesPage } from "./balances";
 import { PaymentNew, PaymentView } from "./payment-editor";
 import { PaymentsPage } from "./payments";
 import { PortfolioPage } from "./portfolio";
+import { paymentPrints } from "./print-data";
 import { PrintDeposit, PrintPayment, PrintStatement } from "./print";
 import { PaymentSettingsPage } from "./settings";
 import { AccountLink, CustomerExposure, DocumentListPayment, DocumentPayments, partyMenu, paymentMenu } from "./slots";
@@ -39,6 +40,7 @@ export const paymentsModule: WebModule = {
     { path: "/payments/:id", element: <PaymentView />, perm: any },
     { path: "/payments/:id/print", element: <PrintPayment />, perm: any, bare: true },
   ],
+  prints: paymentPrints,
   commands: [
     { id: "new-payment-in", label: "Nouvel encaissement", group: "Créer", icon: HandCoins, perm: "payments.customer.edit", to: "/payments/new/clients", shortcut: "c e", keywords: "règlement client paiement chèque espèces virement traite" },
     { id: "new-payment-out", label: "Nouveau règlement fournisseur", group: "Créer", icon: HandCoins, perm: "payments.supplier.edit", to: "/payments/new/fournisseurs", keywords: "décaissement paiement fournisseur retenue à la source" },

@@ -7,7 +7,7 @@ import { docPerm, TYPE_SLUGS } from "./api";
 import { CustomersPage } from "./customers";
 import { DocumentEditor } from "./document-editor";
 import { DocumentsPage } from "./documents";
-import { PrintDocument } from "./print";
+import { PrintDocument, salesPrints } from "./print";
 import { SalesSettingsPage } from "./settings";
 
 const viewCustomers = ["sales.customers.view", "sales.customers.manage"];
@@ -49,6 +49,7 @@ export const salesModule: WebModule = {
     { path: "/customers", element: <CustomersPage />, perm: viewCustomers },
     { path: "/customers/:id", element: <CustomersPage />, perm: viewCustomers },
   ],
+  prints: salesPrints,
   commands: [
     ...NAV.map<CommandDef>((n) => ({
       id: `new-${n.type}`,

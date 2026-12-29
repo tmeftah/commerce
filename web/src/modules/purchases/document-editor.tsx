@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { DropdownMenu } from "radix-ui";
-import { ArrowLeft, Ban, CheckCircle2, ChevronDown, Copy, GripVertical, PackageCheck, PackageOpen, Percent, Printer, Shuffle, Trash2 } from "lucide-react";
+import { ArrowLeft, Ban, CheckCircle2, ChevronDown, Copy, GripVertical, PackageCheck, PackageOpen, Percent, Shuffle, Trash2 } from "lucide-react";
 import {
   computeDocument, DEFAULT_FODEC_BP, DEFAULT_STAMP_MILLIMES, formatAmount, formatQty, formatRate, PURCHASE_FLOW, PURCHASE_LABELS, STATUS_LABELS, type PurchaseType,
 } from "@app/shared";
@@ -22,6 +22,7 @@ import { LineButtons, useLineMenu, type LineEdit } from "@/components/line-menu"
 import { LineSearch, scanArticle, type LookupItem } from "@/modules/products/line-search";
 import { SupplierDialog } from "@/modules/products/suppliers";
 import { Slot } from "@/modules/slots";
+import { PrintButton } from "@/components/print/view";
 import { Button, Spinner } from "@/components/ui/button";
 import { Autocomplete } from "@/components/ui/combobox";
 import { AmountInput, Checkbox, Field, Input, QtyInput, RateInput, Textarea, inputClass } from "@/components/ui/input";
@@ -319,7 +320,7 @@ function Editor() {
         subtitle={d ? `Créé par ${d.createdByName ?? "—"} le ${formatDateTime(d.createdAt)}${d.validatedAt ? ` · validé par ${d.validatedByName ?? "—"} le ${formatDateTime(d.validatedAt)}` : ""}` : undefined}
         actions={
           <>
-            {id && <Button variant="ghost" icon={<Printer size={14} />} onClick={() => window.open(`/purchases/${id}/print`, "_blank")} shortcut="mod+p">Imprimer</Button>}
+            {id && <PrintButton kind={`purchases.${type}`} url={`/purchases/${id}/print`} />}
             {id && (
               <DropdownMenu.Root>
                 <DropdownMenu.Trigger asChild><Button variant="ghost" icon={<ChevronDown size={14} />}>Plus</Button></DropdownMenu.Trigger>

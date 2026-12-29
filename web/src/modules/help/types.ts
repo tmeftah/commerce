@@ -21,7 +21,7 @@ export type TopicId = (typeof TOPICS)[number]["id"];
 
 export type DemoId = "facture" | "livraison" | "avoir" | "cheque" | "reception" | "inventaire" | "palette" | "utilisateur" | "declaration" | "import";
 export type LabId = "prix" | "parcours" | "stock" | "cmp" | "retenue" | "tva";
-export type TourId = "facture" | "encaisser" | "cheques" | "reception" | "inventaire" | "produit" | "societe";
+export type TourId = "facture" | "encaisser" | "cheques" | "reception" | "inventaire" | "produit" | "societe" | "modele";
 
 export type Block =
   | { t: "p"; x: Rich }

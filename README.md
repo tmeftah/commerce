@@ -192,6 +192,32 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
   with the name filled in and the next free code; saving selects it and the document keeps its
   lines. Suppliers work the same way on purchases. It needs the permission to manage them.
 
+### Print templates
+
+Every printed document except the tax declaration goes through a template: a sheet of cells (`shared/src/print/`).
+The engine has no DOM and is tested in `shared/src/print/print.test.ts`.
+
+- **Kinds.** `PRINT_KINDS` lists what can be printed. Each kind has fields (`fields.ts`), and the module that owns the
+  document fills them (`salesPrintData`, `print-data.ts`…). A new field needs its line in `fields.ts`, its value, and a
+  sample value in `samplePrintData`.
+- **Names are for the user**: no numbered or technical field. What a template often needs in one piece (full address,
+  total in words, TVA per rate) is a ready-made field (`readyFields`), so that the factory templates hold no formula.
+- **Rows** have a band: printed once, top or bottom of the page, table titles (repeated after a page break), or once
+  per document line. The browser measures the rows and `paginate` cuts the pages, in the preview as on paper.
+- **Cells** hold text with `{Client.Nom}`, or a formula (`=SI(Totaux.Remise>0;…)`). See `formula.ts`.
+- **Factory templates** are code (`presets.ts`) and never in the database. "Classique" prints when no template is the
+  default, or when the `printing` module is off. The database only holds the users' own templates and images.
+- **Drafts and cancelled documents** always bear a watermark: no template can hide it.
+- A template with errors or missing legal mentions can be saved: `checkTemplate` warns.
+- A module offers its documents to the editor's preview with `prints` in its `WebModule`.
+- **On screen**, pages are drawn at the size of the window by `PageStage` with a CSS transform, never `zoom`: the text
+  must break as on paper. Miniatures (`PrintThumb`) are laid out one after the other, so that a click is never held up.
+- A route with `focus: true` puts the menu away and gives the whole window to the screen (the template editor).
+- **Versions.** A save that changes the sheet keeps the one it replaces (`print_template_versions`, `LIMITS.versions` = 3 at
+  most). Taking one back is done in the editor, as an unsaved change: there is no restore in the API. Versions don't
+  hold images back; one deleted since leaves an empty cell.
+- One permission: `printing.templates.manage`. Everyone who prints can choose among the templates.
+
 ### Accounts and rights
 
 - **Nobody gives more than they have.** Someone who manages users or roles can only hand out the
@@ -239,6 +265,8 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
   - on the product sheet, each price below cost shows a warning, and so does the block when the
     price its list computes falls below cost. Until the product is saved, the supplier price is
     the one typed in the form.
+  - next to each price typed on the product sheet, « Coût + % » fills in the price from the cost, and shows what a
+    typed price adds to it (`priceFromCost`, `markupOnCost`). The percentage is not saved: the price stays fixed.
   - on sales documents, a line whose net HT (after discount) is below quantity × cost is flagged,
     and the totals show how many lines are below cost and the estimated loss. Credit notes are
     not checked.
