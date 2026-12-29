@@ -192,6 +192,26 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
   with the name filled in and the next free code; saving selects it and the document keeps its
   lines. Suppliers work the same way on purchases. It needs the permission to manage them.
 
+### Print templates
+
+Every printed document except the tax declaration goes through a template: a sheet of cells (`shared/src/print/`).
+The engine has no DOM and is tested in `shared/src/print/print.test.ts`.
+
+- **Kinds.** `PRINT_KINDS` lists what can be printed. Each kind has fields (`fields.ts`), and the module that owns the
+  document fills them (`salesPrintData`, `print-data.ts`…). A new field needs its line in `fields.ts`, its value, and a
+  sample value in `samplePrintData`.
+- **Names are for the user**: no numbered or technical field. What a template often needs in one piece (full address,
+  total in words, TVA per rate) is a ready-made field (`readyFields`), so that the factory templates hold no formula.
+- **Rows** have a band: printed once, top or bottom of the page, table titles (repeated after a page break), or once
+  per document line. The browser measures the rows and `paginate` cuts the pages, in the preview as on paper.
+- **Cells** hold text with `{Client.Nom}`, or a formula (`=SI(Totaux.Remise>0;…)`). See `formula.ts`.
+- **Factory templates** are code (`presets.ts`) and never in the database. "Classique" prints when no template is the
+  default, or when the `printing` module is off. The database only holds the users' own templates and images.
+- **Drafts and cancelled documents** always bear a watermark: no template can hide it.
+- A template with errors or missing legal mentions can be saved: `checkTemplate` warns.
+- A module offers its documents to the editor's preview with `prints` in its `WebModule`.
+- One permission: `printing.templates.manage`. Everyone who prints can choose among the templates.
+
 ### Accounts and rights
 
 - **Nobody gives more than they have.** Someone who manages users or roles can only hand out the

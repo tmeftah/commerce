@@ -8,9 +8,12 @@ export const CHANGELOG: Release[] = [
   {
     version: "0.9.0",
     date: "2026-12-29",
-    title: "Filtres, tri, totaux et colonnes",
-    summary: "Les listes se filtrent en quelques mots, se trient d'un clic, additionnent leurs montants, et chacun choisit ses colonnes.",
+    title: "Modèles d'impression, filtres, tri et totaux",
+    summary: "Vos documents s'impriment avec votre mise en page. Les listes se filtrent en quelques mots, se trient d'un clic, additionnent leurs montants, et chacun choisit ses colonnes.",
     changes: [
+      { kind: "new", topic: "core", text: "**Modèles d'impression** : préparez vos devis, factures, bons et reçus dans une feuille comme sous Excel, avec logo, couleurs, champs et formules. La page imprimée se met à jour à côté pendant que vous tapez. Dans Paramètres → Modèles d'impression. Vous pouvez y coller votre facture Excel.", article: "modeles-impression" },
+      { kind: "new", topic: "core", text: "**Plusieurs modèles par document** : l'un sert par défaut, les autres se choisissent à côté de {{Imprimer}}. En A4, A5 ou ticket, avec original et duplicata.", article: "modeles-impression" },
+      { kind: "better", topic: "core", text: "**Documents sur plusieurs pages** : les titres du tableau se répètent, les pages sont numérotées, et un brouillon ou un document annulé le dit en travers de la page." },
       { kind: "new", topic: "start", text: "**Filtres par étiquettes** : tapez « ce mois », « après le 28/12 », « du 1/12 au 15/12 », « échu », « > 1000 » ou un nom dans la recherche des ventes, achats, règlements, effets et soldes, puis [[enter]]. Aussi par clic droit sur une ligne. Un double-clic sur une étiquette change sa valeur.", article: "filtrer-une-liste" },
       { kind: "new", topic: "start", text: "**Vos filtres enregistrés** : gardez un filtre sous un nom et retrouvez-le dans {{Mes filtres}}. L'étoile l'applique à chaque ouverture de la liste.", article: "filtrer-une-liste" },
       { kind: "new", topic: "start", text: "**Totaux** sous chaque colonne de montants, pour toutes les pages de la liste : HT et TTC, soldes par ancienneté, retenues, effets, facturé par client…", article: "listes-colonnes-totaux" },

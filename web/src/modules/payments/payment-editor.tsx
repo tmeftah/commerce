@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Ban, Landmark, Link2, Printer, RotateCcw, ShieldCheck, XCircle } from "lucide-react";
+import { ArrowLeft, Ban, Landmark, Link2, RotateCcw, ShieldCheck, XCircle } from "lucide-react";
 import {
   BP, formatAmount, formatRate, INSTRUMENT_METHODS, NORMAL_DIRECTION, PAYMENT_LABELS, PAYMENT_METHOD_LABELS, PAYMENT_METHODS, NO_WITHHOLDING, offeredRates, operationOf, roundHalfUp, tejOperation, tejOperationsAt, withholdingBase,
   type PartyKind, type PaymentDirection, type PaymentMethod,
@@ -15,12 +15,14 @@ import { useNavSection } from "@/lib/nav-section";
 import { Slot } from "@/modules/slots";
 import { cn, formatDate, formatDateTime, todayISO } from "@/lib/utils";
 import { LoadError, loadFailed } from "@/components/load-error";
+import { PrintButton } from "@/components/print/view";
 import { Button, Spinner } from "@/components/ui/button";
 import { Dialog, useConfirm } from "@/components/ui/dialog";
 import { AmountInput, Checkbox, Field, Input, Select, Textarea, inputClass } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
 import { Card, Badge, DescList, EmptyState, PageHeader } from "@/components/ui/misc";
 import { DOC_MODULE, invalidateMoney, KIND_SLUGS, kindFromSlug, payPerm, usePaymentSettings, viewPerms, type OpenDocument, type Payment } from "./api";
+import { receiptKind } from "./print-data";
 import { AllocationTable, autoAllocate, InstrumentBadge, mapAllocErrors, MethodText, PartyPicker } from "./components";
 import { paymentRights, usePaymentActions } from "./payment-actions";
 
@@ -416,9 +418,7 @@ export function PaymentView() {
         subtitle={`Saisi par ${p.createdByName ?? "—"} le ${formatDateTime(p.createdAt)}`}
         actions={
           <>
-            <Button variant="ghost" icon={<Printer size={14} />} onClick={() => window.open(`/payments/${id}/print`, "_blank")} shortcut="mod+p">
-              {may.print}
-            </Button>
+            <PrintButton kind={receiptKind(p)} url={`/payments/${id}/print`} label={may.print} />
             {may.cancel && !may.atBank && <Button variant="ghost" icon={<Ban size={14} />} onClick={() => void actions.cancel(p)}>Annuler</Button>}
             {may.deposit && <Button icon={<Landmark size={14} />} onClick={() => actions.deposit([p])}>Remettre en banque</Button>}
             {may.paid && <Button icon={<ShieldCheck size={14} />} loading={actions.busy} onClick={() => actions.paid([p])}>{may.paid}</Button>}

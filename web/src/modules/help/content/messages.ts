@@ -5,6 +5,14 @@ import type { MessageHelp } from "../types";
  * handbook.test.ts fails when a refusal of the API is explained by none of these.
  */
 export const MESSAGES: MessageHelp[] = [
+  {
+    id: "image-utilisee",
+    title: "Cette image est utilisée par le modèle « Facture — Avec logo » : retirez-la d'abord.",
+    match: /image est utilisée par le modèle/i,
+    why: "Sans elle, ce modèle s'imprimerait avec un trou.",
+    fix: ["Ouvrez le modèle cité dans Paramètres → Modèles d'impression.", "Effacez la cellule de l'image, enregistrez, puis supprimez l'image."],
+    article: "modeles-impression",
+  },
   /* ─────────── sales and purchases ─────────── */
   {
     id: "stock-insuffisant",

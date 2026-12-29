@@ -167,3 +167,50 @@
   .help-spot { animation: none; box-shadow: 0 0 0 3px var(--promo); }
   .help-shake, .help-ripple { animation: none; }
 }
+
+/* ─────────── printed documents: pages cut by components/print/pages.tsx ─────────── */
+.print-page {
+  position: relative;
+  box-sizing: border-box;
+  margin: 0 auto 24px;
+  background: white;
+  color: black;
+  box-shadow: var(--shadow-pop);
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+.print-thumb .print-page {
+  margin: 0;
+  box-shadow: none;
+}
+.print-watermark {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  pointer-events: none;
+}
+.print-watermark span {
+  transform: rotate(-32deg);
+  font-family: Arial, sans-serif;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: rgb(0 0 0 / 0.09);
+}
+@media print {
+  .print-page {
+    margin: 0;
+    box-shadow: none;
+    break-after: page;
+  }
+  .print-page:last-child {
+    break-after: auto;
+  }
+}
+/* the lines of the sheet in the editor: seen on screen only, under the real borders */
+.print-grid td {
+  outline: 1px solid rgb(0 0 0 / 0.07);
+  outline-offset: -0.5px;
+}

@@ -119,6 +119,6 @@ export const shortcutLabel = (combo: string) =>
     .map((part) =>
       part
         .split("+")
-        .map((k) => ({ mod: isMac ? "⌘" : "Ctrl", shift: "⇧", alt: isMac ? "⌥" : "Alt", enter: "↵", escape: "Esc", backspace: "⌫", arrowup: "↑", arrowdown: "↓", arrowleft: "←", arrowright: "→", pagedown: "PgDn", pageup: "PgUp", space: "Espace", home: "Début", end: "Fin" })[k.toLowerCase()] ?? k.toUpperCase())
+        .map((k) => ({ mod: isMac ? "⌘" : "Ctrl", shift: "⇧", alt: isMac ? "⌥" : "Alt", enter: "↵", escape: "Esc", backspace: "⌫", arrowup: "↑", arrowdown: "↓", arrowleft: "←", arrowright: "→", pagedown: "PgDn", pageup: "PgUp", space: "Espace", home: "Début", end: "Fin", delete: "Suppr" })[k.toLowerCase()] ?? k.toUpperCase())
         .join(isMac ? "" : "+"),
     );

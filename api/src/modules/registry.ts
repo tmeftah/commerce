@@ -6,6 +6,7 @@ import { stockModule } from "./stock/module";
 import { purchasesModule } from "./purchases/module";
 import { paymentsModule } from "./payments/module";
 import { accountingModule } from "./accounting/module";
+import { printingModule } from "./printing/module";
 import { setEnabledModules } from "./state";
 import type { ApiModule } from "./types";
 
@@ -15,7 +16,7 @@ import type { ApiModule } from "./types";
  *  2. export its schema from src/db/schema.ts and run `make db-generate`
  *  3. add it here (and to web/src/modules/registry.ts)
  */
-export const ALL_MODULES: ApiModule[] = [coreModule, productsModule, salesModule, stockModule, purchasesModule, paymentsModule, accountingModule];
+export const ALL_MODULES: ApiModule[] = [coreModule, productsModule, salesModule, stockModule, purchasesModule, paymentsModule, accountingModule, printingModule];
 
 export function resolveModules(): ApiModule[] {
   const wanted = config.modules.includes("all") ? ALL_MODULES.map((m) => m.id) : ["core", ...config.modules];

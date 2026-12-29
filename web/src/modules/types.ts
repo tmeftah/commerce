@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import type { PartyKind } from "@app/shared";
 import type { MenuDocument } from "@/components/document-menu";
 import type { MenuParty } from "@/components/party-menu";
+import type { PrintSource } from "@/components/print/templates";
 import type { DocModule } from "@/lib/document-actions";
 import type { SlotComponents } from "./slots";
 
@@ -76,6 +77,8 @@ export interface WebModule {
   commands?: CommandDef[];
   /** UI contributed to other modules' screens (see slots.tsx). */
   slots?: SlotComponents;
+  /** Documents this module prints, to try the print templates on. */
+  prints?: PrintSource[];
   documentMenu?: (x: { module: DocModule; doc: MenuDocument; can: Can }) => DocumentMenuEntry[];
   partyMenu?: (x: { kind: PartyKind; party: MenuParty; can: Can }) => DocumentMenuEntry[];
   articleMenu?: (x: { article: MenuArticle; can: Can }) => ModuleMenuEntry[];

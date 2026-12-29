@@ -75,5 +75,16 @@ export const TOURS: Tour[] = [
       { say: "Et enfin les dépôts, et ce qui se passe quand le stock manque.", target: { nav: "/stock/settings" }, until: /^\/stock\/settings/ },
     ],
   },
+  {
+    id: "modele", title: "Votre premier modèle d'impression", right: "printing.templates.manage",
+    steps: [
+      { say: "Ouvrez les modèles d'impression.", target: { nav: "/printing" }, until: /^\/printing/ },
+      { say: "Créez un modèle pour le document de votre choix, et prenez un point de départ.", target: { button: "Nouveau modèle" }, until: /^\/printing\/.+/ },
+      { say: "Voici la feuille. Cliquez sur une cellule et tapez : comme dans Excel.", target: { css: "[data-print-grid]" } },
+      { say: "Les informations de vos documents sont ici. Un clic les met dans la cellule choisie.", target: { button: "Champs" } },
+      { say: "Regardez le résultat sur la page.", target: { button: "Aperçu" } },
+      { say: "Enregistrez quand il vous plaît. Tant que vous ne le choisissez pas par défaut, rien ne change à l'impression.", target: { button: "Enregistrer" } },
+    ],
+  },
 ];
 export const tour = (id: string) => TOURS.find((t) => t.id === id);

@@ -6,7 +6,7 @@ import type { CommandDef, DocumentMenuEntry, NavItem, WebModule } from "../types
 import { PURCHASE_SLUGS, purchasePerm } from "./api";
 import { PurchaseEditor } from "./document-editor";
 import { PurchasesPage } from "./documents";
-import { PrintPurchase } from "./print";
+import { PrintPurchase, purchasePrints } from "./print";
 import { PurchaseSettingsPage } from "./settings";
 import { ReplenishButton } from "./slots";
 
@@ -30,6 +30,7 @@ export const purchasesModule: WebModule = {
   // short labels in the sidebar's "Achats" section; full names in the command palette
   nav: NAV.map((n) => ({ to: `/purchases/t/${PURCHASE_SLUGS[n.type]}`, label: n.navLabel, paletteLabel: PURCHASE_LABELS[n.type].many, icon: n.icon, shortcut: `g ${n.key}`, perm: purchasePerm(n.type, "view") })),
   settings: [{ to: "/purchases/settings", label: "Achats", icon: ShoppingCart, perm: "purchases.settings.manage" }],
+  prints: purchasePrints,
   routes: [
     { path: "/purchases/t/:type", element: <PurchasesPage /> },
     { path: "/purchases/new/:type", element: <PurchaseEditor /> },

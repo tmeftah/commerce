@@ -10,7 +10,7 @@ const DEFAULT_ROLES: { name: string; description: string; permissions: string[] 
   {
     name: "Gérant",
     description: "Accès complet aux modules métier (hors administration des utilisateurs).",
-    permissions: ["products.*", "sales.*", "stock.*", "purchases.*", "payments.*", "accounting.*", "core.radar.view", "core.radar.manage", "core.settings.manage", "core.audit.view"],
+    permissions: ["products.*", "sales.*", "stock.*", "purchases.*", "payments.*", "accounting.*", "printing.*", "core.radar.view", "core.radar.manage", "core.settings.manage", "core.audit.view"],
   },
   {
     name: "Commercial",
