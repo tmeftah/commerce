@@ -168,6 +168,12 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
 - **Unsaved work.** Leaving a changed form (menu, `Ctrl K`, `g` shortcuts, closing the tab) asks first.
   When the session expires, a dialog asks for the password and the form keeps what was typed.
 
+- **Totals of lists.** The last row adds up the amounts of the whole selection, not of the page: the API sends them as
+  `sums`, by column key (`paged(…, sums)`); a table that holds all its rows gives its columns a `sum` instead. Cancelled
+  documents and payments are left out. Unit prices, rates, mixed-unit quantities and the TVA credit have no total.
+- **Columns per user.** A list with a `tableId` lets each user hide and move its columns (*Colonnes* at the end of the
+  headers, or dragging a header). Saved in `user_table_layouts`, sent with `/auth/me`. Renaming a `tableId` or a column
+  key loses what users chose. Exports always hold every column.
 - **Moving between screens.** A document, its client or supplier, their invoices and their statement
   link to each other. Coming back to a list finds its search, page and row again.
 - **New client from a document.** When the search finds nobody, « Créer le client » opens the card

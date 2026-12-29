@@ -21,7 +21,34 @@ export const START: Article[] = [
       { t: "p", x: "Tous les documents suivent la même règle. Un **brouillon** se modifie et se supprime librement : il ne touche ni au stock, ni aux soldes. En cliquant sur {{Valider}}, il reçoit son numéro définitif et produit ses effets. Ensuite, on ne le modifie plus : on l'annule, ou on fait un avoir." },
       { t: "tip", x: "Clic droit sur une ligne de liste : toutes les actions possibles sont là, sans ouvrir le document." },
     ],
-    related: ["raccourcis", "vendre-au-comptoir", "obtenir-de-l-aide"],
+    related: ["listes-colonnes-totaux", "raccourcis", "vendre-au-comptoir", "obtenir-de-l-aide"],
+  },
+  {
+    id: "listes-colonnes-totaux",
+    topic: "start",
+    title: "Lire et arranger les listes",
+    summary: "La dernière ligne d'une liste additionne ses montants. {{Colonnes}}, au bout des titres, choisit ce que vous voyez et dans quel ordre.",
+    keywords: "colonne masquer cacher afficher déplacer ordre position total somme addition tableau personnaliser",
+    blocks: [
+      { t: "h", x: "Les totaux" },
+      { t: "p", x: "Sous les colonnes de montants, la ligne **Total** additionne tout ce que la recherche et les filtres retiennent, même quand la liste a plusieurs pages. Dans les ventes, les achats et les règlements, elle laisse de côté les lignes annulées. Les brouillons comptent : pour les écarter, choisissez l'onglet {{Validés}}." },
+      { t: "h", x: "Les colonnes" },
+      { t: "steps", items: [
+        "Cliquez sur la petite icône {{Colonnes}}, à droite des titres de la liste.",
+        "Décochez une colonne pour la masquer, cochez-la pour la revoir.",
+        "Pour la déplacer, faites-la glisser par la poignée à droite de son nom. Au clavier : [[arrowup]] et [[arrowdown]] sur la poignée. Dans la liste, un titre se glisse aussi à la souris.",
+        "{{Rétablir les colonnes d'origine}} remet la liste comme au départ.",
+      ] },
+      { t: "list", items: [
+        "Le réglage est **pour vous seul**, et vous suit sur tous les ordinateurs. Vos collègues gardent leurs colonnes.",
+        "Chaque liste a le sien : les devis et les factures se règlent à part.",
+        "Masquer une colonne masque aussi son total. La recherche et les fichiers exportés ne changent pas.",
+      ] },
+      { t: "faq", items: [
+        { q: "Pourquoi n'y a-t-il pas de total sous certaines colonnes ?", a: "Parce qu'il serait faux : on n'additionne pas des prix unitaires, des taux, ni des quantités en unités différentes. Le crédit de TVA non plus : celui d'un mois est déjà repris dans le suivant." },
+      ] },
+    ],
+    related: ["premiers-pas", "raccourcis"],
   },
   {
     id: "obtenir-de-l-aide",

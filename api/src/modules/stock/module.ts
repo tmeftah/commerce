@@ -112,7 +112,7 @@ const levelsRoutes = new Hono<AppEnv>()
         ...(costs ? { unitCost: r.unitCost, value: r.unitCost != null ? Math.round((Math.max(0, r.onHand) * r.unitCost) / 1000) : null } : {}),
       };
     });
-    return c.json({ ...paged(items, agg.n, p), low: agg.low, ...(costs ? { value: Math.round(agg.value) } : {}) });
+    return c.json({ ...paged(items, agg.n, p, costs ? { value: Math.round(agg.value) } : undefined), low: agg.low });
   })
   .put("/min", requirePerm(SK.adjust), async (c) => {
     const input = await body(c, minQtyInput);

@@ -116,12 +116,16 @@ const documentsRoutes = new Hono<AppEnv>()
       .offset(p.offset)
       .all();
     const agg = db
-      .select({ n: count(), sum: sql<number>`coalesce(sum(case when ${purchaseDocuments.status} <> 'cancelled' then ${purchaseDocuments.total} else 0 end), 0)` })
+      .select({
+        n: count(),
+        net: sql<number>`coalesce(sum(case when ${purchaseDocuments.status} <> 'cancelled' then ${purchaseDocuments.net} end), 0)`,
+        total: sql<number>`coalesce(sum(case when ${purchaseDocuments.status} <> 'cancelled' then ${purchaseDocuments.total} end), 0)`,
+      })
       .from(purchaseDocuments)
       .innerJoin(suppliers, eq(suppliers.id, purchaseDocuments.supplierId))
       .where(where)
       .get()!;
-    return c.json({ ...paged(enrichRows(items, runHook("purchases.documents.list", items)), agg.n, p), sum: agg.sum });
+    return c.json(paged(enrichRows(items, runHook("purchases.documents.list", items)), agg.n, p, { net: agg.net, total: agg.total }));
   })
   .get("/:id", (c) => {
     const doc = loadPurchase(idParam(c));

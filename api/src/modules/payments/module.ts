@@ -110,7 +110,7 @@ function listWithholdings(kind: PartyKind, qs: Record<string, string | undefined
   const years = db.select({ y: WITHHOLDING_GROUPS.year }).from(payments).where(active).groupBy(WITHHOLDING_GROUPS.year).orderBy(desc(WITHHOLDING_GROUPS.year)).all().map((r) => r.y);
   const t = kind === "customer" ? customers : suppliers;
   const selected = partyId ? db.select({ id: t.id, name: t.name }).from(t).where(eq(t.id, partyId)).get() ?? null : null;
-  const common = { groupBy, totals, years, party: selected };
+  const common = { groupBy, totals, sums: { ...(groupBy ? { count: totals.count } : {}), base: totals.base, withholding: totals.withholding, net: totals.net }, years, party: selected };
 
   if (groupBy) {
     const key = WITHHOLDING_GROUPS[groupBy];
@@ -163,7 +163,7 @@ const paymentRoutes = new Hono<AppEnv>()
       .leftJoin(suppliers, eq(suppliers.id, payments.supplierId))
       .where(where)
       .get()!;
-    return c.json({ ...paged(items, agg.n, p), sum: agg.sum });
+    return c.json(paged(items, agg.n, p, { amount: agg.sum }));
   })
   .get("/:id", (c) => {
     const p = loadPayment(idParam(c));
@@ -333,7 +333,7 @@ export const paymentsModule: ApiModule = {
           },
           { balance: 0, pending: 0, overdue: 0, aging: { current: 0, d30: 0, d60: 0, d90: 0, older: 0 } },
         );
-        return c.json({ items: rows, total: rows.length, totals });
+        return c.json({ items: rows, total: rows.length, totals, sums: { ...totals.aging, pending: totals.pending, balance: totals.balance } });
       })
       .get("/withholdings/:kind", (c) => {
         const kind = kindParam(c.req.param("kind"));
@@ -366,6 +366,7 @@ export const paymentsModule: ApiModule = {
       .get("/deposits", (c) => {
         assertKind(c.get("user"), "customer", "view");
         const p = pageQuery(c);
+        const where = p.q ? or(like(paymentDeposits.number, `%${p.q.toUpperCase()}%`), like(paymentDeposits.bank, `%${p.q}%`)) : undefined;
         const items = db
           .select({
             id: paymentDeposits.id, number: paymentDeposits.number, date: paymentDeposits.date, bank: paymentDeposits.bank,
@@ -375,13 +376,20 @@ export const paymentsModule: ApiModule = {
             pending: sql<number>`(select count(*) from payments p where p.deposit_id = payment_deposits.id and p.instrument_status = 'deposited')`,
           })
           .from(paymentDeposits)
-          .where(p.q ? or(like(paymentDeposits.number, `%${p.q.toUpperCase()}%`), like(paymentDeposits.bank, `%${p.q}%`)) : undefined)
+          .where(where)
           .orderBy(desc(paymentDeposits.date), desc(paymentDeposits.id))
           .limit(p.pageSize)
           .offset(p.offset)
           .all();
-        const n = db.select({ n: count() }).from(paymentDeposits).get()!.n;
-        return c.json(paged(items, n, p));
+        const n = db.select({ n: count() }).from(paymentDeposits).where(where).get()!.n;
+        const sums = db
+          .select({
+            count: count(),
+            pending: sql<number>`coalesce(sum(${payments.instrumentStatus} = 'deposited'), 0)`,
+            total: sql<number>`coalesce(sum(${payments.amount}), 0)`,
+          })
+          .from(payments).innerJoin(paymentDeposits, eq(paymentDeposits.id, payments.depositId)).where(where).get()!;
+        return c.json(paged(items, n, p, sums));
       })
       .get("/deposits/:id", (c) => {
         assertKind(c.get("user"), "customer", "view");

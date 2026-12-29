@@ -8,7 +8,7 @@ import { ListPage, useServerList } from "@/components/list-page";
 import { Badge, EmptyState, Tabs } from "@/components/ui/misc";
 import { KIND_SLUGS, kindFromSlug, viewPerms, type BalanceRow } from "./api";
 
-type Totals = { balance: number; pending: number; overdue: number; aging: Record<string, number> };
+type Totals = { overdue: number };
 
 const Amount = ({ v, strong, danger }: { v: number; strong?: boolean; danger?: boolean }) =>
   v ? <span className={cn("tnum", strong && "font-medium", danger && "text-danger", v < 0 && "text-fg-muted")}>{formatAmount(v)}</span> : <span className="text-fg-subtle">—</span>;
@@ -32,6 +32,7 @@ export function BalancesPage() {
   return (
     <ListPage
       key={kind}
+      tableId={`payments.balances.${kind}`}
       title={customer ? "Soldes clients" : "Soldes fournisseurs"}
       subtitle={customer ? "Ce que les clients nous doivent, effets en cours et retards" : "Ce que nous devons aux fournisseurs et nos retards"}
       list={list}
@@ -56,9 +57,7 @@ export function BalancesPage() {
         totals && list.rows.length > 0 && (
           <div className="flex h-10 items-center gap-6 border-t border-border bg-panel px-6 text-[12px] text-fg-muted">
             <span className="mr-auto text-fg-subtle">Entrée : relevé de compte</span>
-            {customer && <span>Effets en cours : <span className="tnum text-fg">{formatAmount(totals.pending)}</span></span>}
-            <span>Échu : <span className={cn("tnum", totals.overdue > 0 && "text-danger")}>{formatAmount(totals.overdue)}</span></span>
-            <span>Solde total : <span className="tnum font-semibold text-fg">{formatAmount(totals.balance)}</span></span>
+            <span>Total échu : <span className={cn("tnum", totals.overdue > 0 && "text-danger")}>{formatAmount(totals.overdue)}</span></span>
           </div>
         )
       }

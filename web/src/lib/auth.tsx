@@ -2,12 +2,15 @@ import { EXPLICIT_PERMISSIONS } from "@app/shared";
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, setUnauthorizedHandler } from "./api";
+import type { TableLayout } from "./columns";
 
 export interface Me {
   user: { id: number; username: string; name: string; isSuperadmin: boolean; mustChangePassword: boolean };
   permissions: string[];
   modules: { id: string; name: string }[];
   company: Record<string, string>;
+  /** Lists whose columns this user arranged. */
+  tableLayouts: Record<string, TableLayout>;
 }
 
 interface AuthCtx {

@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState, type MouseEvent as RowMouseEvent, type ReactNode } from "react";
 import { Ellipsis } from "lucide-react";
+import { formatAmount } from "@app/shared";
+import { arrange, moveColumn } from "@/lib/columns";
+import { useTableLayout } from "@/lib/table-layout";
 import { cn } from "@/lib/utils";
 import { useHotkey } from "@/lib/hotkeys";
 import { openAppMenu, wantsTextMenu } from "./app-menu";
+import { ColumnsMenu } from "./columns-menu";
 import { RowHotkeys, RowMenu, type RowMenuDef } from "./row-menu";
 import { Spinner } from "./ui/button";
 
@@ -13,11 +17,20 @@ export interface Column<T> {
   className?: string;
   align?: "left" | "right" | "center";
   width?: string;
+  /** Name in the columns menu, when the header is not a text. */
+  label?: string;
+  /** Value added up in the totals row, when the table holds all its rows. Else see `sums`. */
+  sum?: (row: T) => number;
+  /** How the total reads. Default: an amount. */
+  formatSum?: (total: number) => ReactNode;
 }
+
+const totalCell = "h-9 whitespace-nowrap border-y border-border bg-subtle";
 
 /**
  * Keyboard-first table: ↑/↓ or j/k move the cursor, Enter opens, Home/End jump.
  * The active row is kept in view and highlighted. `menu`: right-click, ⋯, or Shift+F10 on the active row.
+ * `tableId`: each user may hide and move its columns; the name must not change afterwards.
  */
 export function DataTable<T>({
   rows,
@@ -34,6 +47,9 @@ export function DataTable<T>({
   selected,
   onToggleSelect,
   menu,
+  tableId,
+  sums,
+  totalLabel = "Total",
 }: {
   rows: T[];
   columns: Column<T>[];
@@ -50,6 +66,10 @@ export function DataTable<T>({
   selected?: Set<string | number>;
   onToggleSelect?: (row: T) => void;
   menu?: (row: T) => RowMenuDef;
+  tableId?: string;
+  /** Totals by column key, from the server: the rows here are only one page. */
+  sums?: Record<string, number>;
+  totalLabel?: string;
 }) {
   const [activeState, setActiveState] = useState(0);
   const active = activeProp ?? activeState;
@@ -102,6 +122,17 @@ export function DataTable<T>({
   };
   useHotkey(["contextmenu", "shift+f10"], () => openMenu(active), { enabled: enabled && !!menu });
 
+  /* ─────────── columns ─────────── */
+
+  const { layout, setLayout } = useTableLayout(tableId);
+  const { all, shown } = arrange(columns, layout);
+  /** Header being dragged, and where it would land. */
+  const [drag, setDrag] = useState<{ key: string; over?: string; after?: boolean } | null>(null);
+  const drop = () => {
+    if (drag?.over && drag.over !== drag.key) setLayout(moveColumn(all.map((c) => c.key), layout, drag.key, drag.over, !!drag.after));
+    setDrag(null);
+  };
+
   const cols: Column<T>[] = onToggleSelect
     ? [
         {
@@ -119,9 +150,14 @@ export function DataTable<T>({
             />
           ),
         },
-        ...columns,
+        ...shown,
       ]
-    : columns;
+    : shown;
+
+  const totalOf = (c: Column<T>) => sums?.[c.key] ?? (c.sum && rows.reduce((s, r) => s + c.sum!(r), 0));
+  const totals = rows.length ? cols.map(totalOf) : [];
+  /** Columns before the first total: they hold the label. */
+  const lead = totals.findIndex((t) => t !== undefined);
 
   const lines = (
     <tbody ref={body}>
@@ -139,7 +175,7 @@ export function DataTable<T>({
             onOpen?.(row);
           }}
           data-selected={selected?.has(rowKey(row)) || undefined}
-          className={cn("group cursor-default data-[selected]:bg-subtle", onOpen && "cursor-pointer", rowClassName?.(row))}
+          className={cn("group cursor-default scroll-mt-8 data-[selected]:bg-subtle", lead >= 0 && "scroll-mb-9", onOpen && "cursor-pointer", rowClassName?.(row))}
         >
           {cols.map((c, ci) => (
             <td
@@ -181,6 +217,18 @@ export function DataTable<T>({
   return (
     <div className="relative">
       {menu && enabled && rows[active] && <RowHotkeys menu={menu(rows[active])} />}
+      {tableId && all.length > 1 && (
+        // over the margin of the headers, above the ⋯ of the rows; not inside a header, which may move while the menu is open
+        <div className="sticky top-0 z-20 h-0">
+          <ColumnsMenu
+            className="absolute right-0.5 top-1.5 bg-bg"
+            columns={all.map((c) => ({ key: c.key, label: c.label ?? (typeof c.header === "string" && c.header ? c.header : c.key) }))}
+            shown={new Set(shown.map((c) => c.key))}
+            layout={layout}
+            onChange={setLayout}
+          />
+        </div>
+      )}
       <table className="w-full border-separate border-spacing-0 text-[12.5px]">
         <thead className="sticky top-0 z-10">
           <tr>
@@ -188,10 +236,30 @@ export function DataTable<T>({
               <th
                 key={c.key}
                 style={{ width: c.width }}
+                draggable={(!!tableId && c.key !== "__sel" && all.length > 1) || undefined}
+                onDragStart={(e) => {
+                  e.dataTransfer.effectAllowed = "move";
+                  e.dataTransfer.setData("text/plain", c.key); // Firefox starts no drag without data
+                  setDrag({ key: c.key });
+                }}
+                onDragOver={(e) => {
+                  if (!drag || c.key === "__sel") return;
+                  e.preventDefault();
+                  const r = e.currentTarget.getBoundingClientRect();
+                  const after = e.clientX > r.left + r.width / 2;
+                  if (drag.over !== c.key || drag.after !== after) setDrag({ ...drag, over: c.key, after });
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  drop();
+                }}
+                onDragEnd={() => setDrag(null)}
                 className={cn(
                   "h-8 whitespace-nowrap border-b border-border bg-bg/95 px-3 text-left text-[11px] font-medium uppercase tracking-[0.04em] text-fg-subtle backdrop-blur first:pl-6 last:pr-6",
                   c.align === "right" && "text-right",
                   c.align === "center" && "text-center",
+                  drag?.key === c.key && "opacity-50",
+                  drag?.over === c.key && drag.key !== c.key && (drag.after ? "shadow-[inset_-2px_0_0_var(--fg)]" : "shadow-[inset_2px_0_0_var(--fg)]"),
                 )}
               >
                 {c.header}
@@ -200,6 +268,19 @@ export function DataTable<T>({
           </tr>
         </thead>
         {menu ? <RowMenu menu={menuRow && menu(menuRow)}>{lines}</RowMenu> : lines}
+        {lead >= 0 && (
+          <tfoot className="sticky bottom-0 z-10">
+            <tr>
+              {lead > 0 && <td colSpan={lead} className={cn(totalCell, "pl-6 text-fg-muted")}>{totalLabel}</td>}
+              {cols.map((c, ci) => ci >= lead && (
+                <td key={c.key} data-total={c.key} className={cn(totalCell, "px-3 text-right font-semibold tnum first:pl-6 last:pr-6")}>
+                  {ci === 0 && <span className="mr-2 font-normal text-fg-muted">{totalLabel}</span>}
+                  {totals[ci] !== undefined && (c.formatSum ?? formatAmount)(totals[ci])}
+                </td>
+              ))}
+            </tr>
+          </tfoot>
+        )}
       </table>
       {loading && !rows.length && (
         <div className="flex items-center justify-center py-16 text-fg-subtle">

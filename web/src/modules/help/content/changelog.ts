@@ -6,6 +6,17 @@ import type { Release } from "../types";
  */
 export const CHANGELOG: Release[] = [
   {
+    version: "0.9.0",
+    date: "2026-12-29",
+    title: "Totaux et colonnes",
+    summary: "Les listes additionnent leurs montants, et chacun choisit ses colonnes.",
+    changes: [
+      { kind: "new", topic: "start", text: "**Totaux** sous chaque colonne de montants, pour toutes les pages de la liste : HT et TTC, soldes par ancienneté, retenues, effets, facturé par client…", article: "listes-colonnes-totaux" },
+      { kind: "new", topic: "start", text: "**Colonnes à votre goût** : masquez-les ou déplacez-les avec {{Colonnes}}, à droite des titres. Le réglage est pour vous seul.", article: "listes-colonnes-totaux" },
+      { kind: "fixed", topic: "payments", text: "Le nombre de bordereaux affiché tient compte de la recherche." },
+    ],
+  },
+  {
     version: "0.8.0",
     date: "2026-12-28",
     title: "Manuel intégré",

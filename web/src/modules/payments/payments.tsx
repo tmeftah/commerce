@@ -41,6 +41,8 @@ export function PaymentsPage() {
     <>
     <ListPage
       key={kind}
+      tableId={`payments.${kind}`}
+      totalNote="hors annulés"
       menu={menu}
       title={kind === "customer" ? "Encaissements" : "Décaissements"}
       subtitle={partyId ? <>{kind === "customer" ? "Client" : "Fournisseur"} : {list.rows[0]?.partyName ?? "—"} · <Link className="hover:text-fg hover:underline" to={`/payments/t/${KIND_SLUGS[kind]}`}>Voir tous les règlements</Link></> : undefined}
@@ -63,13 +65,6 @@ export function PaymentsPage() {
             { value: "cancelled", label: "Annulés" },
           ]}
         />
-      }
-      footer={
-        list.rows.length > 0 && (
-          <div className="flex h-9 items-center justify-end gap-6 border-t border-border bg-panel px-6 text-[12px] text-fg-muted">
-            <span>Total (hors annulés) : <span className="tnum font-medium text-fg">{formatAmount((list.query.data as { sum?: number } | undefined)?.sum ?? 0)}</span></span>
-          </div>
-        )
       }
       columns={[
         { key: "number", header: "N°", width: "130px", cell: (r) => <span className="font-mono text-[12px] font-medium">{r.number}</span> },

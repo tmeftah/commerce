@@ -55,7 +55,7 @@ function EffectsList({ tab, tabs }: { tab: Exclude<Tab, "deposits">; tabs: React
       paid: { instrumentStatus: "paid" },
     }[tab],
   };
-  const list = useServerList<PaymentRow & { sum?: number }>("/payments/payments", filters, 100);
+  const list = useServerList<PaymentRow>("/payments/payments", filters, 100);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   useEffect(() => setSelected(new Set()), [list.rows.length]);
   const manage = can("payments.instruments.manage");
@@ -78,6 +78,7 @@ function EffectsList({ tab, tabs }: { tab: Exclude<Tab, "deposits">; tabs: React
     <>
       <ListPage
         title="Effets — chèques et traites"
+        tableId="payments.effects"
         list={list}
         tabs={tabs}
         rowKey={(r) => r.id}
@@ -99,11 +100,8 @@ function EffectsList({ tab, tabs }: { tab: Exclude<Tab, "deposits">; tabs: React
           )
         }
         footer={
-          list.rows.length > 0 && (
-            <div className="flex h-9 items-center justify-end gap-6 border-t border-border bg-panel px-6 text-[12px] text-fg-muted">
-              {manage && <span className="mr-auto text-fg-subtle">x pour sélectionner · classés par échéance</span>}
-              <span>Total : <span className="tnum font-medium text-fg">{formatAmount((list.query.data as { sum?: number } | undefined)?.sum ?? 0)}</span></span>
-            </div>
+          list.rows.length > 0 && manage && (
+            <div className="flex h-9 items-center border-t border-border bg-panel px-6 text-[12px] text-fg-subtle">x pour sélectionner · classés par échéance</div>
           )
         }
         columns={[
@@ -126,6 +124,7 @@ function DepositsList({ tabs }: { tabs: React.ReactNode }) {
   return (
     <ListPage
       title="Effets — chèques et traites"
+      tableId="payments.deposits"
       list={list}
       tabs={tabs}
       rowKey={(r) => r.id}
@@ -143,8 +142,8 @@ function DepositsList({ tabs }: { tabs: React.ReactNode }) {
         { key: "number", header: "Bordereau", width: "140px", cell: (r) => <span className="font-mono text-[12px] font-medium">{r.number}</span> },
         { key: "date", header: "Date", width: "110px", cell: (r) => <span className="tnum text-fg-muted">{formatDate(r.date)}</span> },
         { key: "bank", header: "Banque", cell: (r) => r.bank },
-        { key: "count", header: "Effets", width: "90px", align: "right", cell: (r) => <span className="tnum text-fg-muted">{r.count}</span> },
-        { key: "pending", header: "En attente", width: "110px", align: "right", cell: (r) => (r.pending ? <span className="tnum">{r.pending}</span> : <span className="text-[12px] text-fg-subtle">soldé</span>) },
+        { key: "count", header: "Effets", width: "90px", align: "right", formatSum: String, cell: (r) => <span className="tnum text-fg-muted">{r.count}</span> },
+        { key: "pending", header: "En attente", width: "110px", align: "right", formatSum: String, cell: (r) => (r.pending ? <span className="tnum">{r.pending}</span> : <span className="text-[12px] text-fg-subtle">soldé</span>) },
         { key: "total", header: "Montant", width: "130px", align: "right", cell: (r) => <span className="font-medium">{formatAmount(r.total)}</span> },
       ]}
     />

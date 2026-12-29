@@ -130,12 +130,16 @@ const documentsRoutes = new Hono<AppEnv>()
       .offset(p.offset)
       .all();
     const agg = db
-      .select({ n: count(), total: sql<number>`coalesce(sum(case when ${salesDocuments.status} <> 'cancelled' then ${salesDocuments.total} end), 0)` })
+      .select({
+        n: count(),
+        net: sql<number>`coalesce(sum(case when ${salesDocuments.status} <> 'cancelled' then ${salesDocuments.net} end), 0)`,
+        total: sql<number>`coalesce(sum(case when ${salesDocuments.status} <> 'cancelled' then ${salesDocuments.total} end), 0)`,
+      })
       .from(salesDocuments)
       .innerJoin(customers, eq(customers.id, salesDocuments.customerId))
       .where(where)
       .get()!;
-    return c.json({ ...paged(enrichRows(items, runHook("sales.documents.list", items)), agg.n, p), sum: agg.total });
+    return c.json(paged(enrichRows(items, runHook("sales.documents.list", items)), agg.n, p, { net: agg.net, total: agg.total }));
   })
   .get("/:id", (c) => {
     const doc = loadDocument(idParam(c));
@@ -345,7 +349,11 @@ const customersRoutes = new Hono<AppEnv>()
       })
       .from(customers).where(where).orderBy(asc(customers.name)).limit(p.pageSize).offset(p.offset).all();
     const total = db.select({ n: count() }).from(customers).where(where).get()!.n;
-    return c.json(paged(items, total, p));
+    const invoiced = db
+      .select({ sum: sql<number>`coalesce(sum(${salesDocuments.total}), 0)` })
+      .from(salesDocuments).innerJoin(customers, eq(customers.id, salesDocuments.customerId))
+      .where(and(where, eq(salesDocuments.type, "invoice"), eq(salesDocuments.status, "validated"))).get()!.sum;
+    return c.json(paged(items, total, p, { ca: invoiced }));
   })
   .get("/next-code", requirePerm(SP.customersManage), (c) =>
     c.json({ code: nextCode("C", db.select({ code: customers.code }).from(customers).all().map((r) => r.code), 4) }))

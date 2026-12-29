@@ -49,6 +49,7 @@ export function OperationsPage() {
   return (
     <ListPage
       title="Opérations de stock"
+      tableId="stock.operations"
       list={list}
       rowKey={(r) => r.id}
       onOpen={(r) => navigate(`/stock/operations/${r.id}`)}

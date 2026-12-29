@@ -138,7 +138,7 @@ export function WithholdingsPage() {
           cell: (r) => <><span className="font-medium">{groupLabel(r)}</span>{shown === "rate" && <span className="ml-2 text-fg-muted">{rateLabel(Number(r.key))}</span>}</>,
         },
         ...(shown === "party" ? [mf] : []),
-        { key: "count", header: "Règlements", width: "110px", align: "right", cell: (r) => <span className="text-fg-muted">{r.count}</span> },
+        { key: "count", header: "Règlements", width: "110px", align: "right", formatSum: String, cell: (r) => <span className="text-fg-muted">{r.count}</span> },
         ...amounts,
       ]
     : [
@@ -154,6 +154,7 @@ export function WithholdingsPage() {
   return (
     <ListPage
       key={kind}
+      tableId={`payments.withholdings.${kind}${shown ? ".grouped" : ""}`}
       title="Retenues à la source"
       subtitle={kind === "customer" ? "Retenues par les clients sur leurs règlements" : "Retenues opérées sur les règlements fournisseurs"}
       list={list}
@@ -198,15 +199,6 @@ export function WithholdingsPage() {
           {partyId && <FilterChip label={data?.party?.name ?? party} onRemove={() => change({ partyId: "" })} />}
           {rate && <FilterChip label={`Taux ${formatRate(Number(rate))}`} onRemove={() => change({ rate: "" })} />}
         </>
-      }
-      footer={
-        data && list.rows.length > 0 && (
-          <div className="flex h-10 items-center justify-end gap-6 border-t border-border bg-panel px-6 text-[12px] text-fg-muted">
-            <span>Base TTC : <span className="tnum text-fg">{formatAmount(data.totals.base)}</span></span>
-            <span>Net : <span className="tnum text-fg">{formatAmount(data.totals.net)}</span></span>
-            <span>Total des retenues : <span className="tnum font-semibold text-fg">{formatAmount(data.totals.withholding)}</span></span>
-          </div>
-        )
       }
       columns={columns}
     />

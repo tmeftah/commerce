@@ -52,11 +52,13 @@ export function pageQuery(c: Context, defaultSize = 50): PageQuery {
   return { q, page, pageSize, offset: (page - 1) * pageSize };
 }
 
-export const paged = <T>(items: T[], total: number, p: PageQuery) => ({
+/** `sums`: totals of the whole selection, not only of this page, by column of the list on screen. */
+export const paged = <T>(items: T[], total: number, p: PageQuery, sums?: Record<string, number>) => ({
   items,
   total,
   page: p.page,
   pageSize: p.pageSize,
+  ...(sums ? { sums } : {}),
 });
 
 /* ---------- shared zod helpers (French messages) ---------- */

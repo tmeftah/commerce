@@ -35,6 +35,7 @@ export function UsersPage() {
     <>
       <ListPage
         title="Utilisateurs"
+        tableId="core.users"
         subtitle="Comptes et rôles attribués"
         list={list}
         rowKey={(r) => r.id}

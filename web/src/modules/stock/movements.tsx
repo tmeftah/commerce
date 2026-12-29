@@ -59,6 +59,7 @@ export function MovementsPage() {
   return (
     <ListPage
       title="Mouvements de stock"
+      tableId="stock.movements"
       subtitle={
         variantId ? (
           <span className="inline-flex items-center gap-2">

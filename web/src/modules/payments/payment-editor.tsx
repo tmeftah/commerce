@@ -508,6 +508,15 @@ export function PaymentView() {
                       </tr>
                     ))}
                   </tbody>
+                  {p.allocations.length > 1 && (
+                    <tfoot>
+                      <tr className="border-t border-border bg-subtle/50">
+                        <td colSpan={2} className="px-4 py-2 text-fg-muted">Total</td>
+                        <td className="px-2 text-right tnum text-fg-muted">{formatAmount(p.allocations.reduce((t, a) => t + a.total, 0))}</td>
+                        <td className="px-4 text-right font-semibold tnum">{formatAmount(p.allocations.reduce((t, a) => t + a.amount, 0))}</td>
+                      </tr>
+                    </tfoot>
+                  )}
                 </table>
               ) : (
                 <div className="px-4 py-5 text-center text-[12.5px] text-fg-subtle">Aucun document lettré.</div>

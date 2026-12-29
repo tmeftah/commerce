@@ -144,6 +144,7 @@ function Cash({ cash }: { cash: NonNullable<RadarView["cash"]> }) {
   const max = Math.max(1, ...cash.weeks.flatMap((w) => [w.in, w.out]));
   const bar = (n: number, tone: string) => <div className="mt-1 h-1 rounded-full bg-subtle"><div className={cn("h-1 rounded-full", tone)} style={{ width: `${n ? Math.max(2, (n / max) * 100) : 0}%` }} /></div>;
   const cell = (n: number) => (n ? formatAmount(n) : <span className="text-fg-subtle">—</span>);
+  const total = cash.weeks.reduce((t, w) => ({ in: t.in + w.in, out: t.out + w.out }), cash.late);
   return (
     <Card title="Argent attendu, 6 prochaines semaines" bodyClassName="p-0">
       <table className="w-full table-fixed text-[12px]">
@@ -168,6 +169,14 @@ function Cash({ cash }: { cash: NonNullable<RadarView["cash"]> }) {
             <td />
           </tr>
         </tbody>
+        <tfoot>
+          <tr className="border-t border-border bg-subtle font-semibold">
+            <td className="h-9 pl-4 font-normal text-fg-muted">Total</td>
+            <td className="text-right tnum">{formatAmount(total.in)}</td>
+            <td className="text-right tnum">{formatAmount(total.out)}</td>
+            <td className={cn("pr-4 text-right tnum", total.in < total.out && "text-danger")}>{formatAmount(total.in - total.out)}</td>
+          </tr>
+        </tfoot>
       </table>
       <p className="border-t border-border/70 px-4 py-2.5 text-[11.5px] text-fg-subtle">D'après les échéances des factures, chèques, traites et impôts saisis. Le solde de la banque, les salaires et les avoirs ou acomptes non lettrés n'y sont pas.</p>
     </Card>

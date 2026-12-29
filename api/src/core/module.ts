@@ -14,7 +14,7 @@ import type { ApiModule, AppEnv, AuthUser } from "../modules/types";
 import { can, loadPermissions, requirePerm } from "./auth";
 import { RADAR, radarRoutes } from "./radar";
 import { audit, closingSettings, DEFAULT_COMPANY, getSetting, setSetting } from "./services";
-import { auditLog, rolePermissions, roles, sessions, userRoles, users } from "./schema";
+import { auditLog, rolePermissions, roles, sessions, tableLayouts, userRoles, users } from "./schema";
 
 const P = {
   users: "core.users.manage",
@@ -23,6 +23,29 @@ const P = {
   audit: "core.audit.view",
   backup: "core.backup.download",
 };
+
+/* -------------------------- columns of lists -------------------------- */
+
+const columnKeys = z.array(z.string().min(1).max(60)).max(100);
+const layoutInput = z.object({ order: columnKeys, hidden: columnKeys });
+const tableIdParam = (id: string) => {
+  if (!/^[\w.-]{1,80}$/.test(id)) throw notFound();
+  return id;
+};
+
+/** Everyone arranges their own lists: no right needed, and nothing for the activity log. */
+const layoutRoutes = new Hono<AppEnv>()
+  .put("/:id", async (c) => {
+    const [userId, tableId] = [c.get("user").id, tableIdParam(c.req.param("id"))];
+    const layout = await body(c, layoutInput);
+    db.insert(tableLayouts).values({ userId, tableId, layout })
+      .onConflictDoUpdate({ target: [tableLayouts.userId, tableLayouts.tableId], set: { layout } }).run();
+    return c.json(layout);
+  })
+  .delete("/:id", (c) => {
+    db.delete(tableLayouts).where(and(eq(tableLayouts.userId, c.get("user").id), eq(tableLayouts.tableId, tableIdParam(c.req.param("id"))))).run();
+    return c.json({ ok: true });
+  });
 
 /* ------------------------------ users ------------------------------ */
 
@@ -261,6 +284,7 @@ export const coreModule: ApiModule = {
       .route("/roles", rolesRoutes)
       .route("/settings", settingsRoutes)
       .route("/radar", radarRoutes)
+      .route("/table-layouts", layoutRoutes)
       .get("/permissions", requirePerm(P.roles), (c) =>
         c.json(
           enabledModules().map((m) => ({ id: m.id, name: m.name, description: m.description, permissions: m.permissions })),

@@ -53,6 +53,18 @@ export const sessions = sqliteTable(
   (t) => [index("sessions_user_idx").on(t.userId)],
 );
 
+/** Columns of a list, as one user arranged them. A list left as it comes has no row. */
+export const tableLayouts = sqliteTable(
+  "user_table_layouts",
+  {
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    /** Name the web app gives the list, e.g. "sales.invoice". */
+    tableId: text("table_id").notNull(),
+    layout: text("layout", { mode: "json" }).$type<{ order: string[]; hidden: string[] }>().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.tableId] })],
+);
+
 /** Key/value settings, value is JSON. Keys are namespaced: "company", "sales", ... */
 export const settings = sqliteTable("settings", {
   key: text("key").primaryKey(),

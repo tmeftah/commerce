@@ -76,6 +76,7 @@ export function SimpleCrud<T extends { id: number }>({
         onOpen={(r) => setEditing(r)}
         hotkeysEnabled={hotkeysEnabled && !editing}
         dense
+        tableId={path.slice(1).replaceAll("/", ".")}
         empty={loadFailed(list) ? <LoadError query={list} /> : <EmptyState title="Aucun élément">Appuyez sur n pour en ajouter.</EmptyState>}
       />
       {editing && (

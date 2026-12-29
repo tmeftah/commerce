@@ -164,6 +164,12 @@ function RevenueChart({ series }: { series: { month: string; net: number }[] }) 
               </tr>
             ))}
           </tbody>
+          <tfoot>
+            <tr className="border-t border-border">
+              <td className="h-8 text-fg-muted">Total</td>
+              <td className="text-right font-semibold tnum">{formatAmount(months.reduce((s, m) => s + m.net, 0))}</td>
+            </tr>
+          </tfoot>
         </table>
       )}
     </Card>

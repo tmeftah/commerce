@@ -79,6 +79,8 @@ export function ListPage<T>({
   selected,
   onToggleSelect,
   menu,
+  tableId,
+  totalNote,
 }: {
   title: ReactNode;
   subtitle?: ReactNode;
@@ -99,6 +101,10 @@ export function ListPage<T>({
   onToggleSelect?: (r: T) => void;
   /** Right-click menu of a row. */
   menu?: (r: T) => RowMenuDef;
+  /** Lets each user hide and move the columns. Must not change afterwards. */
+  tableId?: string;
+  /** What the totals row leaves out, e.g. "hors annulés". The totals are the `sums` of the answer. */
+  totalNote?: string;
 }) {
   const search = useRef<HTMLInputElement>(null);
   const { active, setActive } = list;
@@ -190,6 +196,9 @@ export function ListPage<T>({
           selected={selected}
           onToggleSelect={onToggleSelect}
           menu={menu}
+          tableId={tableId}
+          sums={list.query.data?.sums}
+          totalLabel={`Total${list.total > list.rows.length ? " de toutes les pages" : ""}${totalNote ? ` (${totalNote})` : ""}`}
           empty={failed ? <LoadError query={list.query} /> : (
             <EmptyState icon={emptyIcon} title={list.q ? "Aucun résultat" : emptyText ?? "Rien pour l'instant"}>
               {list.q ? `Aucun élément ne correspond à « ${list.q} ».` : onCreate ? <>Appuyez sur <Kbd>n</Kbd> pour créer le premier.</> : null}

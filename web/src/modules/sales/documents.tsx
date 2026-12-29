@@ -52,7 +52,7 @@ export function DocumentsPage() {
   const { can } = useAuth();
   const status = params.get("status") ?? "";
   const customerId = params.get("customerId");
-  const list = useServerList<Row & { sum?: number }>("/sales/documents", { type, status, customerId }, 50, type);
+  const list = useServerList<Row>("/sales/documents", { type, status, customerId }, 50, type);
   const setStatus = (s: string) => {
     const next = new URLSearchParams(params);
     if (s) next.set("status", s);
@@ -81,6 +81,8 @@ export function DocumentsPage() {
   return (
     <ListPage
       key={type}
+      tableId={`sales.${type}`}
+      totalNote="hors annulés"
       title={labels.many}
       subtitle={customerId ? <>Client : {list.rows[0]?.customerName ?? "—"} · <Link className="hover:text-fg hover:underline" to={`/sales/t/${slug}`}>Voir tous les clients</Link></> : undefined}
       list={list}
@@ -130,11 +132,8 @@ export function DocumentsPage() {
         />
       }
       footer={
-        list.rows.length > 0 && (
-          <div className="flex h-9 items-center justify-end gap-6 border-t border-border bg-panel px-6 text-[12px] text-fg-muted">
-            {targets.length > 0 && <span className="mr-auto text-fg-subtle">x pour sélectionner · sélection multiple pour regrouper</span>}
-            <span>Total TTC (hors annulés) : <span className="tnum font-medium text-fg">{formatAmount((list.query.data as { sum?: number } | undefined)?.sum ?? 0)}</span></span>
-          </div>
+        list.rows.length > 0 && targets.length > 0 && (
+          <div className="flex h-9 items-center border-t border-border bg-panel px-6 text-[12px] text-fg-subtle">x pour sélectionner · sélection multiple pour regrouper</div>
         )
       }
       columns={[

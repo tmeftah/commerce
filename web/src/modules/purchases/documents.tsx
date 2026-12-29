@@ -72,6 +72,8 @@ export function PurchasesPage() {
   return (
     <ListPage
       key={type}
+      tableId={`purchases.${type}`}
+      totalNote="hors annulés"
       title={labels.many}
       subtitle={supplierId ? <>Fournisseur : {list.rows[0]?.supplierName ?? "—"} · <Link className="hover:text-fg hover:underline" to={`/purchases/t/${slug}`}>Voir tous les fournisseurs</Link></> : undefined}
       list={list}
@@ -121,11 +123,8 @@ export function PurchasesPage() {
         />
       }
       footer={
-        list.rows.length > 0 && (
-          <div className="flex h-9 items-center justify-end gap-6 border-t border-border bg-panel px-6 text-[12px] text-fg-muted">
-            {targets.length > 0 && <span className="mr-auto text-fg-subtle">x pour sélectionner · sélection multiple pour regrouper</span>}
-            <span>Total TTC (hors annulés) : <span className="tnum font-medium text-fg">{formatAmount((list.query.data as { sum?: number } | undefined)?.sum ?? 0)}</span></span>
-          </div>
+        list.rows.length > 0 && targets.length > 0 && (
+          <div className="flex h-9 items-center border-t border-border bg-panel px-6 text-[12px] text-fg-subtle">x pour sélectionner · sélection multiple pour regrouper</div>
         )
       }
       columns={[

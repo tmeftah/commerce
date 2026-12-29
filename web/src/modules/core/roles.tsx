@@ -42,6 +42,7 @@ export function RolesPage() {
       />
       <div className="min-h-0 flex-1 overflow-auto">
         <DataTable
+          tableId="core.roles"
           rows={q.data?.items ?? []}
           loading={q.isLoading}
           rowKey={(r) => r.id}
