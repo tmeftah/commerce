@@ -1,21 +1,25 @@
-import { and, count, desc, eq, gt, gte, inArray, like, lte, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, gte, inArray, like, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
-import { DOCUMENT_TYPES, NORMAL_DIRECTION, normalizeSearch, PAYMENT_LABELS, type PartyKind } from "@app/shared";
+import { DOCUMENT_TYPES, NORMAL_DIRECTION, normalizeSearch, PAYMENT_LABELS, PAYMENT_METHOD_LABELS, type PartyKind } from "@app/shared";
 import { can, requirePerm } from "../../core/auth";
+import { byCount, creatorHits, readTags, tagLabels, tagTest, tagWhere, type TagHit } from "../../lib/tags";
+import { users } from "../../core/schema";
 import { assertOpenPeriod, audit, setSetting } from "../../core/services";
 import { db } from "../../db/client";
 import { conflict, forbidden, notFound, validationError } from "../../lib/errors";
 import { body, idParam, localToday, pageQuery, paged, zStr } from "../../lib/http";
+import { byLabel, byText, sorting, sortRows } from "../../lib/sort";
 import { isModuleEnabled } from "../hooks";
 import { suppliers } from "../products/schema";
+import { searchWords } from "../products/service";
 import { customers } from "../sales/schema";
 import type { ApiModule, AppEnv, AuthUser } from "../types";
 import { paymentAllocations, paymentDeposits, payments } from "./schema";
 import { paymentsRadar } from "./radar";
 import { seedPaymentsDemo } from "./seed";
 import {
-  assertNotRefunded, assertOperation, refundLinkedSql, checkCreditLimit, DEFAULT_PAYMENT_SETTINGS, documentSettlement, imputeCreditNote, imputeOn, instrumentAction, listSettlements, loadPayment,
+  assertNotRefunded, assertOperation, refundLinkedSql, checkCreditLimit, payStateSql, DEFAULT_PAYMENT_SETTINGS, documentSettlement, imputeCreditNote, imputeOn, instrumentAction, listSettlements, loadPayment,
   assertUnsettled, MODULE_OF, onDocumentCancelled, openDocuments, partyBalances, partyStatement, partySummary, paymentSettings, setAllocations, targetType, writePayment,
   type DocModule,
 } from "./service";
@@ -65,6 +69,7 @@ function listWhere(user: AuthUser, qs: Record<string, string | undefined>, q: st
     Number(qs.depositId) ? eq(payments.depositId, Number(qs.depositId)) : undefined,
     qs.from ? gte(qs.dateField === "due" ? payments.dueDate : payments.date, qs.from) : undefined,
     qs.to ? lte(qs.dateField === "due" ? payments.dueDate : payments.date, qs.to) : undefined,
+    tagWhere(readTags(qs.tags), { customer: payments.customerId, supplier: payments.supplierId, user: payments.createdBy, date: qs.dateField === "due" ? payments.dueDate : payments.date, amount: payments.amount, method: payments.method }, user),
     qs.unallocated === "1" ? sql`${payments.amount} + ${payments.withholding} > (${allocatedSql})` : undefined,
     ...words.map((w) => or(like(payments.number, `%${w.toUpperCase()}%`), like(payments.instrumentNumber, `%${w}%`), like(payments.reference, `%${w}%`), like(customers.search, `%${w}%`), like(suppliers.search, `%${w}%`))),
   );
@@ -110,17 +115,22 @@ function listWithholdings(kind: PartyKind, qs: Record<string, string | undefined
   const years = db.select({ y: WITHHOLDING_GROUPS.year }).from(payments).where(active).groupBy(WITHHOLDING_GROUPS.year).orderBy(desc(WITHHOLDING_GROUPS.year)).all().map((r) => r.y);
   const t = kind === "customer" ? customers : suppliers;
   const selected = partyId ? db.select({ id: t.id, name: t.name }).from(t).where(eq(t.id, partyId)).get() ?? null : null;
-  const common = { groupBy, totals, years, party: selected };
+  const common = { groupBy, totals, sums: { ...(groupBy ? { count: totals.count } : {}), base: totals.base, withholding: totals.withholding, net: totals.net }, years, party: selected };
 
   if (groupBy) {
     const key = WITHHOLDING_GROUPS[groupBy];
-    const order = groupBy === "party" ? [desc(sums.withholding), partyName] : groupBy === "rate" ? [key] : [desc(key)];
+    const order = sorting(qs.sort, {
+      group: groupBy === "party" ? byText(partyName) : key, ...(groupBy === "party" ? { mf: byText(party.matriculeFiscal) } : {}), count: sums.count, base: sums.base, withholding: sums.withholding, net: sums.net,
+    }, groupBy === "party" ? [desc(sums.withholding), asc(partyName)] : groupBy === "rate" ? [asc(key)] : [desc(key)]);
     const groups = db
       .select({ key: sql<string>`cast(${key} as text)`, ...sums, ...(groupBy === "party" ? party : {}) })
       .from(payments).leftJoin(customers, onCustomer).leftJoin(suppliers, onSupplier)
-      .where(where).groupBy(key).orderBy(...order).all();
-    return { ...paged(groups.slice(p.offset, p.offset + p.pageSize), groups.length, p), ...common };
+      .where(where).groupBy(key).orderBy(...order.orderBy).all();
+    return { ...paged(groups.slice(p.offset, p.offset + p.pageSize), groups.length, p, undefined, order.sorts), ...common };
   }
+  const order = sorting(qs.sort, {
+    date: payments.date, number: payments.number, party: byText(partyName), ref: byText(payments.withholdingRef), rate: payments.withholdingBp, base: payments.withholdingBase, withholding: payments.withholding, net: payments.amount,
+  }, [desc(payments.date), desc(payments.id)]);
   const documents = sql.raw(kind === "customer" ? "sales_documents" : "purchase_documents");
   const items = db.select({
     id: payments.id, number: payments.number, date: payments.date, amount: payments.amount, withholdingBase: payments.withholdingBase,
@@ -128,8 +138,17 @@ function listWithholdings(kind: PartyKind, qs: Record<string, string | undefined
     documents: sql<string | null>`(select group_concat(d.number, ', ') from payment_allocations a join ${documents} d on d.id = a.document_id where a.payment_id = ${payments.id})`,
   })
     .from(payments).leftJoin(customers, onCustomer).leftJoin(suppliers, onSupplier)
-    .where(where).orderBy(desc(payments.date), desc(payments.id)).limit(p.pageSize).offset(p.offset).all();
-  return { ...paged(items, totals.count, p), ...common };
+    .where(where).orderBy(...order.orderBy).limit(p.pageSize).offset(p.offset).all();
+  return { ...paged(items, totals.count, p, undefined, order.sorts), ...common };
+}
+
+/** Balances of the tab and the search asked for. */
+function listBalances(kind: PartyKind, qs: Record<string, string | undefined>) {
+  const words = normalizeSearch(qs.q ?? "").split(" ").filter(Boolean);
+  const filter = qs.filter ?? "open";
+  return partyBalances(db, kind, { q: words }).filter((r) =>
+    filter === "all" ? r.invoiced || r.paid || r.refunded || r.credited : filter === "overdue" ? r.overdue > 0 : r.balance !== 0 || r.pending > 0 || r.unallocated > 0,
+  );
 }
 
 /* ───────────────────────────── payments ───────────────────────────── */
@@ -141,29 +160,48 @@ const paymentRoutes = new Hono<AppEnv>()
     const qs = c.req.query();
     const where = listWhere(user, qs, p.q);
     const dueOrder = qs.dateField === "due";
+    // one party's payments, refunds among them: money that went the other way counts against the total
+    const usual = !dueOrder && !qs.direction && qs.partyKind ? NORMAL_DIRECTION[kindParam(qs.partyKind)] : null;
+    const signed = usual ? sql<number>`case when ${payments.direction} = ${usual} then ${payments.amount} else -${payments.amount} end` : sql<number>`${payments.amount}`;
+    const order = sorting(qs.sort, {
+      number: payments.number, date: payments.date, due: payments.dueDate, party: byText(partyName), method: byLabel(payments.method, PAYMENT_METHOD_LABELS), bank: byText(payments.bank), amount: signed, user: byText(users.name),
+    }, dueOrder ? [sql`${payments.dueDate} asc`, asc(payments.id)] : [desc(payments.date), desc(payments.id)]);
     const items = db
       .select({
         id: payments.id, partyKind: payments.partyKind, direction: payments.direction, number: payments.number, status: payments.status, date: payments.date,
         method: payments.method, amount: payments.amount, withholding: payments.withholding, instrumentNumber: payments.instrumentNumber, bank: payments.bank,
         dueDate: payments.dueDate, instrumentStatus: payments.instrumentStatus, reference: payments.reference, depositId: payments.depositId,
-        partyId: sql<number>`coalesce(${payments.customerId}, ${payments.supplierId})`, partyName, partyCode, allocated: allocatedSql,
+        partyId: sql<number>`coalesce(${payments.customerId}, ${payments.supplierId})`, partyName, partyCode, allocated: allocatedSql, createdBy: payments.createdBy, createdByName: users.name,
       })
       .from(payments)
       .leftJoin(customers, eq(customers.id, payments.customerId))
       .leftJoin(suppliers, eq(suppliers.id, payments.supplierId))
+      .leftJoin(users, eq(users.id, payments.createdBy))
       .where(where)
-      .orderBy(...(dueOrder ? [sql`${payments.dueDate} asc`, payments.id] : [desc(payments.date), desc(payments.id)]))
+      .orderBy(...order.orderBy)
       .limit(p.pageSize)
       .offset(p.offset)
       .all();
     const agg = db
-      .select({ n: count(), sum: sql<number>`coalesce(sum(case when ${payments.status} = 'validated' then ${payments.amount} else 0 end), 0)` })
+      .select({ n: count(), sum: sql<number>`coalesce(sum(case when ${payments.status} = 'validated' then ${signed} else 0 end), 0)` })
       .from(payments)
       .leftJoin(customers, eq(customers.id, payments.customerId))
       .leftJoin(suppliers, eq(suppliers.id, payments.supplierId))
       .where(where)
       .get()!;
-    return c.json({ ...paged(items, agg.n, p), sum: agg.sum });
+    return c.json({ ...paged(items, agg.n, p, { amount: agg.sum }, order.sorts), tagLabels: tagLabels(readTags(qs.tags), { customer: customers, supplier: suppliers }) });
+  })
+  /** Clients, suppliers and users found in this list, to filter it by. */
+  .get("/tags", (c) => {
+    const where = listWhere(c.get("user"), { ...c.req.query(), tags: undefined }, "");
+    const q = c.req.query("q") ?? "";
+    if (!normalizeSearch(q)) return c.json({ items: [] });
+    const parties = ([["customer", customers, payments.customerId], ["supplier", suppliers, payments.supplierId]] as const).flatMap(([kind, t, col]) =>
+      db.select({ id: t.id, name: t.name, n: count() }).from(payments).innerJoin(t, eq(t.id, col))
+        .where(and(where, searchWords(t.search, q))).groupBy(t.id).orderBy(byCount).limit(5).all()
+        .map((r): TagHit => ({ tag: `${kind}:${r.id}`, label: r.name, count: r.n })));
+    const creators = db.select({ id: users.id, name: users.name, n: count() }).from(payments).innerJoin(users, eq(users.id, payments.createdBy)).where(where).groupBy(users.id).orderBy(byCount).all();
+    return c.json({ items: [...parties.sort((a, b) => b.count - a.count).slice(0, 5), ...creatorHits(creators, q)] });
   })
   .get("/:id", (c) => {
     const p = loadPayment(idParam(c));
@@ -318,11 +356,8 @@ export const paymentsModule: ApiModule = {
       .get("/balances/:kind", (c) => {
         const kind = kindParam(c.req.param("kind"));
         assertKind(c.get("user"), kind, "view");
-        const words = normalizeSearch(c.req.query("q") ?? "").split(" ").filter(Boolean);
-        const filter = c.req.query("filter") ?? "open";
-        const rows = partyBalances(db, kind, { q: words }).filter((r) =>
-          filter === "all" ? r.invoiced || r.paid || r.refunded || r.credited : filter === "overdue" ? r.overdue > 0 : r.balance !== 0 || r.pending > 0 || r.unallocated > 0,
-        );
+        const tags = readTags(c.req.query("tags"));
+        const rows = listBalances(kind, c.req.query()).filter(tagTest(tags, { party: kind, id: (r) => r.id, amount: (r) => r.balance }));
         const totals = rows.reduce(
           (t, r) => {
             t.balance += r.balance;
@@ -333,7 +368,18 @@ export const paymentsModule: ApiModule = {
           },
           { balance: 0, pending: 0, overdue: 0, aging: { current: 0, d30: 0, d60: 0, d90: 0, older: 0 } },
         );
-        return c.json({ items: rows, total: rows.length, totals });
+        const sorted = sortRows(c.req.query("sort"), rows, {
+          code: (r) => r.code, name: (r) => r.name, current: (r) => r.aging.current, d30: (r) => r.aging.d30, d60: (r) => r.aging.d60, d90: (r) => r.aging.d90, older: (r) => r.aging.older,
+          ...(kind === "customer" ? { pending: (r: (typeof rows)[number]) => r.pending } : {}), balance: (r) => r.balance,
+        });
+        return c.json({ items: sorted.rows, sorts: sorted.sorts, tagLabels: tagLabels(tags, { [kind]: kind === "customer" ? customers : suppliers }), total: rows.length, totals, sums: { ...totals.aging, pending: totals.pending, balance: totals.balance } });
+      })
+      /** Clients or suppliers found in this list, to filter it by. */
+      .get("/balances/:kind/tags", (c) => {
+        const kind = kindParam(c.req.param("kind"));
+        assertKind(c.get("user"), kind, "view");
+        const found = normalizeSearch(c.req.query("q") ?? "") ? listBalances(kind, c.req.query()) : [];
+        return c.json({ items: found.slice(0, 5).map((r) => ({ tag: `${kind}:${r.id}`, label: r.name })) });
       })
       .get("/withholdings/:kind", (c) => {
         const kind = kindParam(c.req.param("kind"));
@@ -366,22 +412,34 @@ export const paymentsModule: ApiModule = {
       .get("/deposits", (c) => {
         assertKind(c.get("user"), "customer", "view");
         const p = pageQuery(c);
+        const where = p.q ? or(like(paymentDeposits.number, `%${p.q.toUpperCase()}%`), like(paymentDeposits.bank, `%${p.q}%`)) : undefined;
+        // written out: in a select on one table, `${paymentDeposits.id}` becomes a bare "id", which the subquery takes for its own
+        const of = {
+          count: sql<number>`(select count(*) from payments p where p.deposit_id = payment_deposits.id)`,
+          total: sql<number>`(select coalesce(sum(p.amount), 0) from payments p where p.deposit_id = payment_deposits.id)`,
+          pending: sql<number>`(select count(*) from payments p where p.deposit_id = payment_deposits.id and p.instrument_status = 'deposited')`,
+        };
+        const order = sorting(c.req.query("sort"), { number: paymentDeposits.number, date: paymentDeposits.date, bank: byText(paymentDeposits.bank), ...of }, [desc(paymentDeposits.date), desc(paymentDeposits.id)]);
         const items = db
           .select({
             id: paymentDeposits.id, number: paymentDeposits.number, date: paymentDeposits.date, bank: paymentDeposits.bank,
-            // written out: in a select on one table, `${paymentDeposits.id}` becomes a bare "id", which the subquery takes for its own
-            count: sql<number>`(select count(*) from payments p where p.deposit_id = payment_deposits.id)`,
-            total: sql<number>`(select coalesce(sum(p.amount), 0) from payments p where p.deposit_id = payment_deposits.id)`,
-            pending: sql<number>`(select count(*) from payments p where p.deposit_id = payment_deposits.id and p.instrument_status = 'deposited')`,
+            ...of,
           })
           .from(paymentDeposits)
-          .where(p.q ? or(like(paymentDeposits.number, `%${p.q.toUpperCase()}%`), like(paymentDeposits.bank, `%${p.q}%`)) : undefined)
-          .orderBy(desc(paymentDeposits.date), desc(paymentDeposits.id))
+          .where(where)
+          .orderBy(...order.orderBy)
           .limit(p.pageSize)
           .offset(p.offset)
           .all();
-        const n = db.select({ n: count() }).from(paymentDeposits).get()!.n;
-        return c.json(paged(items, n, p));
+        const n = db.select({ n: count() }).from(paymentDeposits).where(where).get()!.n;
+        const sums = db
+          .select({
+            count: count(),
+            pending: sql<number>`coalesce(sum(${payments.instrumentStatus} = 'deposited'), 0)`,
+            total: sql<number>`coalesce(sum(${payments.amount}), 0)`,
+          })
+          .from(payments).innerJoin(paymentDeposits, eq(paymentDeposits.id, payments.depositId)).where(where).get()!;
+        return c.json(paged(items, n, p, sums, order.sorts));
       })
       .get("/deposits/:id", (c) => {
         assertKind(c.get("user"), "customer", "view");
@@ -437,6 +495,8 @@ export const paymentsModule: ApiModule = {
     "purchases.document.cancelled": (tx, doc) => onDocumentCancelled(tx, "purchases", doc.id, doc.type),
     "sales.documents.list": (rows) => listSettlements("sales", rows),
     "purchases.documents.list": (rows) => listSettlements("purchases", rows),
+    "sales.documents.payState": (state) => payStateSql("sales", state),
+    "purchases.documents.payState": (state) => payStateSql("purchases", state),
     "radar.report": ({ user, today, settings }) => paymentsRadar(viewableKinds(user), today, settings),
   },
 };

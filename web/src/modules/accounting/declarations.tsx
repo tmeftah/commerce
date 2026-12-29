@@ -38,6 +38,7 @@ export function DeclarationsPage() {
       />
       <div className="min-h-0 flex-1 overflow-auto">
         <DataTable
+          tableId="accounting.declarations"
           rows={q.data?.items ?? []}
           rowKey={(r) => r.period}
           loading={q.isLoading}
@@ -51,9 +52,10 @@ export function DeclarationsPage() {
             { key: "deadline", header: "À déposer avant le", width: "150px", cell: (r) => <span className="tnum text-fg-muted">{formatDate(r.deadline)}</span> },
             { key: "filed", header: "Déposée le", width: "120px", cell: (r) => <span className="tnum text-fg-muted">{r.filedOn ? formatDate(r.filedOn) : "—"}</span> },
             { key: "ref", header: "N° de dépôt", width: "150px", cell: (r) => <span className="font-mono text-[12px] text-fg-muted">{r.reference ?? "—"}</span> },
-            { key: "vat", header: "TVA à payer", width: "130px", align: "right", cell: (r) => formatAmount(r.vatDue) },
+            { key: "vat", header: "TVA à payer", width: "130px", align: "right", sum: (r) => r.vatDue, cell: (r) => formatAmount(r.vatDue) },
+            // no total: the credit of a month is carried into the next one
             { key: "credit", header: "Crédit de TVA", width: "130px", align: "right", cell: (r) => <span className="text-fg-muted">{r.vatCredit ? formatAmount(r.vatCredit) : "—"}</span> },
-            { key: "total", header: "Total à payer", width: "140px", align: "right", cell: (r) => <span className="font-medium">{formatAmount(r.total)}</span> },
+            { key: "total", header: "Total à payer", width: "140px", align: "right", sum: (r) => r.total, cell: (r) => <span className="font-medium">{formatAmount(r.total)}</span> },
           ]}
         />
       </div>

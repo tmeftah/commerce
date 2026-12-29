@@ -142,6 +142,14 @@ export function DocumentPayments({ module, documentId, type, status }: SlotProps
               </tr>
             ))}
           </tbody>
+          {s.allocations.filter((a) => a.active).length > 1 && (
+            <tfoot>
+              <tr className="border-t border-border bg-subtle/50">
+                <td colSpan={3} className="px-4 py-1.5 text-fg-muted">Total</td>
+                <td className="px-4 text-right font-semibold tnum">{formatAmount(s.allocations.reduce((t, a) => t + (a.active ? a.amount : 0), 0))}</td>
+              </tr>
+            </tfoot>
+          )}
         </table>
       ) : (
         <div className="px-4 py-3 text-[12.5px] text-fg-subtle">{refund ? "Ni remboursé ni imputé." : "Aucun règlement."}</div>

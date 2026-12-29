@@ -2,9 +2,10 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Wallet } from "lucide-react";
 import { formatAmount, INSTRUMENT_METHODS, NORMAL_DIRECTION } from "@app/shared";
 import { useAuth } from "@/lib/auth";
+import { useListTags } from "@/lib/list-tags";
 import { formatDate } from "@/lib/utils";
 import { ListPage, useServerList } from "@/components/list-page";
-import { Badge, EmptyState, Tabs } from "@/components/ui/misc";
+import { Badge, CreatedBy, EmptyState, Tabs } from "@/components/ui/misc";
 import { KIND_SLUGS, kindFromSlug, payPerm, viewPerms, type PaymentRow } from "./api";
 import { usePaymentActions, usePaymentMenu } from "./payment-actions";
 import { InstrumentBadge, MethodText } from "./components";
@@ -17,12 +18,17 @@ export function PaymentsPage() {
   const { can } = useAuth();
   const tab = params.get("tab") ?? "";
   const partyId = params.get("partyId");
-  const filters = {
+  const only = {
     partyKind: kind,
-    partyId,
     status: tab === "cancelled" ? "cancelled" : undefined,
     unallocated: tab === "unallocated" ? "1" : undefined,
     direction: tab === "refunds" && kind ? (NORMAL_DIRECTION[kind] === "in" ? "out" : "in") : undefined,
+  };
+  const filter = useListTags({ path: "/payments/payments/tags", params: only, kinds: [kind ?? "customer", "user", "date", "min", "max", "method"], words: { user: "Saisi par" } });
+  const filters = {
+    ...only,
+    partyId,
+    tags: filter.param,
   };
   const list = useServerList<PaymentRow>("/payments/payments", filters, 50, kind);
   const actions = usePaymentActions();
@@ -41,6 +47,16 @@ export function PaymentsPage() {
     <>
     <ListPage
       key={kind}
+      tableId={`payments.${kind}`}
+      filtersId={`payments.${kind}`}
+      totalNote="hors annulés"
+      filter={filter}
+      rowTags={(r) => [
+        { tag: `${r.partyKind}:${r.partyId}`, label: r.partyName },
+        ...(r.createdBy ? [{ tag: `user:${r.createdBy}`, label: r.createdByName ?? undefined }] : []),
+        { tag: `method:${r.method}` },
+        { tag: `date:${r.date.slice(0, 7)}` },
+      ]}
       menu={menu}
       title={kind === "customer" ? "Encaissements" : "Décaissements"}
       subtitle={partyId ? <>{kind === "customer" ? "Client" : "Fournisseur"} : {list.rows[0]?.partyName ?? "—"} · <Link className="hover:text-fg hover:underline" to={`/payments/t/${KIND_SLUGS[kind]}`}>Voir tous les règlements</Link></> : undefined}
@@ -63,13 +79,6 @@ export function PaymentsPage() {
             { value: "cancelled", label: "Annulés" },
           ]}
         />
-      }
-      footer={
-        list.rows.length > 0 && (
-          <div className="flex h-9 items-center justify-end gap-6 border-t border-border bg-panel px-6 text-[12px] text-fg-muted">
-            <span>Total (hors annulés) : <span className="tnum font-medium text-fg">{formatAmount((list.query.data as { sum?: number } | undefined)?.sum ?? 0)}</span></span>
-          </div>
-        )
       }
       columns={[
         { key: "number", header: "N°", width: "130px", cell: (r) => <span className="font-mono text-[12px] font-medium">{r.number}</span> },
@@ -94,7 +103,8 @@ export function PaymentsPage() {
           key: "alloc", header: "Lettrage", width: "120px",
           cell: (r) => r.status === "cancelled" ? null : r.allocated >= r.amount + r.withholding ? <span className="text-[12px] text-fg-subtle">Lettré</span> : <Badge tone="warn">Acompte {formatAmount(r.amount + r.withholding - r.allocated)}</Badge>,
         },
-        { key: "amount", header: "Montant", width: "130px", align: "right", cell: (r) => <span className={r.status === "cancelled" ? "text-fg-subtle line-through" : "font-medium"}>{formatAmount(r.amount)}</span> },
+        { key: "amount", header: "Montant", width: "130px", align: "right", cell: (r) => <span className={r.status === "cancelled" ? "text-fg-subtle line-through" : "font-medium"}>{formatAmount(tab !== "refunds" && r.direction !== NORMAL_DIRECTION[kind] ? -r.amount : r.amount)}</span> },
+        { key: "user", header: "Saisi par", width: "108px", cell: (r) => <CreatedBy name={r.createdByName} /> },
       ]}
     />
     {actions.dialog}

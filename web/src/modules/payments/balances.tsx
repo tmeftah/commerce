@@ -2,13 +2,14 @@ import { useNavigate, useParams, useSearchParams } from "react-router";
 import { Scale } from "lucide-react";
 import { AGING_BUCKETS, formatAmount } from "@app/shared";
 import { useAuth } from "@/lib/auth";
+import { useListTags } from "@/lib/list-tags";
 import { cn } from "@/lib/utils";
 import { usePartyMenu } from "@/components/party-menu";
 import { ListPage, useServerList } from "@/components/list-page";
 import { Badge, EmptyState, Tabs } from "@/components/ui/misc";
 import { KIND_SLUGS, kindFromSlug, viewPerms, type BalanceRow } from "./api";
 
-type Totals = { balance: number; pending: number; overdue: number; aging: Record<string, number> };
+type Totals = { overdue: number };
 
 const Amount = ({ v, strong, danger }: { v: number; strong?: boolean; danger?: boolean }) =>
   v ? <span className={cn("tnum", strong && "font-medium", danger && "text-danger", v < 0 && "text-fg-muted")}>{formatAmount(v)}</span> : <span className="text-fg-subtle">—</span>;
@@ -21,7 +22,8 @@ export function BalancesPage() {
   const navigate = useNavigate();
   const { can } = useAuth();
   const filter = params.get("filter") ?? "open";
-  const list = useServerList<BalanceRow>(`/payments/balances/${kind}`, { filter }, 500, kind);
+  const tags = useListTags({ path: `/payments/balances/${kind}/tags`, params: { filter }, kinds: [kind ?? "customer", "min", "max"], words: { min: "Solde", max: "Solde" } });
+  const list = useServerList<BalanceRow>(`/payments/balances/${kind}`, { filter, tags: tags.param }, 500, kind);
   const menu = usePartyMenu(kind ?? "customer");
   const totals = (list.query.data as { totals?: Totals } | undefined)?.totals;
 
@@ -32,19 +34,27 @@ export function BalancesPage() {
   return (
     <ListPage
       key={kind}
+      tableId={`payments.balances.${kind}`}
+      filtersId={`payments.balances.${kind}`}
       title={customer ? "Soldes clients" : "Soldes fournisseurs"}
       subtitle={customer ? "Ce que les clients nous doivent, effets en cours et retards" : "Ce que nous devons aux fournisseurs et nos retards"}
       list={list}
+      filter={tags}
+      rowTags={(r) => [{ tag: `${kind}:${r.id}`, label: r.name }]}
       rowKey={(r) => r.id}
       onOpen={(r) => navigate(`/payments/statement/${KIND_SLUGS[kind]}/${r.id}`)}
       menu={(r) => menu(r, `/payments/statement/${KIND_SLUGS[kind]}/${r.id}`)}
-      searchPlaceholder={customer ? "Client, code, ville…" : "Fournisseur, code, ville…"}
+      searchPlaceholder={customer ? "Client, code, ville ou « > 1000 »…" : "Fournisseur, code, ville ou « > 1000 »…"}
       emptyIcon={<Scale size={18} />}
       emptyText={filter === "overdue" ? "Aucun retard de paiement" : "Aucun solde ouvert"}
       tabs={
         <Tabs
           value={filter}
-          onChange={(f) => setParams(f === "open" ? {} : { filter: f }, { replace: true })}
+          onChange={(f) => {
+            const next = new URLSearchParams(params); // the sort stays
+            f === "open" ? next.delete("filter") : next.set("filter", f);
+            setParams(next, { replace: true });
+          }}
           tabs={[
             { value: "open", label: "Soldes ouverts" },
             { value: "overdue", label: "En retard" },
@@ -56,9 +66,7 @@ export function BalancesPage() {
         totals && list.rows.length > 0 && (
           <div className="flex h-10 items-center gap-6 border-t border-border bg-panel px-6 text-[12px] text-fg-muted">
             <span className="mr-auto text-fg-subtle">Entrée : relevé de compte</span>
-            {customer && <span>Effets en cours : <span className="tnum text-fg">{formatAmount(totals.pending)}</span></span>}
-            <span>Échu : <span className={cn("tnum", totals.overdue > 0 && "text-danger")}>{formatAmount(totals.overdue)}</span></span>
-            <span>Solde total : <span className="tnum font-semibold text-fg">{formatAmount(totals.balance)}</span></span>
+            <span>Total échu : <span className={cn("tnum", totals.overdue > 0 && "text-danger")}>{formatAmount(totals.overdue)}</span></span>
           </div>
         )
       }

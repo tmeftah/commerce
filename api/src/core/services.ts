@@ -3,7 +3,7 @@ import { db, type Tx } from "../db/client";
 import type { AuthUser } from "../modules/types";
 import { AppError, conflict } from "../lib/errors";
 import { frDate, localToday } from "../lib/http";
-import { auditLog, sequences, settings, users } from "./schema";
+import { auditLog, listFilters, sequences, settings, users } from "./schema";
 
 export function audit(
   user: AuthUser | null,
@@ -18,6 +18,11 @@ export function audit(
     .values({ userId: user?.id ?? null, action, entity, entityId, summary: summary ?? null, data: data ?? null })
     .run();
 }
+
+/** Filters a user saved, for all their lists. */
+export const userListFilters = (userId: number) =>
+  db.select({ id: listFilters.id, listId: listFilters.listId, name: listFilters.name, params: listFilters.params, isDefault: listFilters.isDefault })
+    .from(listFilters).where(eq(listFilters.userId, userId)).orderBy(listFilters.id).all();
 
 export function getSetting<T>(key: string, fallback: T, tx: Tx = db): T {
   const row = tx.select().from(settings).where(eq(settings.key, key)).get();

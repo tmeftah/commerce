@@ -15,6 +15,11 @@ export function Badge({ children, tone = "neutral", className }: { children: Rea
   return <span className={cn("inline-flex h-[20px] items-center gap-1 whitespace-nowrap rounded-[5px] border px-1.5 text-[11px] font-medium", tones[tone], className)}>{children}</span>;
 }
 
+/** Who entered a document, in a narrow column of a list: a long name is cut, and whole in the tooltip. */
+export function CreatedBy({ name }: { name: string | null }) {
+  return <span className="block max-w-[92px] truncate text-[12px] text-fg-subtle" title={name ?? undefined}>{name ?? "—"}</span>;
+}
+
 export function Dot({ tone }: { tone: "ok" | "warn" | "danger" | "neutral" }) {
   const c = { ok: "bg-ok", warn: "bg-warn", danger: "bg-danger", neutral: "bg-fg-subtle" }[tone];
   return <span className={cn("inline-block size-1.5 shrink-0 rounded-full", c)} />;

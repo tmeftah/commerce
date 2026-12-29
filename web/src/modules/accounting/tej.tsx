@@ -107,8 +107,8 @@ export function TejPage() {
     ) },
     { key: "nature", header: "Nature", width: "220px", cell: (r) => <span className="text-[12px] text-fg-muted">{tejOperation(r.code)?.label ?? "—"}</span> },
     { key: "rate", header: "Taux", width: "64px", align: "right", cell: (r) => <span className="text-fg-muted">{formatRate(r.rateBp)}</span> },
-    { key: "base", header: "Base TTC", width: "120px", align: "right", cell: (r) => formatAmount(r.base) },
-    { key: "amount", header: "Retenue", width: "104px", align: "right", cell: (r) => formatAmount(r.amount) },
+    { key: "base", header: "Base TTC", width: "120px", align: "right", sum: (r) => r.base, cell: (r) => formatAmount(r.base) },
+    { key: "amount", header: "Retenue", width: "104px", align: "right", sum: (r) => r.amount, cell: (r) => formatAmount(r.amount) },
     { key: "state", header: "TEJ", width: "116px", cell: (r) => <Badge tone={STATES[r.state].tone}>{STATES[r.state].label}</Badge> },
   ];
 
@@ -161,6 +161,7 @@ export function TejPage() {
           )}
         </div>
         <DataTable
+          tableId="accounting.tej"
           rows={d?.rows ?? []} columns={cols} rowKey={(r) => r.paymentId} loading={q.isLoading} active={active} onActiveChange={setActive} onOpen={mayOpen("/payments/") ? (r) => navigate(`/payments/${r.paymentId}`) : undefined}
           empty={loadFailed(q) ? <LoadError query={q} /> : <EmptyState title="Aucune retenue ce mois-ci">Il n'y a pas de fichier à déposer.</EmptyState>}
         />
@@ -186,7 +187,6 @@ export function TejPage() {
         <div className="flex min-h-10 flex-wrap items-center justify-end gap-x-6 gap-y-1 border-t border-border bg-panel px-6 py-2 text-[12px] text-fg-muted">
           <span>{plural(d.rows.length, "certificat", "certificats")}</span>
           {incomplete > 0 && <span className="text-danger">{plural(incomplete, "incomplet", "incomplets")}</span>}
-          <span>Retenues : <span className="tnum font-medium text-fg">{formatAmount(d.total)}</span></span>
         </div>
       )}
       {accepting && <AcceptDialog file={accepting} onClose={() => setAccepting(null)} />}

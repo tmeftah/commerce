@@ -87,6 +87,7 @@ export function ProductsPage() {
   return (
     <ListPage
       title="Produits"
+      tableId="products.items"
       subtitle="Articles, variantes et prix"
       list={list}
       rowKey={(r) => r.id}

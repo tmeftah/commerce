@@ -9,8 +9,8 @@ import { hashPassword, isWeakPassword, sha256, verifyNothing, verifyPassword } f
 import { enabledModules } from "../modules/state";
 import type { AppEnv, AuthUser } from "../modules/types";
 import { clientIp, createSession, destroyOtherSessions, destroySession, requireAuth, SESSION_COOKIE } from "./auth";
-import { audit, DEFAULT_COMPANY, getSetting } from "./services";
-import { users } from "./schema";
+import { audit, DEFAULT_COMPANY, getSetting, userListFilters } from "./services";
+import { tableLayouts, users } from "./schema";
 
 /*
  * Brute force protection, in memory: attempts per 10 minutes. The limit per account holds whatever
@@ -36,11 +36,15 @@ function attempt(limits: [key: string, max: number][]) {
 }
 
 export function meResponse(user: AuthUser) {
+  const layouts = db.select({ id: tableLayouts.tableId, layout: tableLayouts.layout }).from(tableLayouts).where(eq(tableLayouts.userId, user.id)).all();
   return {
     user: { id: user.id, username: user.username, name: user.name, isSuperadmin: user.isSuperadmin, mustChangePassword: user.mustChangePassword },
     permissions: user.isSuperadmin ? ["*"] : [...user.permissions],
     modules: enabledModules().map((m) => ({ id: m.id, name: m.name })),
     company: getSetting("company", DEFAULT_COMPANY),
+    // here rather than in a request of their own: the lists open with the right columns at once
+    tableLayouts: Object.fromEntries(layouts.map((l) => [l.id, l.layout])),
+    listFilters: userListFilters(user.id),
   };
 }
 

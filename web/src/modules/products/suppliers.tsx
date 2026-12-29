@@ -39,6 +39,7 @@ export function SuppliersPage() {
     <>
       <ListPage
         title="Fournisseurs"
+        tableId="products.suppliers"
         list={list}
         rowKey={(r) => r.id}
         onOpen={(r) => navigate(`/suppliers/${r.id}`)}

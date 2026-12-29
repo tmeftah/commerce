@@ -40,7 +40,7 @@ export function StockSettingsPage() {
               { key: "name", header: "Nom", cell: (r) => <span className="font-medium">{r.name}</span> },
               { key: "address", header: "Adresse", cell: (r) => <span className="text-fg-muted">{r.address}</span> },
               {
-                key: "flags", header: "", width: "200px", align: "right",
+                key: "flags", header: "", label: "Statut", width: "200px", align: "right",
                 cell: (r) => (
                   <span className="inline-flex gap-1.5">
                     {r.isDefault && <Badge tone="solid">Par défaut</Badge>}

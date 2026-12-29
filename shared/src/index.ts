@@ -10,3 +10,4 @@ export * from "./accounting";
 export * from "./obligations";
 export * from "./tej";
 export * from "./radar";
+export * from "./tags";

@@ -27,7 +27,7 @@ export function StockPage() {
   const warehouseId = Number(params.get("warehouseId")) || null;
   const filter = (params.get("filter") ?? "") as Filter;
   const list = useServerList<LevelRow>("/stock/levels", { warehouseId, filter });
-  const data = list.query.data as { value?: number; low?: number } | undefined;
+  const data = list.query.data as { low?: number } | undefined;
   const canCosts = can("products.costs.view");
   const canMin = can("stock.adjustments.manage") && !!warehouseId;
 
@@ -52,6 +52,8 @@ export function StockPage() {
   return (
     <ListPage
       title="État du stock"
+      tableId="stock.levels"
+      filtersId="stock.levels"
       subtitle={warehouseId ? warehouses.data?.find((w) => w.id === warehouseId)?.name : "Tous les dépôts"}
       list={list}
       rowKey={(r) => r.variantId}
@@ -88,11 +90,8 @@ export function StockPage() {
       }
       footer={
         list.rows.length > 0 && (
-          <div className="flex h-9 items-center justify-end gap-6 border-t border-border bg-panel px-6 text-[12px] text-fg-muted">
-            <span className="mr-auto text-fg-subtle">Entrée : mouvements de l'article · réservé = commandes validées non livrées</span>
-            {canCosts && data?.value != null && (
-              <span>Valeur du stock (coût d'achat) : <span className="tnum font-medium text-fg">{formatAmount(data.value)}</span> DT</span>
-            )}
+          <div className="flex h-9 items-center border-t border-border bg-panel px-6 text-[12px] text-fg-subtle">
+            Entrée : mouvements de l'article · réservé = commandes validées non livrées{canCosts && " · valeur au coût d'achat"}
           </div>
         )
       }

@@ -24,6 +24,7 @@ export function AuditPage() {
   return (
     <ListPage
       title="Journal d'activité"
+      tableId="core.audit"
       subtitle="Qui a fait quoi, et quand"
       list={list}
       rowKey={(r) => r.id}

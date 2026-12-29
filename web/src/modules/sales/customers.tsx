@@ -29,6 +29,7 @@ export function CustomersPage() {
     <>
       <ListPage
         title="Clients"
+        tableId="sales.customers"
         list={list}
         rowKey={(r) => r.id}
         onOpen={(r) => navigate(`/customers/${r.id}`)}

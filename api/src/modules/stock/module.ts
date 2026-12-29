@@ -8,6 +8,7 @@ import { db, type Tx } from "../../db/client";
 import { crud } from "../../lib/crud";
 import { conflict, forbidden, notFound, validationError } from "../../lib/errors";
 import { body, idParam, pageQuery, paged, sentVersion } from "../../lib/http";
+import { byLabel, byText, sorting, sortRows } from "../../lib/sort";
 import { products, units, variants } from "../products/schema";
 import type { ApiModule, AppEnv, AuthUser } from "../types";
 import { stockCosts, stockLevels, stockMovements, stockOperationLines, stockOperations, warehouses, MOVEMENT_KINDS, type MovementKind } from "./schema";
@@ -95,14 +96,21 @@ const levelsRoutes = new Hono<AppEnv>()
     const user = c.get("user");
     const p = pageQuery(c);
     const { wh, base, where } = levelsQuery(c.req.query());
-    const rows = db.all<LevelRow>(sql`select * from (${base}) t where ${where} order by t.productName, t.sku limit ${p.pageSize} offset ${p.offset}`);
+    const costs = can(user, COSTS);
+    const sort = c.req.query("sort");
+    // what is reserved is worked out below, so these two need every row
+    const computed = /^-?(reserved|available)$/.test(sort ?? "");
+    const order = sorting(sort, {
+      sku: byText(sql`t.sku`), label: byText(sql`t.productName`), onHand: sql`t.onHand`, min: sql`t.minQty`,
+      ...(costs ? { value: sql`(max(0, t.onHand) * t.unitCost)` } : {}),
+    }, [sql`t.productName`, sql`t.sku`]);
+    const rows = db.all<LevelRow>(sql`select * from (${base}) t where ${where} order by ${sql.join(order.orderBy, sql`, `)} ${computed ? sql`` : sql`limit ${p.pageSize} offset ${p.offset}`}`);
     const agg = db.get<{ n: number; value: number; low: number }>(
       sql`select count(*) as n, coalesce(sum(case when t.onHand > 0 then t.onHand * coalesce(t.unitCost, 0) else 0 end), 0) / 1000.0 as value,
                  sum(case when t.minQty is not null and t.onHand < t.minQty then 1 else 0 end) as low
           from (${base}) t where ${where}`,
     )!;
-    const reserved = reservedQuantities(db, rows.map((r) => r.variantId));
-    const costs = can(user, COSTS);
+    const reserved = reservedQuantities(db, computed ? undefined : rows.map((r) => r.variantId));
     const items = rows.map((r) => {
       const res = reservedFor(reserved, r.variantId, wh);
       return {
@@ -112,7 +120,9 @@ const levelsRoutes = new Hono<AppEnv>()
         ...(costs ? { unitCost: r.unitCost, value: r.unitCost != null ? Math.round((Math.max(0, r.onHand) * r.unitCost) / 1000) : null } : {}),
       };
     });
-    return c.json({ ...paged(items, agg.n, p), low: agg.low, ...(costs ? { value: Math.round(agg.value) } : {}) });
+    const byStock = sortRows(sort, items, { reserved: (r) => r.reserved, available: (r) => r.available });
+    const page = computed ? byStock.rows.slice(p.offset, p.offset + p.pageSize) : items;
+    return c.json({ ...paged(page, agg.n, p, costs ? { value: Math.round(agg.value) } : undefined, [...order.sorts, ...byStock.sorts]), low: agg.low });
   })
   .put("/min", requirePerm(SK.adjust), async (c) => {
     const input = await body(c, minQtyInput);
@@ -168,6 +178,9 @@ const movementsRoutes = new Hono<AppEnv>().get("/", requirePerm(SK.movements), (
         ${warehouseId ? sql`and m2.warehouse_id = ${warehouseId}` : sql``}
         and (m2.date < ${stockMovements.date} or (m2.date = ${stockMovements.date} and m2.id <= ${stockMovements.id})))`
     : sql<null>`null`;
+  const order = sorting(q.sort, {
+    date: stockMovements.date, kind: stockMovements.kind, ref: byText(stockMovements.reference), article: byText(products.name), wh: byText(warehouses.name), qty: stockMovements.quantity, user: byText(users.name),
+  }, [desc(stockMovements.date), desc(stockMovements.id)]);
   const items = db
     .select({
       id: stockMovements.id, date: stockMovements.date, createdAt: stockMovements.createdAt, kind: stockMovements.kind, quantity: stockMovements.quantity,
@@ -183,13 +196,13 @@ const movementsRoutes = new Hono<AppEnv>().get("/", requirePerm(SK.movements), (
     .leftJoin(units, eq(units.id, products.unitId))
     .leftJoin(users, eq(users.id, stockMovements.userId))
     .where(where)
-    .orderBy(desc(stockMovements.date), desc(stockMovements.id))
+    .orderBy(...order.orderBy)
     .limit(p.pageSize)
     .offset(p.offset)
     .all()
     .map(({ productName, variantName, hasVariants, ...m }) => ({ ...m, label: hasVariants && variantName ? `${productName} — ${variantName}` : productName }));
   const total = db.select({ n: count() }).from(stockMovements).innerJoin(variants, eq(variants.id, stockMovements.variantId)).where(where).get()!.n;
-  return c.json(paged(items, total, p));
+  return c.json(paged(items, total, p, undefined, order.sorts));
 });
 
 /* ───────────────────────────── operations ───────────────────────────── */
@@ -216,24 +229,29 @@ const operationsRoutes = new Hono<AppEnv>()
       q.status === "draft" || q.status === "validated" ? eq(stockOperations.status, q.status) : undefined,
       p.q ? or(like(stockOperations.number, `%${p.q.toUpperCase()}%`), like(stockOperations.reason, `%${p.q}%`)) : undefined,
     );
+    const lineCount = sql<number>`(select count(*) from stock_operation_lines l where l.operation_id = ${stockOperations.id})`;
+    const order = sorting(q.sort, {
+      number: stockOperations.number, type: byLabel(stockOperations.type, Object.fromEntries(Object.entries(OPERATION_LABELS).map(([k, l]) => [k, l.one]))), date: stockOperations.date,
+      wh: byText(warehouses.name), reason: byText(stockOperations.reason), lines: lineCount, user: byText(users.name),
+    }, [desc(stockOperations.date), desc(stockOperations.id)]);
     const items = db
       .select({
         id: stockOperations.id, type: stockOperations.type, status: stockOperations.status, number: stockOperations.number, date: stockOperations.date,
         reason: stockOperations.reason, warehouseName: warehouses.name,
         targetWarehouseName: sql<string | null>`(select name from warehouses w2 where w2.id = ${stockOperations.targetWarehouseId})`,
-        lineCount: sql<number>`(select count(*) from stock_operation_lines l where l.operation_id = ${stockOperations.id})`,
+        lineCount,
         userName: users.name,
       })
       .from(stockOperations)
       .innerJoin(warehouses, eq(warehouses.id, stockOperations.warehouseId))
       .leftJoin(users, eq(users.id, stockOperations.createdBy))
       .where(where)
-      .orderBy(desc(stockOperations.date), desc(stockOperations.id))
+      .orderBy(...order.orderBy)
       .limit(p.pageSize)
       .offset(p.offset)
       .all();
     const total = db.select({ n: count() }).from(stockOperations).where(where).get()!.n;
-    return c.json(paged(items, total, p));
+    return c.json(paged(items, total, p, undefined, order.sorts));
   })
   .get("/:id", (c) => {
     if (!canViewOps(c.get("user"))) throw forbidden();

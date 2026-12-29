@@ -174,9 +174,17 @@ export function AllocationTable({ kind, docs, value, alloc, onChange, errors }: 
             );
           })}
         </tbody>
+        <tfoot>
+          <tr className="border-t border-border bg-subtle/50">
+            <td colSpan={3} className="px-4 py-2 text-fg-muted">Total</td>
+            <td className="px-2 text-right tnum text-fg-muted">{formatAmount(docs.reduce((s, d) => s + d.total, 0))}</td>
+            <td className="px-2 text-right tnum">{formatAmount(docs.reduce((s, d) => s + d.remaining, 0))}</td>
+            <td className="px-3 text-right font-semibold tnum">{formatAmount(allocated)}</td>
+            <td />
+          </tr>
+        </tfoot>
       </table>
       <div className="flex items-center justify-end gap-6 border-t border-border bg-subtle/50 px-4 py-2 text-[12px] text-fg-muted">
-        <span>Affecté : <span className="tnum font-medium text-fg">{formatAmount(allocated)}</span></span>
         <span className={cn(value - allocated < 0 && "text-danger")}>
           {value - allocated < 0 ? "Dépassement" : "Acompte non lettré"} : <span className="tnum font-medium">{formatAmount(Math.abs(value - allocated))}</span>
         </span>

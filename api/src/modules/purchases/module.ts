@@ -3,13 +3,17 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { normalizeSearch, PURCHASE_LABELS, PURCHASE_TYPES, type PurchaseType } from "@app/shared";
 import { can, requirePerm } from "../../core/auth";
+import { byCount, creatorHits, readTags, tagLabels, tagWhere, type TagHit } from "../../lib/tags";
+import { users } from "../../core/schema";
 import { assertOpenPeriod, audit, setSetting } from "../../core/services";
 import { db, type Tx } from "../../db/client";
 import { assertNotInvoicedAgain, candidateDocuments, doubleEntries, keptQuantity, openQuantitySql, setOrderClosed } from "../../lib/chain";
 import { conflict, forbidden, notFound } from "../../lib/errors";
 import { body, frDate, idParam, localToday, pageQuery, paged, sentVersion, zStr } from "../../lib/http";
+import { byText, sorting } from "../../lib/sort";
 import { enrichRows, runHook, type PurchaseDocumentEvent } from "../hooks";
 import { suppliers } from "../products/schema";
+import { searchWords } from "../products/service";
 import { assertNoBlock, listSome, previewIssues, type Issue } from "../issues";
 import type { ApiModule, AppEnv, AuthUser, PermissionDef } from "../types";
 import { replenish } from "./replenish";
@@ -90,38 +94,65 @@ const documentsRoutes = new Hono<AppEnv>()
     const types = (qs.type ? (qs.type.split(",") as PurchaseType[]) : viewableTypes(user)).filter((t) => canDoc(user, t, "view"));
     if (!types.length) throw forbidden();
     const words = normalizeSearch(p.q).split(" ").filter(Boolean);
+    const tags = readTags(qs.tags);
     const where = and(
       inArray(purchaseDocuments.type, types),
       qs.status ? inArray(purchaseDocuments.status, qs.status.split(",") as ("draft" | "validated" | "cancelled")[]) : undefined,
       Number(qs.supplierId) ? eq(purchaseDocuments.supplierId, Number(qs.supplierId)) : undefined,
       qs.from ? gte(purchaseDocuments.date, qs.from) : undefined,
       qs.to ? lte(purchaseDocuments.date, qs.to) : undefined,
+      tagWhere(tags, { supplier: purchaseDocuments.supplierId, user: purchaseDocuments.createdBy, date: purchaseDocuments.date, amount: purchaseDocuments.total, pay: (state) => runHook("purchases.documents.payState", state)[0] }, user),
       ...words.map((w) => or(like(purchaseDocuments.number, `%${w}%`), like(suppliers.search, `%${w}%`), like(purchaseDocuments.supplierReference, `%${w}%`))),
     );
+    const order = sorting(qs.sort, {
+      number: purchaseDocuments.number, date: purchaseDocuments.date, supplier: byText(suppliers.name), ref: byText(purchaseDocuments.supplierReference), due: purchaseDocuments.dueDate, net: purchaseDocuments.net, total: purchaseDocuments.total, user: byText(users.name),
+    }, [desc(purchaseDocuments.date), desc(purchaseDocuments.id)]);
     const items = db
       .select({
         id: purchaseDocuments.id, type: purchaseDocuments.type, status: purchaseDocuments.status, number: purchaseDocuments.number, date: purchaseDocuments.date,
         dueDate: purchaseDocuments.dueDate, supplierReference: purchaseDocuments.supplierReference,
         supplierId: purchaseDocuments.supplierId, supplierName: suppliers.name, supplierCode: suppliers.code,
-        net: purchaseDocuments.net, tax: purchaseDocuments.tax, total: purchaseDocuments.total,
+        createdBy: purchaseDocuments.createdBy, createdByName: users.name, net: purchaseDocuments.net, tax: purchaseDocuments.tax, total: purchaseDocuments.total,
         closed: sql<boolean>`${purchaseDocuments.closedAt} is not null`.mapWith(Boolean),
         derivedCount: sql<number>`(select count(*) from purchase_document_links k join purchase_documents t on t.id = k.target_id where k.source_id = ${purchaseDocuments.id} and t.status <> 'cancelled')`,
         pendingLines: sql<number>`(select count(*) from purchase_document_lines l where l.document_id = ${purchaseDocuments.id} and not exists (select 1 from purchase_document_lines c join purchase_documents cd on cd.id = c.document_id where c.source_line_id = l.id and cd.status <> 'cancelled' group by cd.type having sum(c.quantity - ${sql.raw(keptQuantity("purchases", "c.id"))}) >= l.quantity) and (${purchaseDocuments.type} <> 'order' or (select ${openQuantitySql("purchases")} from purchase_documents d where d.id = l.document_id) > 0))`,
       })
       .from(purchaseDocuments)
       .innerJoin(suppliers, eq(suppliers.id, purchaseDocuments.supplierId))
+      .leftJoin(users, eq(users.id, purchaseDocuments.createdBy))
       .where(where)
-      .orderBy(desc(purchaseDocuments.date), desc(purchaseDocuments.id))
+      .orderBy(...order.orderBy)
       .limit(p.pageSize)
       .offset(p.offset)
       .all();
     const agg = db
-      .select({ n: count(), sum: sql<number>`coalesce(sum(case when ${purchaseDocuments.status} <> 'cancelled' then ${purchaseDocuments.total} else 0 end), 0)` })
+      .select({
+        n: count(),
+        net: sql<number>`coalesce(sum(case when ${purchaseDocuments.status} <> 'cancelled' then ${purchaseDocuments.net} end), 0)`,
+        total: sql<number>`coalesce(sum(case when ${purchaseDocuments.status} <> 'cancelled' then ${purchaseDocuments.total} end), 0)`,
+      })
       .from(purchaseDocuments)
       .innerJoin(suppliers, eq(suppliers.id, purchaseDocuments.supplierId))
       .where(where)
       .get()!;
-    return c.json({ ...paged(enrichRows(items, runHook("purchases.documents.list", items)), agg.n, p), sum: agg.sum });
+    return c.json({ ...paged(enrichRows(items, runHook("purchases.documents.list", items)), agg.n, p, { net: agg.net, total: agg.total }, order.sorts), tagLabels: tagLabels(tags, { supplier: suppliers }) });
+  })
+  /** Suppliers and users found in this list, to filter it by. */
+  .get("/tags", (c) => {
+    const user = c.get("user");
+    const qs = c.req.query();
+    const types = (qs.type ? (qs.type.split(",") as PurchaseType[]) : viewableTypes(user)).filter((t) => canDoc(user, t, "view"));
+    if (!types.length) throw forbidden();
+    const q = qs.q ?? "";
+    if (!normalizeSearch(q)) return c.json({ items: [] });
+    const where = and(
+      inArray(purchaseDocuments.type, types),
+      qs.status ? inArray(purchaseDocuments.status, qs.status.split(",") as ("draft" | "validated" | "cancelled")[]) : undefined,
+    );
+    const parties = db.select({ id: suppliers.id, name: suppliers.name, n: count() }).from(purchaseDocuments).innerJoin(suppliers, eq(suppliers.id, purchaseDocuments.supplierId))
+      .where(and(where, searchWords(suppliers.search, q))).groupBy(suppliers.id).orderBy(byCount).limit(5).all();
+    const creators = db.select({ id: users.id, name: users.name, n: count() }).from(purchaseDocuments).innerJoin(users, eq(users.id, purchaseDocuments.createdBy)).where(where).groupBy(users.id).orderBy(byCount).all();
+    return c.json({ items: [...parties.map((r): TagHit => ({ tag: `supplier:${r.id}`, label: r.name, count: r.n })), ...creatorHits(creators, q)] });
   })
   .get("/:id", (c) => {
     const doc = loadPurchase(idParam(c));

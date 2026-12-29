@@ -22,8 +22,6 @@ type Cell = string | number | null;
 /** A column of the table and of the exported file. */
 interface Col<T> extends Column<T> {
   csv: (r: T) => Cell;
-  /** Summed at the bottom. */
-  sum?: (r: T) => number;
 }
 
 /** Monthly journals: the documents behind each figure of the declaration. */
@@ -122,13 +120,8 @@ function Journal<T extends { id: number }>({ q, rows, cols, extra, name, empty, 
         {tabs}
       </PageHeader>
       <div className="min-h-0 flex-1 overflow-auto">
-        <DataTable rows={rows} columns={cols} rowKey={(r) => r.id} loading={q.isLoading} active={active} onActiveChange={setActive} onOpen={onOpen} empty={loadFailed(q) ? <LoadError query={q} /> : <EmptyState title={empty} />} />
+        <DataTable tableId={`accounting.journal.${name}`} rows={rows} columns={cols} rowKey={(r) => r.id} loading={q.isLoading} active={active} onActiveChange={setActive} onOpen={onOpen} empty={loadFailed(q) ? <LoadError query={q} /> : <EmptyState title={empty} />} />
       </div>
-      {rows.length > 0 && (
-        <div className="flex min-h-10 flex-wrap items-center justify-end gap-x-6 gap-y-1 border-t border-border bg-panel px-6 py-2 text-[12px] text-fg-muted">
-          {cols.filter((c) => c.sum).map((c) => <span key={c.key}>{c.header} : <span className="tnum font-medium text-fg">{formatAmount(total(c))}</span></span>)}
-        </div>
-      )}
     </div>
   );
 }
