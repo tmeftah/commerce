@@ -10,6 +10,7 @@ import { db, type Tx } from "../../db/client";
 import { assertNotInvoicedAgain, candidateDocuments, doubleEntries, keptQuantity, openQuantitySql, setOrderClosed } from "../../lib/chain";
 import { conflict, forbidden, notFound } from "../../lib/errors";
 import { body, frDate, idParam, localToday, pageQuery, paged, sentVersion, zStr } from "../../lib/http";
+import { byText, sorting } from "../../lib/sort";
 import { enrichRows, runHook, type PurchaseDocumentEvent } from "../hooks";
 import { suppliers } from "../products/schema";
 import { searchWords } from "../products/service";
@@ -103,6 +104,9 @@ const documentsRoutes = new Hono<AppEnv>()
       tagWhere(tags, { supplier: purchaseDocuments.supplierId, user: purchaseDocuments.createdBy, date: purchaseDocuments.date, amount: purchaseDocuments.total, pay: (state) => runHook("purchases.documents.payState", state)[0] }, user),
       ...words.map((w) => or(like(purchaseDocuments.number, `%${w}%`), like(suppliers.search, `%${w}%`), like(purchaseDocuments.supplierReference, `%${w}%`))),
     );
+    const order = sorting(qs.sort, {
+      number: purchaseDocuments.number, date: purchaseDocuments.date, supplier: byText(suppliers.name), ref: byText(purchaseDocuments.supplierReference), due: purchaseDocuments.dueDate, net: purchaseDocuments.net, total: purchaseDocuments.total, user: byText(users.name),
+    }, [desc(purchaseDocuments.date), desc(purchaseDocuments.id)]);
     const items = db
       .select({
         id: purchaseDocuments.id, type: purchaseDocuments.type, status: purchaseDocuments.status, number: purchaseDocuments.number, date: purchaseDocuments.date,
@@ -117,7 +121,7 @@ const documentsRoutes = new Hono<AppEnv>()
       .innerJoin(suppliers, eq(suppliers.id, purchaseDocuments.supplierId))
       .leftJoin(users, eq(users.id, purchaseDocuments.createdBy))
       .where(where)
-      .orderBy(desc(purchaseDocuments.date), desc(purchaseDocuments.id))
+      .orderBy(...order.orderBy)
       .limit(p.pageSize)
       .offset(p.offset)
       .all();
@@ -131,7 +135,7 @@ const documentsRoutes = new Hono<AppEnv>()
       .innerJoin(suppliers, eq(suppliers.id, purchaseDocuments.supplierId))
       .where(where)
       .get()!;
-    return c.json({ ...paged(enrichRows(items, runHook("purchases.documents.list", items)), agg.n, p, { net: agg.net, total: agg.total }), tagLabels: tagLabels(tags, { supplier: suppliers }) });
+    return c.json({ ...paged(enrichRows(items, runHook("purchases.documents.list", items)), agg.n, p, { net: agg.net, total: agg.total }, order.sorts), tagLabels: tagLabels(tags, { supplier: suppliers }) });
   })
   /** Suppliers and users found in this list, to filter it by. */
   .get("/tags", (c) => {

@@ -9,7 +9,7 @@ import { hashPassword, isWeakPassword, sha256, verifyNothing, verifyPassword } f
 import { enabledModules } from "../modules/state";
 import type { AppEnv, AuthUser } from "../modules/types";
 import { clientIp, createSession, destroyOtherSessions, destroySession, requireAuth, SESSION_COOKIE } from "./auth";
-import { audit, DEFAULT_COMPANY, getSetting } from "./services";
+import { audit, DEFAULT_COMPANY, getSetting, userListFilters } from "./services";
 import { tableLayouts, users } from "./schema";
 
 /*
@@ -44,6 +44,7 @@ export function meResponse(user: AuthUser) {
     company: getSetting("company", DEFAULT_COMPANY),
     // here rather than in a request of their own: the lists open with the right columns at once
     tableLayouts: Object.fromEntries(layouts.map((l) => [l.id, l.layout])),
+    listFilters: userListFilters(user.id),
   };
 }
 

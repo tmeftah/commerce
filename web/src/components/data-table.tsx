@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type MouseEvent as RowMouseEvent, type ReactNode } from "react";
-import { Ellipsis } from "lucide-react";
+import { ArrowDown, ArrowUp, Ellipsis } from "lucide-react";
 import { formatAmount } from "@app/shared";
-import { arrange, moveColumn } from "@/lib/columns";
+import { arrange, moveColumn, nextSort } from "@/lib/columns";
 import { useTableLayout } from "@/lib/table-layout";
 import { cn } from "@/lib/utils";
 import { useHotkey } from "@/lib/hotkeys";
@@ -49,6 +49,9 @@ export function DataTable<T>({
   menu,
   tableId,
   sums,
+  sort,
+  onSort,
+  sorts,
   totalLabel = "Total",
 }: {
   rows: T[];
@@ -69,6 +72,11 @@ export function DataTable<T>({
   tableId?: string;
   /** Totals by column key, from the server: the rows here are only one page. */
   sums?: Record<string, number>;
+  /** Column the rows are sorted by: "total", or "-total" from the largest. */
+  sort?: string;
+  onSort?: (sort: string | undefined) => void;
+  /** Columns whose title sorts the list when clicked. */
+  sorts?: string[];
   totalLabel?: string;
 }) {
   const [activeState, setActiveState] = useState(0);
@@ -232,9 +240,15 @@ export function DataTable<T>({
       <table className="w-full border-separate border-spacing-0 text-[12.5px]">
         <thead className="sticky top-0 z-10">
           <tr>
-            {cols.map((c) => (
+            {cols.map((c) => {
+              const sortable = !!onSort && !!sorts?.includes(c.key);
+              const sorted = !sortable ? null : sort === c.key ? "ascending" : sort === `-${c.key}` ? "descending" : null;
+              const Arrow = (sorted ?? (c.align === "right" ? "descending" : "ascending")) === "descending" ? ArrowDown : ArrowUp;
+              return (
               <th
                 key={c.key}
+                aria-sort={sorted ?? undefined}
+                onClick={sortable ? () => onSort!(nextSort(sort, c.key, c.align === "right")) : undefined}
                 style={{ width: c.width }}
                 draggable={(!!tableId && c.key !== "__sel" && all.length > 1) || undefined}
                 onDragStart={(e) => {
@@ -258,13 +272,32 @@ export function DataTable<T>({
                   "h-8 whitespace-nowrap border-b border-border bg-bg/95 px-3 text-left text-[11px] font-medium uppercase tracking-[0.04em] text-fg-subtle backdrop-blur first:pl-6 last:pr-6",
                   c.align === "right" && "text-right",
                   c.align === "center" && "text-center",
+                  sortable && "group/title cursor-pointer hover:text-fg",
+                  sorted && "text-fg",
                   drag?.key === c.key && "opacity-50",
                   drag?.over === c.key && drag.key !== c.key && (drag.after ? "shadow-[inset_-2px_0_0_var(--fg)]" : "shadow-[inset_2px_0_0_var(--fg)]"),
                 )}
               >
-                {c.header}
+                {sortable ? (
+                  // the arrow hangs in the margin: sorting moves no column
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    title={sorted ? undefined : "Cliquez pour trier"}
+                    className="relative"
+                    onKeyDown={(e) => {
+                      if (e.key !== "Enter" && e.key !== " ") return;
+                      e.preventDefault(); // Enter also opens the row
+                      e.currentTarget.click();
+                    }}
+                  >
+                    {c.header}
+                    <Arrow size={11} aria-hidden className={cn("absolute top-1/2 -translate-y-1/2", c.align === "right" ? "-left-3.5" : "-right-3.5", !sorted && "opacity-0 group-hover/title:opacity-50")} />
+                  </span>
+                ) : c.header}
               </th>
-            ))}
+              );
+            })}
           </tr>
         </thead>
         {menu ? <RowMenu menu={menuRow && menu(menuRow)}>{lines}</RowMenu> : lines}

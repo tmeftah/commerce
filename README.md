@@ -177,6 +177,12 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
   unknown tag is refused. Same kind: either; different kinds: both,
   so the limits of dates (`after`, `from`, `before`, `to`) are kinds of their own. The payment state comes from the hooks
   `sales|purchases.documents.payState`.
+- **Saved filters.** Per user and list (`user_list_filters`, sent with `/auth/me`): the query string of the page under a
+  name. Give a `ListPage` a `filtersId` only if everything that filters it is in the address. The starred one is applied
+  when the list is opened from a link without parameters. Renaming a parameter or a `filtersId` breaks what users saved.
+- **Sorting.** `?sort=total` or `-total`, by column key. Each list says what it can sort by (`sorting()` or `sortRows()` in
+  `api/src/lib/sort.ts`) and answers it as `sorts`; only those titles are clickable. Empty values come last both ways.
+  Product prices are left out: they are worked out one by one.
 - **Columns per user.** A list with a `tableId` lets each user hide and move its columns (*Colonnes* at the end of the
   headers, or dragging a header). Saved in `user_table_layouts`, sent with `/auth/me`. Renaming a `tableId` or a column
   key loses what users chose. Exports always hold every column.

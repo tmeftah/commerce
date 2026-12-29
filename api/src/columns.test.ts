@@ -1,7 +1,8 @@
-// Totals, columns and filter tags of the lists.
+// Totals, columns, sorting and filter tags of the lists.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Client, session, startApp, stopApp } from "./test-app";
-import { arrange, mergeOrder, moveColumn, toggleColumn } from "../../web/src/lib/columns";
+import { filterOf } from "../../web/src/lib/filter-params";
+import { arrange, mergeOrder, moveColumn, nextSort, toggleColumn } from "../../web/src/lib/columns";
 
 const cols = (...keys: string[]) => keys.map((key) => ({ key }));
 const keys = (list: { key: string }[]) => list.map((c) => c.key).join("");
@@ -30,6 +31,23 @@ describe("arranging columns", () => {
     expect(moved.order.filter((k) => k !== "d").join("")).toBe("cab");
   });
   it("never leaves a list without columns", () => expect(keys(arrange(cols("a", "b"), { order: ["a", "b", "c"], hidden: ["a", "b"] }).shown)).toBe("ab"));
+});
+
+describe("clicking a title", () => {
+  const clicks = (numbers: boolean) => [1, 2, 3].reduce<(string | undefined)[]>((s) => [...s, nextSort(s.at(-1), "x", numbers)], [undefined]).slice(1);
+  it("sorts names up first, numbers down first, then the usual order again", () => {
+    expect(clicks(false)).toEqual(["x", "-x", undefined]);
+    expect(clicks(true)).toEqual(["-x", "x", undefined]);
+    expect(nextSort("-date", "total", true)).toBe("-total");
+  });
+});
+
+describe("what a saved filter keeps", () => {
+  it("compares addresses whatever their order, without the text of a search", () => {
+    expect(filterOf(new URLSearchParams("tag=date:month&sort=-total&tag=customer:2&q=x"))).toBe(filterOf(new URLSearchParams("sort=-total&tag=customer:2&tag=date:month")));
+    expect(filterOf(new URLSearchParams("q=ben"))).toBe("");
+    expect(filterOf(new URLSearchParams("tag=date:month&status="))).toBe("tag=date%3Amonth");
+  });
 });
 
 describe("on the server", () => {
@@ -87,6 +105,104 @@ describe("on the server", () => {
       expect(open.createdByName, path).toBeTruthy();
       expect(items[0].createdByName, path).toBe(open.createdByName);
     }
+  });
+
+  describe("saved filters", () => {
+    const mine = async (who: Client) => (await who.get("/auth/me")).data.listFilters as { id: number; listId: string; name: string; params: string; isDefault: boolean }[];
+    const save = (who: Client, list: string, name: string, params: string, isDefault = false) => who.put(`/core/list-filters/${list}`, { name, params, isDefault });
+
+    it("belong to one user, replace themselves by name, and open one list at most", async () => {
+      expect((await save(gerant, "sales.invoice", "À relancer", "tag=pay:overdue", true)).status).toBe(200);
+      await save(gerant, "sales.invoice", "Gros montants", "sort=-total", true);
+      await save(gerant, "sales.quote", "Ce mois", "tag=date:month", true);
+      expect(await mine(clerk)).toEqual([]);
+      const read = async () => (await mine(gerant)).map((f) => [f.listId, f.name, f.params, f.isDefault]);
+      expect(await read()).toEqual([["sales.invoice", "À relancer", "tag=pay:overdue", false], ["sales.invoice", "Gros montants", "sort=-total", true], ["sales.quote", "Ce mois", "tag=date:month", true]]);
+      const { data } = await save(gerant, "sales.invoice", "À relancer", "tag=pay:open");
+      expect(data).toEqual(await mine(gerant));
+      expect((await read())[0]).toEqual(["sales.invoice", "À relancer", "tag=pay:open", false]);
+
+      const [first] = await mine(gerant);
+      await clerk.del(`/core/list-filters/${first.id}`);
+      expect(await mine(gerant)).toHaveLength(3);
+      for (const f of await mine(gerant)) await gerant.del(`/core/list-filters/${f.id}`);
+      expect(await mine(gerant)).toEqual([]);
+    });
+
+    it("need a name and something to filter", async () => {
+      expect((await save(gerant, "sales.invoice", " ", "sort=total")).status).toBe(422);
+      expect((await save(gerant, "sales.invoice", "Tout", "")).status).toBe(422);
+      expect((await save(gerant, "a%20b", "x", "sort=total")).status).toBe(404);
+    });
+  });
+
+  describe("sorting", () => {
+    const plain = (v: any) => (typeof v === "string" ? v.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim() || null : v ?? null);
+    const METHODS: Record<string, string> = { cash: "Espèces", check: "Chèque", transfer: "Virement", card: "Carte bancaire" };
+    const documents = (party: string, ref: string) => ({ number: "number", date: "date", [party]: `${party}Name`, ref, net: "net", total: "total", user: "createdByName" });
+    const party = { code: "code", name: "name", city: "city", phone: "phone", mf: "matriculeFiscal" };
+    const money = { base: "base", withholding: "withholding", net: "net", count: "count" };
+    // the columns of each list, and the field they show; null: checked by its groups only
+    it.each<[string, Record<string, string | null>]>([
+      ["/sales/documents?type=invoice", documents("customer", "reference")],
+      ["/sales/documents?type=quote", documents("customer", "reference")],
+      ["/purchases/documents?type=invoice", { ...documents("supplier", "supplierReference"), due: "dueDate" }],
+      ["/payments/payments?partyKind=customer", { number: "number", date: "date", due: "dueDate", party: "partyName", method: null, bank: "bank", amount: "amount", user: "createdByName" }],
+      ["/payments/payments?partyKind=customer&dateField=due&instrumentStatus=pending", { number: "number", date: "date", due: "dueDate", party: "partyName", method: null, bank: "bank", amount: "amount", user: "createdByName" }],
+      ["/payments/deposits", { number: "number", date: "date", bank: "bank", count: "count", total: "total", pending: "pending" }],
+      ["/payments/withholdings/supplier", { date: "date", number: "number", party: "partyName", ref: "withholdingRef", rate: "withholdingBp", base: "withholdingBase", withholding: "withholding", net: "amount" }],
+      ["/payments/withholdings/supplier?groupBy=month", { group: "key", ...money }],
+      ["/payments/withholdings/supplier?groupBy=party", { group: "partyName", mf: "matriculeFiscal", ...money }],
+      ["/payments/balances/customer?filter=all", { code: "code", name: "name", current: "aging.current", d30: "aging.d30", d60: "aging.d60", d90: "aging.d90", older: "aging.older", pending: "pending", balance: "balance" }],
+      ["/sales/customers?active=all", { ...party, disc: "discountBp", ca: "invoiced" }],
+      ["/products/suppliers?active=all", { ...party, products: "productCount" }],
+      ["/products/items?active=all", { sku: "sku", name: "name", category: "category", brand: "brand", tva: "taxBp" }],
+      ["/stock/levels", { sku: "sku", label: null, onHand: "onHand", min: "minQty", value: null, reserved: "reserved", available: "available" }],
+      ["/stock/movements", { date: "date", kind: "kind", ref: "reference", article: null, wh: "warehouseName", qty: "quantity", user: "userName" }],
+      ["/stock/operations", { number: "number", type: null, date: "date", wh: "warehouseName", reason: "reason", lines: "lineCount", user: "userName" }],
+      ["/core/users", { name: "name", username: "username", last: "lastLoginAt" }],
+      ["/core/audit", { date: "createdAt", user: "userName", entity: "entity" }],
+    ])("sorts %s by each of its columns, both ways", async (path, fields) => {
+      const who = path === "/core/users" ? await session("admin", "admin-test-pass") : gerant;
+      const get = async (sort: string) => (await who.get(`${path}${path.includes("?") ? "&" : "?"}pageSize=500&sort=${sort}`)).data;
+      const usual = await get("");
+      expect(usual.sorts.toSorted()).toEqual(Object.keys(fields).toSorted());
+      expect(usual.items.length).toBeGreaterThan(0);
+      expect((await get("nothing")).items).toEqual(usual.items);
+      for (const [key, field] of Object.entries(fields)) for (const desc of [false, true]) {
+        const got = await get(`${desc ? "-" : ""}${key}`);
+        expect(got.total, key).toBe(usual.total);
+        if (usual.total <= 500) expect(got.items.map((r: any) => JSON.stringify(r)).sort(), key).toEqual(usual.items.map((r: any) => JSON.stringify(r)).sort());
+        if (!field) continue;
+        const values = got.items.map((r: any) => plain(field.split(".").reduce((o, k) => o[k], r)));
+        const known = values.filter((v: any) => v !== null);
+        expect(values.slice(known.length).every((v: any) => v === null), `${key}: empty ones last`).toBe(true);
+        for (let i = 1; i < known.length; i++) expect(desc ? known[i - 1] >= known[i] : known[i - 1] <= known[i], `${path} ${desc ? "-" : ""}${key}: ${known[i - 1]} / ${known[i]}`).toBe(true);
+      }
+    });
+
+    it("keeps its order from page to page, with the tags and the totals", async () => {
+      for (const path of ["/sales/documents?type=invoice&sort=-total&tags=date:year", "/sales/documents?type=invoice&sort=user", "/stock/levels?sort=-available"]) {
+        const { rows, sums } = await everything(path);
+        const whole = (await gerant.get(`${path}&pageSize=500`)).data;
+        expect(rows.map((r) => r.id ?? r.variantId), path).toEqual(whole.items.map((r: any) => r.id ?? r.variantId));
+        expect(sums[0]).toEqual(whole.sums);
+      }
+    });
+
+    it("sorts the methods by the name on screen", async () => {
+      const { items } = (await gerant.get("/payments/payments?partyKind=customer&pageSize=500&sort=method")).data;
+      const names = [...new Set(items.map((r: any) => METHODS[r.method]).filter(Boolean))] as string[];
+      expect(names.length).toBeGreaterThan(1);
+      expect(names).toEqual(names.toSorted((a, b) => a.localeCompare(b, "fr")));
+    });
+
+    it("doesn't tell the order of costs to those who may not see them", async () => {
+      const { data, status } = await clerk.get("/stock/levels?sort=-value");
+      expect(status).toBe(200);
+      expect(data.sorts).not.toContain("value");
+      expect(data.items).toEqual((await clerk.get("/stock/levels")).data.items);
+    });
   });
 
   describe("filter tags", () => {

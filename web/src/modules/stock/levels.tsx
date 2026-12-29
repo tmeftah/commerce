@@ -53,6 +53,7 @@ export function StockPage() {
     <ListPage
       title="État du stock"
       tableId="stock.levels"
+      filtersId="stock.levels"
       subtitle={warehouseId ? warehouses.data?.find((w) => w.id === warehouseId)?.name : "Tous les dépôts"}
       list={list}
       rowKey={(r) => r.variantId}

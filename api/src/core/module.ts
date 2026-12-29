@@ -8,13 +8,14 @@ import { db } from "../db/client";
 import { backupDatabase } from "../lib/backup";
 import { conflict, forbidden, fromSqliteError, notFound, validationError } from "../lib/errors";
 import { body, idParam, localToday, pageQuery, paged, zOptDate, zOptStr, zStr } from "../lib/http";
+import { byText, sorting } from "../lib/sort";
 import { hashPassword, isWeakPassword } from "../lib/password";
 import { allPermissionKeys, enabledModules } from "../modules/state";
 import type { ApiModule, AppEnv, AuthUser } from "../modules/types";
 import { can, loadPermissions, requirePerm } from "./auth";
 import { RADAR, radarRoutes } from "./radar";
-import { audit, closingSettings, DEFAULT_COMPANY, getSetting, setSetting } from "./services";
-import { auditLog, rolePermissions, roles, sessions, tableLayouts, userRoles, users } from "./schema";
+import { audit, closingSettings, DEFAULT_COMPANY, getSetting, setSetting, userListFilters } from "./services";
+import { auditLog, listFilters, rolePermissions, roles, sessions, tableLayouts, userRoles, users } from "./schema";
 
 const P = {
   users: "core.users.manage",
@@ -45,6 +46,26 @@ const layoutRoutes = new Hono<AppEnv>()
   .delete("/:id", (c) => {
     db.delete(tableLayouts).where(and(eq(tableLayouts.userId, c.get("user").id), eq(tableLayouts.tableId, tableIdParam(c.req.param("id"))))).run();
     return c.json({ ok: true });
+  });
+
+/** Filters each user saved for their lists. Every answer gives them all, as `/auth/me` does. */
+const filterInput = z.object({ name: zStr(60), params: z.string().min(1).max(2000), isDefault: z.boolean().default(false) });
+const filterRoutes = new Hono<AppEnv>()
+  /** The same name again replaces the filter. */
+  .put("/:list", async (c) => {
+    const [userId, listId] = [c.get("user").id, tableIdParam(c.req.param("list"))];
+    const input = await body(c, filterInput);
+    db.transaction((tx) => {
+      if (input.isDefault) tx.update(listFilters).set({ isDefault: false }).where(and(eq(listFilters.userId, userId), eq(listFilters.listId, listId))).run();
+      tx.insert(listFilters).values({ userId, listId, ...input })
+        .onConflictDoUpdate({ target: [listFilters.userId, listFilters.listId, listFilters.name], set: { params: input.params, isDefault: input.isDefault } }).run();
+    });
+    return c.json(userListFilters(userId));
+  })
+  .delete("/:id", (c) => {
+    const userId = c.get("user").id;
+    db.delete(listFilters).where(and(eq(listFilters.userId, userId), eq(listFilters.id, idParam(c)))).run();
+    return c.json(userListFilters(userId));
   });
 
 /* ------------------------------ users ------------------------------ */
@@ -105,6 +126,7 @@ const usersRoutes = new Hono<AppEnv>()
   .get("/", (c) => {
     const p = pageQuery(c, 100);
     const where = p.q ? or(like(users.username, `%${p.q}%`), like(users.name, `%${p.q}%`)) : undefined;
+    const order = sorting(c.req.query("sort"), { name: byText(users.name), username: byText(users.username), last: users.lastLoginAt }, [asc(users.name), asc(users.id)]);
     const items = db
       .select({
         id: users.id, username: users.username, name: users.name, email: users.email, isActive: users.isActive,
@@ -112,9 +134,9 @@ const usersRoutes = new Hono<AppEnv>()
         // written out: in a select on one table, `${users.id}` becomes a bare "id", which the subquery takes for its own
         roles: sql<string | null>`(select group_concat(r.name, ', ') from user_roles ur join roles r on r.id = ur.role_id where ur.user_id = users.id)`,
       })
-      .from(users).where(where).orderBy(asc(users.name)).limit(p.pageSize).offset(p.offset).all();
+      .from(users).where(where).orderBy(...order.orderBy).limit(p.pageSize).offset(p.offset).all();
     const total = db.select({ n: count() }).from(users).where(where).get()!.n;
-    return c.json(paged(items, total, p));
+    return c.json(paged(items, total, p, undefined, order.sorts));
   })
   .get("/:id", (c) => c.json(userWithRoles(idParam(c))))
   .post("/", async (c) => {
@@ -285,6 +307,7 @@ export const coreModule: ApiModule = {
       .route("/settings", settingsRoutes)
       .route("/radar", radarRoutes)
       .route("/table-layouts", layoutRoutes)
+      .route("/list-filters", filterRoutes)
       .get("/permissions", requirePerm(P.roles), (c) =>
         c.json(
           enabledModules().map((m) => ({ id: m.id, name: m.name, description: m.description, permissions: m.permissions })),
@@ -299,15 +322,16 @@ export const coreModule: ApiModule = {
           entityId ? eq(auditLog.entityId, entityId) : undefined,
           p.q ? or(like(auditLog.summary, `%${p.q}%`), like(auditLog.entity, `%${p.q}%`), like(auditLog.action, `%${p.q}%`)) : undefined,
         );
+        const order = sorting(c.req.query("sort"), { date: auditLog.createdAt, user: byText(users.name), entity: auditLog.entity }, [desc(auditLog.id)]);
         const items = db
           .select({
             id: auditLog.id, action: auditLog.action, entity: auditLog.entity, entityId: auditLog.entityId,
             summary: auditLog.summary, createdAt: auditLog.createdAt, userName: users.name,
           })
           .from(auditLog).leftJoin(users, eq(users.id, auditLog.userId))
-          .where(where).orderBy(desc(auditLog.id)).limit(p.pageSize).offset(p.offset).all();
+          .where(where).orderBy(...order.orderBy).limit(p.pageSize).offset(p.offset).all();
         const total = db.select({ n: count() }).from(auditLog).where(where).get()!.n;
-        return c.json(paged(items, total, p));
+        return c.json(paged(items, total, p, undefined, order.sorts));
       })
       .get("/backup", requirePerm(P.backup), async (c) => {
         const file = await backupDatabase();

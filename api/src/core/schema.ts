@@ -1,4 +1,4 @@
-import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { bool, id, timestamps } from "../db/columns";
 
 export const users = sqliteTable("users", {
@@ -63,6 +63,23 @@ export const tableLayouts = sqliteTable(
     layout: text("layout", { mode: "json" }).$type<{ order: string[]; hidden: string[] }>().notNull(),
   },
   (t) => [primaryKey({ columns: [t.userId, t.tableId] })],
+);
+
+/** Filters of a list that one user saved under a name. */
+export const listFilters = sqliteTable(
+  "user_list_filters",
+  {
+    id: id(),
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    /** Name the web app gives the list, e.g. "sales.invoice". */
+    listId: text("list_id").notNull(),
+    name: text("name").notNull(),
+    /** Query string of the page: "tag=customer:12&tag=date:month&sort=-total". */
+    params: text("params").notNull(),
+    /** Applied when the user opens the list. One per list at most. */
+    isDefault: integer("is_default", { mode: "boolean" }).notNull().default(false),
+  },
+  (t) => [uniqueIndex("user_list_filters_name").on(t.userId, t.listId, t.name)],
 );
 
 /** Key/value settings, value is JSON. Keys are namespaced: "company", "sales", ... */

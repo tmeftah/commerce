@@ -28,7 +28,7 @@ export const START: Article[] = [
     topic: "start",
     title: "Filtrer une liste avec des étiquettes",
     summary: "Dans la recherche d'une liste, tapez ce que vous voulez voir : « ben salah », « ce mois », « échu », « > 1000 ». [[enter]] en fait une étiquette.",
-    keywords: "filtre filtrer étiquette tag recherche trier période date après avant depuis entre mois client fournisseur montant impayé créé par utilisateur",
+    keywords: "filtre enregistrer sauvegarder favori mémoriser par défaut filtrer étiquette tag recherche trier période date après avant depuis entre mois client fournisseur montant impayé créé par utilisateur",
     blocks: [
       { t: "steps", items: [
         "Dans les ventes, les achats, les encaissements, les décaissements ou les effets, appuyez sur [[/]].",
@@ -55,6 +55,19 @@ export const START: Article[] = [
         "Une liste garde **un seul début et une seule fin** : « avant le 15/12 » remplace « avant le 1/12 ».",
         "« Ce mois » se met à jour tout seul : la même adresse, gardée en favori, reste juste le mois prochain.",
       ] },
+      { t: "h", x: "Garder un filtre" },
+      { t: "steps", items: [
+        "Filtrez et triez la liste comme vous la voulez.",
+        "Cliquez sur {{Enregistrer le filtre}}, à côté des étiquettes, et donnez-lui un nom, par exemple « À relancer ».",
+        "Pour y revenir : {{Mes filtres}}, puis son nom.",
+      ] },
+      { t: "list", items: [
+        "Un filtre enregistré garde les étiquettes, l'onglet, les choix du haut de la liste et le tri. Pas le texte tapé dans la recherche.",
+        "Dans {{Mes filtres}}, l'**étoile** choisit celui qui s'applique chaque fois que vous ouvrez cette liste depuis le menu. {{Tout afficher}} le retire pour cette fois.",
+        "Vos filtres sont **pour vous seul** et vous suivent sur tous les ordinateurs. Chaque liste a les siens.",
+        "Pour en changer un, enregistrez de nouveau sous le même nom.",
+      ] },
+      { t: "p", x: "Aussi dans les soldes, les retenues à la source et le stock. Les listes sans étiquettes ni choix, comme les clients, n'en ont pas." },
       { t: "tip", x: "Encore plus vite : clic droit sur une ligne, puis « Filtrer : » suivi de son client, de son mois ou de son état." },
       { t: "p", x: "Pour enlever une étiquette, cliquez sur sa croix, ou appuyez sur [[backspace]] quand la recherche est vide. Un mot qui ne correspond à aucune proposition reste une recherche ordinaire." },
     ],
@@ -64,11 +77,19 @@ export const START: Article[] = [
     id: "listes-colonnes-totaux",
     topic: "start",
     title: "Lire et arranger les listes",
-    summary: "La dernière ligne d'une liste additionne ses montants. {{Colonnes}}, au bout des titres, choisit ce que vous voyez et dans quel ordre.",
-    keywords: "colonne masquer cacher afficher déplacer ordre position total somme addition tableau personnaliser",
+    summary: "La dernière ligne d'une liste additionne ses montants. Un clic sur un titre trie la liste. {{Colonnes}}, au bout des titres, choisit ce que vous voyez.",
+    keywords: "trier tri classer croissant décroissant colonne masquer cacher afficher déplacer ordre position total somme addition tableau personnaliser",
     blocks: [
       { t: "h", x: "Les totaux" },
       { t: "p", x: "Sous les colonnes de montants, la ligne **Total** additionne tout ce que la recherche et les filtres retiennent, même quand la liste a plusieurs pages. Dans les ventes, les achats et les règlements, elle laisse de côté les lignes annulées. Les brouillons comptent : pour les écarter, choisissez l'onglet {{Validés}}." },
+      { t: "h", x: "Trier" },
+      { t: "p", x: "Cliquez sur le titre d'une colonne : une flèche montre le sens. Les montants et les quantités commencent par **le plus grand**, les noms et les dates par **le premier**." },
+      { t: "list", items: [
+        "Un deuxième clic inverse le sens, un troisième remet l'ordre habituel.",
+        "Le tri porte sur **toutes les pages**, garde vos filtres, et ne change pas les totaux.",
+        "Les lignes sans valeur, comme un brouillon sans numéro, restent à la fin.",
+        "Les colonnes d'état ne se trient pas : filtrez-les plutôt, par exemple avec « échu ». Le prix, le coût et la marge des articles non plus.",
+      ] },
       { t: "h", x: "Les colonnes" },
       { t: "steps", items: [
         "Cliquez sur la petite icône {{Colonnes}}, à droite des titres de la liste.",

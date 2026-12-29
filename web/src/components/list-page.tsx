@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useLocation, useNavigationType } from "react-router";
+import { useLocation, useNavigationType, useSearchParams } from "react-router";
 import { ChevronLeft, ChevronRight, ListFilter } from "lucide-react";
 import { api, type Paged } from "@/lib/api";
 import { describeTag, type ListTags } from "@/lib/list-tags";
@@ -9,6 +9,7 @@ import { cn, useDebounced } from "@/lib/utils";
 import { DataTable, type Column } from "./data-table";
 import { FilterSearch } from "./filter-search";
 import { LoadError, loadFailed } from "./load-error";
+import { SavedFilters } from "./saved-filters";
 import { Button } from "./ui/button";
 import { Kbd } from "./ui/kbd";
 import { EmptyState, PageHeader } from "./ui/misc";
@@ -29,7 +30,16 @@ const visited = new Map<string, ListState>();
  * Hook: paged + searchable server list. `scope` tells apart the lists one screen shows in turn
  * (devis, factures…): each starts with its own empty search.
  */
-export function useServerList<T>(path: string, params: Record<string, string | number | boolean | null | undefined> = {}, pageSize = 50, scope: string | null = "") {
+export function useServerList<T>(path: string, filters: Record<string, string | number | boolean | null | undefined> = {}, pageSize = 50, scope: string | null = "") {
+  const [address, setAddress] = useSearchParams();
+  const sort = address.get("sort") ?? undefined;
+  const params = { ...filters, sort };
+  /** "total", "-total" (largest first), or nothing for the usual order. In the address, like the filter tags. */
+  const setSort = (s: string | undefined) => {
+    const next = new URLSearchParams(address);
+    s ? next.set("sort", s) : next.delete("sort");
+    setAddress(next, { replace: true });
+  };
   const location = useLocation();
   const comingBack = useNavigationType() === "POP";
   const place = `${location.key}|${path}`;
@@ -56,7 +66,7 @@ export function useServerList<T>(path: string, params: Record<string, string | n
     queryFn: () => api.get<Paged<T> & Record<string, unknown>>(path, { q: dq, page, pageSize, ...params }),
     placeholderData: keepPreviousData,
   });
-  return { q, setQ, page, setPage, active, setActive, query, rows: query.data?.items ?? [], total: query.data?.total ?? 0, pageSize };
+  return { q, setQ, page, setPage, active, setActive, sort, setSort, query, rows: query.data?.items ?? [], total: query.data?.total ?? 0, pageSize };
 }
 
 /**
@@ -85,6 +95,7 @@ export function ListPage<T>({
   totalNote,
   filter,
   rowTags,
+  filtersId,
 }: {
   title: ReactNode;
   subtitle?: ReactNode;
@@ -111,12 +122,15 @@ export function ListPage<T>({
   totalNote?: string;
   /** The search also takes filter tags. */
   filter?: ListTags;
+  /** Lets each user save the filters of this list, which must all be in the address. Must not change afterwards. */
+  filtersId?: string;
   /** Tags a row can give, offered in its right-click menu ("only this client"). */
   rowTags?: (r: T) => { tag: string; label?: string }[];
 }) {
   const search = useRef<HTMLInputElement>(null);
   const { active, setActive } = list;
   const failed = loadFailed(list.query);
+  const tagNames = (list.query.data as { tagLabels?: Record<string, string> } | undefined)?.tagLabels;
   const pages = Math.max(1, Math.ceil(list.total / list.pageSize));
 
   const rowMenu = menu && filter && rowTags ? (r: T): RowMenuDef => {
@@ -158,7 +172,7 @@ export function ListPage<T>({
           q={list.q}
           setQ={list.setQ}
           filter={filter}
-          labels={(list.query.data as { tagLabels?: Record<string, string> } | undefined)?.tagLabels}
+          labels={tagNames}
           placeholder={searchPlaceholder}
           onDown={() => {
             search.current?.blur();
@@ -167,6 +181,7 @@ export function ListPage<T>({
           onEnter={() => list.rows[active] && onOpen?.(list.rows[active])}
         />
         {filters}
+        {filtersId && <SavedFilters listId={filtersId} suggestion={filter?.tags.map((t) => describeTag(t, filter.words, tagNames).text).join(" · ")} onApply={() => list.setQ("")} />}
         <div className="ml-auto flex h-8 shrink-0 items-center gap-1 whitespace-nowrap text-[12px] text-fg-muted tnum">
           {list.query.isFetching && <span className="mr-2 size-1.5 animate-pulse rounded-full bg-fg-subtle" />}
           {list.query.isError && !failed && (
@@ -204,6 +219,9 @@ export function ListPage<T>({
           menu={rowMenu}
           tableId={tableId}
           sums={list.query.data?.sums}
+          sort={list.sort}
+          onSort={list.setSort}
+          sorts={list.query.data?.sorts}
           totalLabel={`Total${list.total > list.rows.length ? " de toutes les pages" : ""}${totalNote ? ` (${totalNote})` : ""}`}
           empty={failed ? <LoadError query={list.query} /> : (
             <EmptyState icon={emptyIcon} action={filter?.tags.length ? <Button onClick={filter.clear}>Retirer les filtres</Button> : undefined} title={list.q || filter?.tags.length ? "Aucun résultat" : emptyText ?? "Rien pour l'instant"}>

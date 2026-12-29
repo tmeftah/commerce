@@ -1,7 +1,7 @@
-import { and, count, desc, eq, gt, gte, inArray, like, lte, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, gte, inArray, like, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
-import { DOCUMENT_TYPES, NORMAL_DIRECTION, normalizeSearch, PAYMENT_LABELS, type PartyKind } from "@app/shared";
+import { DOCUMENT_TYPES, NORMAL_DIRECTION, normalizeSearch, PAYMENT_LABELS, PAYMENT_METHOD_LABELS, type PartyKind } from "@app/shared";
 import { can, requirePerm } from "../../core/auth";
 import { byCount, creatorHits, readTags, tagLabels, tagWhere, type TagHit } from "../../lib/tags";
 import { users } from "../../core/schema";
@@ -9,6 +9,7 @@ import { assertOpenPeriod, audit, setSetting } from "../../core/services";
 import { db } from "../../db/client";
 import { conflict, forbidden, notFound, validationError } from "../../lib/errors";
 import { body, idParam, localToday, pageQuery, paged, zStr } from "../../lib/http";
+import { byLabel, byText, sorting, sortRows } from "../../lib/sort";
 import { isModuleEnabled } from "../hooks";
 import { suppliers } from "../products/schema";
 import { searchWords } from "../products/service";
@@ -118,13 +119,18 @@ function listWithholdings(kind: PartyKind, qs: Record<string, string | undefined
 
   if (groupBy) {
     const key = WITHHOLDING_GROUPS[groupBy];
-    const order = groupBy === "party" ? [desc(sums.withholding), partyName] : groupBy === "rate" ? [key] : [desc(key)];
+    const order = sorting(qs.sort, {
+      group: groupBy === "party" ? byText(partyName) : key, ...(groupBy === "party" ? { mf: byText(party.matriculeFiscal) } : {}), count: sums.count, base: sums.base, withholding: sums.withholding, net: sums.net,
+    }, groupBy === "party" ? [desc(sums.withholding), asc(partyName)] : groupBy === "rate" ? [asc(key)] : [desc(key)]);
     const groups = db
       .select({ key: sql<string>`cast(${key} as text)`, ...sums, ...(groupBy === "party" ? party : {}) })
       .from(payments).leftJoin(customers, onCustomer).leftJoin(suppliers, onSupplier)
-      .where(where).groupBy(key).orderBy(...order).all();
-    return { ...paged(groups.slice(p.offset, p.offset + p.pageSize), groups.length, p), ...common };
+      .where(where).groupBy(key).orderBy(...order.orderBy).all();
+    return { ...paged(groups.slice(p.offset, p.offset + p.pageSize), groups.length, p, undefined, order.sorts), ...common };
   }
+  const order = sorting(qs.sort, {
+    date: payments.date, number: payments.number, party: byText(partyName), ref: byText(payments.withholdingRef), rate: payments.withholdingBp, base: payments.withholdingBase, withholding: payments.withholding, net: payments.amount,
+  }, [desc(payments.date), desc(payments.id)]);
   const documents = sql.raw(kind === "customer" ? "sales_documents" : "purchase_documents");
   const items = db.select({
     id: payments.id, number: payments.number, date: payments.date, amount: payments.amount, withholdingBase: payments.withholdingBase,
@@ -132,8 +138,8 @@ function listWithholdings(kind: PartyKind, qs: Record<string, string | undefined
     documents: sql<string | null>`(select group_concat(d.number, ', ') from payment_allocations a join ${documents} d on d.id = a.document_id where a.payment_id = ${payments.id})`,
   })
     .from(payments).leftJoin(customers, onCustomer).leftJoin(suppliers, onSupplier)
-    .where(where).orderBy(desc(payments.date), desc(payments.id)).limit(p.pageSize).offset(p.offset).all();
-  return { ...paged(items, totals.count, p), ...common };
+    .where(where).orderBy(...order.orderBy).limit(p.pageSize).offset(p.offset).all();
+  return { ...paged(items, totals.count, p, undefined, order.sorts), ...common };
 }
 
 /* ───────────────────────────── payments ───────────────────────────── */
@@ -145,6 +151,9 @@ const paymentRoutes = new Hono<AppEnv>()
     const qs = c.req.query();
     const where = listWhere(user, qs, p.q);
     const dueOrder = qs.dateField === "due";
+    const order = sorting(qs.sort, {
+      number: payments.number, date: payments.date, due: payments.dueDate, party: byText(partyName), method: byLabel(payments.method, PAYMENT_METHOD_LABELS), bank: byText(payments.bank), amount: payments.amount, user: byText(users.name),
+    }, dueOrder ? [sql`${payments.dueDate} asc`, asc(payments.id)] : [desc(payments.date), desc(payments.id)]);
     const items = db
       .select({
         id: payments.id, partyKind: payments.partyKind, direction: payments.direction, number: payments.number, status: payments.status, date: payments.date,
@@ -157,7 +166,7 @@ const paymentRoutes = new Hono<AppEnv>()
       .leftJoin(suppliers, eq(suppliers.id, payments.supplierId))
       .leftJoin(users, eq(users.id, payments.createdBy))
       .where(where)
-      .orderBy(...(dueOrder ? [sql`${payments.dueDate} asc`, payments.id] : [desc(payments.date), desc(payments.id)]))
+      .orderBy(...order.orderBy)
       .limit(p.pageSize)
       .offset(p.offset)
       .all();
@@ -168,7 +177,7 @@ const paymentRoutes = new Hono<AppEnv>()
       .leftJoin(suppliers, eq(suppliers.id, payments.supplierId))
       .where(where)
       .get()!;
-    return c.json({ ...paged(items, agg.n, p, { amount: agg.sum }), tagLabels: tagLabels(readTags(qs.tags), { customer: customers, supplier: suppliers }) });
+    return c.json({ ...paged(items, agg.n, p, { amount: agg.sum }, order.sorts), tagLabels: tagLabels(readTags(qs.tags), { customer: customers, supplier: suppliers }) });
   })
   /** Clients, suppliers and users found in this list, to filter it by. */
   .get("/tags", (c) => {
@@ -350,7 +359,11 @@ export const paymentsModule: ApiModule = {
           },
           { balance: 0, pending: 0, overdue: 0, aging: { current: 0, d30: 0, d60: 0, d90: 0, older: 0 } },
         );
-        return c.json({ items: rows, total: rows.length, totals, sums: { ...totals.aging, pending: totals.pending, balance: totals.balance } });
+        const sorted = sortRows(c.req.query("sort"), rows, {
+          code: (r) => r.code, name: (r) => r.name, current: (r) => r.aging.current, d30: (r) => r.aging.d30, d60: (r) => r.aging.d60, d90: (r) => r.aging.d90, older: (r) => r.aging.older,
+          ...(kind === "customer" ? { pending: (r: (typeof rows)[number]) => r.pending } : {}), balance: (r) => r.balance,
+        });
+        return c.json({ items: sorted.rows, sorts: sorted.sorts, total: rows.length, totals, sums: { ...totals.aging, pending: totals.pending, balance: totals.balance } });
       })
       .get("/withholdings/:kind", (c) => {
         const kind = kindParam(c.req.param("kind"));
@@ -384,17 +397,21 @@ export const paymentsModule: ApiModule = {
         assertKind(c.get("user"), "customer", "view");
         const p = pageQuery(c);
         const where = p.q ? or(like(paymentDeposits.number, `%${p.q.toUpperCase()}%`), like(paymentDeposits.bank, `%${p.q}%`)) : undefined;
+        // written out: in a select on one table, `${paymentDeposits.id}` becomes a bare "id", which the subquery takes for its own
+        const of = {
+          count: sql<number>`(select count(*) from payments p where p.deposit_id = payment_deposits.id)`,
+          total: sql<number>`(select coalesce(sum(p.amount), 0) from payments p where p.deposit_id = payment_deposits.id)`,
+          pending: sql<number>`(select count(*) from payments p where p.deposit_id = payment_deposits.id and p.instrument_status = 'deposited')`,
+        };
+        const order = sorting(c.req.query("sort"), { number: paymentDeposits.number, date: paymentDeposits.date, bank: byText(paymentDeposits.bank), ...of }, [desc(paymentDeposits.date), desc(paymentDeposits.id)]);
         const items = db
           .select({
             id: paymentDeposits.id, number: paymentDeposits.number, date: paymentDeposits.date, bank: paymentDeposits.bank,
-            // written out: in a select on one table, `${paymentDeposits.id}` becomes a bare "id", which the subquery takes for its own
-            count: sql<number>`(select count(*) from payments p where p.deposit_id = payment_deposits.id)`,
-            total: sql<number>`(select coalesce(sum(p.amount), 0) from payments p where p.deposit_id = payment_deposits.id)`,
-            pending: sql<number>`(select count(*) from payments p where p.deposit_id = payment_deposits.id and p.instrument_status = 'deposited')`,
+            ...of,
           })
           .from(paymentDeposits)
           .where(where)
-          .orderBy(desc(paymentDeposits.date), desc(paymentDeposits.id))
+          .orderBy(...order.orderBy)
           .limit(p.pageSize)
           .offset(p.offset)
           .all();
@@ -406,7 +423,7 @@ export const paymentsModule: ApiModule = {
             total: sql<number>`coalesce(sum(${payments.amount}), 0)`,
           })
           .from(payments).innerJoin(paymentDeposits, eq(paymentDeposits.id, payments.depositId)).where(where).get()!;
-        return c.json(paged(items, n, p, sums));
+        return c.json(paged(items, n, p, sums, order.sorts));
       })
       .get("/deposits/:id", (c) => {
         assertKind(c.get("user"), "customer", "view");

@@ -86,4 +86,6 @@ export interface Paged<T> {
   pageSize: number;
   /** Totals of all the pages, by column of the list. */
   sums?: Record<string, number>;
+  /** Columns the list can be sorted by. */
+  sorts?: string[];
 }

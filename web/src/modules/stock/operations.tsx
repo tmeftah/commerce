@@ -50,6 +50,7 @@ export function OperationsPage() {
     <ListPage
       title="Opérations de stock"
       tableId="stock.operations"
+      filtersId="stock.operations"
       list={list}
       rowKey={(r) => r.id}
       onOpen={(r) => navigate(`/stock/operations/${r.id}`)}

@@ -91,6 +91,7 @@ function EffectsList({ tab, tabs }: { tab: Exclude<Tab, "deposits">; tabs: React
       <ListPage
         title="Effets — chèques et traites"
         tableId="payments.effects"
+        filtersId="payments.effects"
         filter={filter}
         rowTags={(r) => [
         { tag: `${r.partyKind}:${r.partyId}`, label: r.partyName },

@@ -10,6 +10,7 @@ import { nextCode } from "../../lib/codes";
 import { crud } from "../../lib/crud";
 import { conflict, fromSqliteError, notFound } from "../../lib/errors";
 import { body, idParam, localToday, pageQuery, paged, zDate, zInt, zOptId, zOptStr, zStr } from "../../lib/http";
+import { byText, sorting } from "../../lib/sort";
 import type { ApiModule, AppEnv } from "../types";
 import {
   attributeValues, attributes, barcodes, brands, categories, priceLists, products, suppliers, taxRates, units, variants,
@@ -74,7 +75,10 @@ const itemsRoutes = new Hono<AppEnv>()
         : undefined,
       qs.type ? eq(products.type, qs.type as "stock") : undefined,
     );
-    const sortCol = { sku: products.sku, updated: products.updatedAt, name: products.name }[qs.sort ?? "name"] ?? products.name;
+    // not by price, cost or margin: they are worked out product by product, too slow for a whole catalogue
+    const order = sorting(qs.sort, {
+      sku: byText(products.sku), name: byText(products.name), category: byText(categories.name), brand: byText(brands.name), tva: taxRates.rateBp,
+    }, [asc(products.name), asc(products.id)]);
     const rows = db
       .select({
         id: products.id, sku: products.sku, name: products.name, type: products.type, isActive: products.isActive,
@@ -90,7 +94,7 @@ const itemsRoutes = new Hono<AppEnv>()
       .leftJoin(units, eq(units.id, products.unitId))
       .leftJoin(taxRates, eq(taxRates.id, products.taxRateId))
       .where(where)
-      .orderBy(qs.dir === "desc" ? desc(sortCol) : asc(sortCol), asc(products.id))
+      .orderBy(...order.orderBy)
       .limit(p.pageSize)
       .offset(p.offset)
       .all();
@@ -107,7 +111,7 @@ const itemsRoutes = new Hono<AppEnv>()
         cost: costs && r.defaultVariantId ? bestCost(r.defaultVariantId, r.id) : undefined,
       };
     });
-    return c.json({ ...paged(items, total, p), priceListId: listId });
+    return c.json({ ...paged(items, total, p, undefined, order.sorts), priceListId: listId });
   })
   .get("/:id", requirePerm(PP.view), (c) => {
     const p = loadProduct(idParam(c), { costs: can(c.get("user"), PP.costs) });
@@ -274,16 +278,20 @@ const suppliersRoutes = new Hono<AppEnv>()
   .get("/", requirePerm(PP.suppliersView, PP.suppliersManage, PP.costs), (c) => {
     const p = pageQuery(c);
     const where = and(searchWords(suppliers.search, p.q), c.req.query("active") === "all" ? undefined : eq(suppliers.isActive, true));
+    // written out: in a select on one table, `${suppliers.id}` becomes a bare "id", which the subquery takes for its own
+    const productCount = sql<number>`(select count(distinct product_id) from product_suppliers where supplier_id = suppliers.id)`;
+    const order = sorting(c.req.query("sort"), {
+      code: byText(suppliers.code), name: byText(suppliers.name), city: byText(suppliers.city), phone: byText(suppliers.phone), mf: byText(suppliers.matriculeFiscal), products: productCount,
+    }, [asc(suppliers.name), asc(suppliers.id)]);
     const items = db
       .select({
         id: suppliers.id, code: suppliers.code, name: suppliers.name, city: suppliers.city, phone: suppliers.phone,
         email: suppliers.email, matriculeFiscal: suppliers.matriculeFiscal, isActive: suppliers.isActive,
-        // written out: in a select on one table, `${suppliers.id}` becomes a bare "id", which the subquery takes for its own
-        productCount: sql<number>`(select count(distinct product_id) from product_suppliers where supplier_id = suppliers.id)`,
+        productCount,
       })
-      .from(suppliers).where(where).orderBy(asc(suppliers.name)).limit(p.pageSize).offset(p.offset).all();
+      .from(suppliers).where(where).orderBy(...order.orderBy).limit(p.pageSize).offset(p.offset).all();
     const total = db.select({ n: count() }).from(suppliers).where(where).get()!.n;
-    return c.json(paged(items, total, p));
+    return c.json(paged(items, total, p, undefined, order.sorts));
   })
   .get("/next-code", requirePerm(PP.suppliersManage), (c) =>
     c.json({ code: nextCode("F", db.select({ code: suppliers.code }).from(suppliers).all().map((r) => r.code), 3) }))

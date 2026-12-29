@@ -48,6 +48,7 @@ export function PaymentsPage() {
     <ListPage
       key={kind}
       tableId={`payments.${kind}`}
+      filtersId={`payments.${kind}`}
       totalNote="hors annulés"
       filter={filter}
       rowTags={(r) => [

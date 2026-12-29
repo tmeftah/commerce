@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, setUnauthorizedHandler } from "./api";
 import type { TableLayout } from "./columns";
+import type { ListFilter } from "./list-filters";
 
 export interface Me {
   user: { id: number; username: string; name: string; isSuperadmin: boolean; mustChangePassword: boolean };
@@ -11,6 +12,8 @@ export interface Me {
   company: Record<string, string>;
   /** Lists whose columns this user arranged. */
   tableLayouts: Record<string, TableLayout>;
+  /** Filters this user saved, for all the lists. */
+  listFilters: ListFilter[];
 }
 
 interface AuthCtx {

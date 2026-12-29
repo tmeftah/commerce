@@ -33,6 +33,7 @@ export function BalancesPage() {
     <ListPage
       key={kind}
       tableId={`payments.balances.${kind}`}
+      filtersId={`payments.balances.${kind}`}
       title={customer ? "Soldes clients" : "Soldes fournisseurs"}
       subtitle={customer ? "Ce que les clients nous doivent, effets en cours et retards" : "Ce que nous devons aux fournisseurs et nos retards"}
       list={list}
@@ -45,7 +46,11 @@ export function BalancesPage() {
       tabs={
         <Tabs
           value={filter}
-          onChange={(f) => setParams(f === "open" ? {} : { filter: f }, { replace: true })}
+          onChange={(f) => {
+            const next = new URLSearchParams(params); // the sort stays
+            f === "open" ? next.delete("filter") : next.set("filter", f);
+            setParams(next, { replace: true });
+          }}
           tabs={[
             { value: "open", label: "Soldes ouverts" },
             { value: "overdue", label: "En retard" },

@@ -39,3 +39,12 @@ export function toggleColumn(present: string[], layout: TableLayout | undefined,
     hidden: hidden.includes(key) ? hidden.filter((k) => k !== key) : [...hidden, key],
   };
 }
+
+/**
+ * Clicking the title of a column: sorts by it, then the other way round, then back to the usual order.
+ * `numbers`: the largest first. "total" sorts up, "-total" down.
+ */
+export function nextSort(sort: string | undefined, key: string, numbers: boolean): string | undefined {
+  const [first, second] = numbers ? [`-${key}`, key] : [key, `-${key}`];
+  return sort === first ? second : sort === second ? undefined : first;
+}

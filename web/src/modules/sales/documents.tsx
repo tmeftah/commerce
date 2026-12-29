@@ -93,6 +93,7 @@ export function DocumentsPage() {
     <ListPage
       key={type}
       tableId={`sales.${type}`}
+      filtersId={`sales.${type}`}
       totalNote="hors annulés"
       filter={filter}
       rowTags={(r) => [

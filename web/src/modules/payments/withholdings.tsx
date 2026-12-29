@@ -155,6 +155,7 @@ export function WithholdingsPage() {
     <ListPage
       key={kind}
       tableId={`payments.withholdings.${kind}${shown ? ".grouped" : ""}`}
+      filtersId="payments.withholdings"
       title="Retenues à la source"
       subtitle={kind === "customer" ? "Retenues par les clients sur leurs règlements" : "Retenues opérées sur les règlements fournisseurs"}
       list={list}
