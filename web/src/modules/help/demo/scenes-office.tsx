@@ -179,7 +179,7 @@ export const palette: Demo = {
       </div>
     )}>
       <Spot id="open" block className="w-[260px]"><div className="flex h-8 items-center gap-2 rounded-md border border-border bg-panel px-2.5 text-fg-subtle shadow-soft"><Search size={13} />Rechercher…<Kbd className="ml-auto">mod+k</Kbd></div></Spot>
-      <div className="mt-4 grid grid-cols-3 gap-3">{[["Chiffre d'affaires HT du mois", "12 935,593"], ["Facturé TTC du mois", "15 402,100"], ["Factures validées ce mois", "31"]].map(([k, v]) => <Panel key={k}><div className="text-fg-muted">{k}</div><div className="mt-1 text-[18px] font-semibold tracking-[-0.02em] tnum">{v}</div></Panel>)}</div>
+      <div className="mt-4 grid grid-cols-3 gap-3">{[["Ventes HT", "12 935,593"], ["Marge estimée", "2 402,100"], ["Dû par les clients", "8 310,450"]].map(([k, v]) => <Panel key={k}><div className="text-fg-muted">{k}</div><div className="mt-1 text-[18px] font-semibold tracking-[-0.02em] tnum">{v}</div></Panel>)}</div>
     </Screen>
   ),
 };

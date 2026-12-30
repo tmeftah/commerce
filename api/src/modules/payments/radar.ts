@@ -1,4 +1,4 @@
-import { AGING_BUCKETS, daysBetween, formatAmount, shiftDate, type PartyKind, type RadarFlow, type RadarPart, type RadarSettings, type RadarSignal } from "@app/shared";
+import { AGING_BUCKETS, backMonths, daysBetween, formatAmount, lastMonths, movers, shiftDate, type PartyKind, type RadarFigure, type RadarFlow, type RadarPart, type RadarRange, type RadarSettings, type RadarSignal } from "@app/shared";
 import { db } from "../../db/client";
 import { raw } from "../../db/raw";
 import { openDocuments, partyBalances, paymentSettings, unbilledDeliveries } from "./service";
@@ -17,8 +17,26 @@ const instruments = (kind: PartyKind) =>
 const sum = <T>(rows: T[], of: (r: T) => number) => rows.reduce((s, r) => s + of(r), 0);
 const top = <T extends { amount: number }>(rows: T[]) => [...rows].sort((a, b) => b.amount - a.amount).slice(0, 5);
 
+/** Payments of customers less what was refunded to them. A bounced cheque brought nothing. */
+const RECEIVED = "p.party_kind = 'customer' and p.status = 'validated' and p.instrument_status <> 'rejected'";
+const RECEIVED_SUM = "sum(case when p.direction = 'in' then p.amount else -p.amount end)";
+function collected(today: string, { from, to, before }: RadarRange): RadarFigure {
+  const rows = raw().all<{ key: number; label: string; now: number; before: number; paper: number }>(
+    `select c.id as key, c.name as label, ${RECEIVED_SUM.replace("sum(", "sum((p.date >= ?) * ")} as now, ${RECEIVED_SUM.replace("sum(", "sum((p.date <= ?) * ")} as before,
+       sum(case when p.date >= ? and p.direction = 'in' and p.instrument_status in ('pending', 'deposited') then p.amount else 0 end) as paper
+     from payments p join customers c on c.id = p.customer_id where ${RECEIVED} and (p.date between ? and ? or p.date between ? and ?) group by c.id`,
+    from, before.to, from, from, to, before.from, before.to).map((r) => ({ ...r, url: `/payments/statement/clients/${r.key}` }));
+  const paper = sum(rows, (r) => r.paper);
+  return {
+    id: "payments.collected", area: "money", label: "Reçu des clients", value: sum(rows, (r) => r.now), unit: "amount", previous: sum(rows, (r) => r.before), better: "up",
+    note: paper ? `dont ${formatAmount(paper)} en chèques et traites pas encore encaissés` : undefined, url: `/payments/t/clients?tag=from:${from}`,
+    trend: lastMonths(raw().all<{ month: string; value: number }>(`select substr(p.date, 1, 7) as month, ${RECEIVED_SUM} as value from payments p where ${RECEIVED} and p.date between ? and ? group by 1`, backMonths(`${today.slice(0, 7)}-01`, 11), today), today),
+    drivers: [{ title: "Clients qui font la différence", signed: true, items: movers(rows) }],
+  };
+}
+
 /** Money owed to us and by us, for the kinds of party the user may see. */
-export function paymentsRadar(kinds: PartyKind[], today: string, settings: RadarSettings): RadarPart {
+export function paymentsRadar(kinds: PartyKind[], today: string, settings: RadarSettings, range: RadarRange): RadarPart {
   const signals: RadarSignal[] = [];
   const figures: NonNullable<RadarPart["figures"]> = [];
   const flows: RadarFlow[] = [];
@@ -80,7 +98,13 @@ export function paymentsRadar(kinds: PartyKind[], today: string, settings: Radar
 
     const owed = sum(balances, (b) => Math.max(0, b.balance));
     const older = AGING_BUCKETS.slice(2).reduce((s, k) => s + sum(balances, (b) => b.aging[k.key]), 0);
-    figures.push({ id: `payments.owed.${kind}`, label: customer ? "Dû par les clients" : "Dû aux fournisseurs", value: owed, unit: "amount", note: older ? `${formatAmount(older)} depuis plus de 30 j` : "Rien depuis plus de 30 j", url: `/payments/balances/${SLUG[kind]}` });
+    const overdue = sum(late, (d) => d.remaining);
+    if (customer) figures.push(collected(today, range));
+    figures.push({
+      id: `payments.owed.${kind}`, area: "money", better: "down",
+      drivers: [{ title: customer ? "Qui doit le plus" : "À qui vous devez le plus", items: balances.filter((b) => b.balance > 0).sort((a, b) => b.balance - a.balance).slice(0, 5).map((b) => ({ label: b.name, amount: b.balance, url: statement(b.id) })) }],
+      insight: overdue ? { text: customer ? `${formatAmount(overdue)} DT que vos clients auraient déjà dû payer.` : `${formatAmount(overdue)} DT de factures fournisseurs sont échus.`, impact: overdue, tone: "bad" } : undefined,
+      label: customer ? "Dû par les clients" : "Dû aux fournisseurs", value: owed, unit: "amount", note: overdue ? `dont ${formatAmount(overdue)} en retard${older ? `, ${formatAmount(older)} depuis plus de 30 j` : ""}` : "Aucun retard", url: `/payments/balances/${SLUG[kind]}` });
     const direction = customer ? "in" as const : "out" as const;
     for (const d of open) flows.push({ date: d.dueDate ?? d.date, direction, amount: d.remaining });
     // a cheque without a date, or past it, is cashed any day now

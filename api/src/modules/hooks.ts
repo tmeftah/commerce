@@ -1,7 +1,7 @@
 // Cross-module extension points. A module emits a hook; any enabled module may handle it,
 // so modules never import each other's internals (e.g. sales doesn't know about stock).
 import type { SQL } from "drizzle-orm";
-import type { DocumentType, PayTag, PurchaseType, RadarPart, RadarSettings } from "@app/shared";
+import type { DocumentType, PayTag, PurchaseType, RadarPart, RadarRange, RadarSettings } from "@app/shared";
 import type { Tx } from "../db/client";
 import type { Issue } from "./issues";
 import { enabledModules } from "./state";
@@ -72,10 +72,11 @@ export interface HookMap {
   /** How many documents / operations use any of these variants (they can then only be archived). */
   "products.usage": (tx: Tx, variantIds: number[]) => number;
   /**
-   * What the module reports on the radar. It must keep to what `user` may see: having the radar does
-   * not open anything else. Report a check that finds nothing too, as "ok".
+   * What the module reports on the dashboard. It must keep to what `user` may see: the dashboard does
+   * not open anything else. Report a check that finds nothing too, as "ok". `range` is for the figures
+   * only: signals keep to their own delays, whatever period is on screen.
    */
-  "radar.report": (ctx: { user: AuthUser; today: string; settings: RadarSettings }) => RadarPart;
+  "radar.report": (ctx: { user: AuthUser; today: string; settings: RadarSettings; range: RadarRange }) => RadarPart;
 }
 
 export type HookHandlers = { [K in keyof HookMap]?: HookMap[K] };

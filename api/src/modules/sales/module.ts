@@ -1,7 +1,7 @@
-import { and, asc, count, desc, eq, gte, inArray, like, lte, or, sql, type Column } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, like, lte, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
-import { DOCUMENT_LABELS, DOCUMENT_TYPES, formatAmount, normalizeSearch, type DocumentType } from "@app/shared";
+import { DOCUMENT_LABELS, DOCUMENT_TYPES, formatAmount, normalizeSearch, type DocumentType, type RadarDraft } from "@app/shared";
 import { can, requirePerm } from "../../core/auth";
 import { byCount, creatorHits, readTags, tagLabels, tagWhere, type TagHit } from "../../lib/tags";
 import { users } from "../../core/schema";
@@ -404,7 +404,7 @@ const customersRoutes = new Hono<AppEnv>()
     }),
   );
 
-/* ───────────────────────────── settings & stats ───────────────────────────── */
+/* ───────────────────────────── settings & drafts ───────────────────────────── */
 
 const settingsInput = z.object({
   stampMillimes: zInt(),
@@ -419,54 +419,16 @@ const settingsInput = z.object({
   exactTtc: z.boolean().default(true),
 });
 
-function stats(user: AuthUser) {
-  const month = localToday().slice(0, 7);
-  // turnover = invoices − credit notes, each in the month of its own date
-  const billed = inArray(salesDocuments.type, ["invoice", "credit_note"]);
-  const signed = (col: Column) => sql<number>`coalesce(sum(case when ${salesDocuments.type} = 'credit_note' then -${col} else ${col} end), 0)`;
-  const turnover = (from: string, to: string) =>
-    db
-      .select({ net: signed(salesDocuments.net), total: signed(salesDocuments.total), n: sql<number>`coalesce(sum(${salesDocuments.type} = 'invoice'), 0)` })
-      .from(salesDocuments)
-      .where(and(billed, eq(salesDocuments.status, "validated"), gte(salesDocuments.date, from), lte(salesDocuments.date, to)))
-      .get()!;
-  const out: Record<string, unknown> = {};
-  if (canDoc(user, "invoice", "view")) {
-    out.month = turnover(`${month}-01`, `${month}-31`);
-    const series = db
-      .select({ month: sql<string>`substr(date, 1, 7)`, net: signed(salesDocuments.net) })
-      .from(salesDocuments)
-      .where(and(billed, eq(salesDocuments.status, "validated"), gte(salesDocuments.date, `${Number(month.slice(0, 4)) - 1}${month.slice(4)}-01`)))
-      .groupBy(sql`substr(date, 1, 7)`)
-      .orderBy(sql`1`)
-      .all();
-    out.series = series;
-    out.topProducts = db
-      .select({
-        description: sql<string>`max(${salesDocumentLines.description})`,
-        // a credit note without goods coming back (price correction) lowers the amount, not the quantity
-        qty: sql<number>`sum(case when ${salesDocuments.type} = 'invoice' then ${salesDocumentLines.quantity} when json_extract(${salesDocuments.ext}, '$.stock.restock') is 0 and json_extract(${salesDocuments.ext}, '$.stock.kept') is not 1 then 0 else -${salesDocumentLines.quantity} end)`,
-        net: signed(salesDocumentLines.net),
-      })
-      .from(salesDocumentLines)
-      .innerJoin(salesDocuments, eq(salesDocuments.id, salesDocumentLines.documentId))
-      .where(and(billed, eq(salesDocuments.status, "validated"), gte(salesDocuments.date, `${month}-01`)))
-      .groupBy(sql`coalesce(${salesDocumentLines.variantId}, ${salesDocumentLines.description})`)
-      .having(sql`${signed(salesDocumentLines.net)} > 0`)
-      .orderBy(desc(signed(salesDocumentLines.net)))
-      .limit(5)
-      .all();
-  }
+/** Addresses of the lists in the web app. */
+const SLUGS: Record<DocumentType, string> = { quote: "devis", order: "commandes", delivery: "livraisons", invoice: "factures", credit_note: "avoirs" };
+
+/** Drafts left to finish, by type. */
+function draftCounts(user: AuthUser): RadarDraft[] {
   const types = viewableTypes(user);
-  if (types.length) {
-    out.drafts = db
-      .select({ type: salesDocuments.type, n: count() })
-      .from(salesDocuments)
-      .where(and(eq(salesDocuments.status, "draft"), inArray(salesDocuments.type, types)))
-      .groupBy(salesDocuments.type)
-      .all();
-  }
-  return out;
+  if (!types.length) return [];
+  const rows = db.select({ type: salesDocuments.type, n: count() }).from(salesDocuments)
+    .where(and(eq(salesDocuments.status, "draft"), inArray(salesDocuments.type, types))).groupBy(salesDocuments.type).all();
+  return rows.map((r) => ({ label: DOCUMENT_LABELS[r.type].many, count: r.n, url: `/sales/t/${SLUGS[r.type]}?status=draft` }));
 }
 
 /* ───────────────────────────── module ───────────────────────────── */
@@ -508,12 +470,16 @@ export const salesModule: ApiModule = {
         setSetting("sales", { ...DEFAULT_SALES_SETTINGS, ...input });
         audit(c.get("user"), "update", "sales.settings", null);
         return c.json(salesSettings());
-      })
-      .get("/stats", (c) => c.json(stats(c.get("user")))),
+      }),
   hooks: {
     "products.usage": (tx, variantIds) => tx.select({ n: count() }).from(salesDocumentLines).where(inArray(salesDocumentLines.variantId, variantIds)).get()!.n,
-    "radar.report": ({ user, today, settings }) =>
-      salesRadar({ invoices: canDoc(user, "invoice", "view"), deliveries: canDoc(user, "delivery", "view"), costs: can(user, "products.costs.view") }, today, settings),
+    "radar.report": ({ user, today, settings, range }) => ({
+      ...salesRadar({
+        invoices: canDoc(user, "invoice", "view"), deliveries: canDoc(user, "delivery", "view"), quotes: canDoc(user, "quote", "view"), orders: canDoc(user, "order", "view"),
+        costs: can(user, "products.costs.view"),
+      }, user.id, today, settings, range),
+      drafts: draftCounts(user),
+    }),
   },
   search: (database, q, user) => {
     const hits = [];

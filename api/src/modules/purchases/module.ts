@@ -18,7 +18,7 @@ import { assertNoBlock, listSome, previewIssues, type Issue } from "../issues";
 import type { ApiModule, AppEnv, AuthUser, PermissionDef } from "../types";
 import { replenish } from "./replenish";
 import { purchaseDocumentLines, purchaseDocuments } from "./schema";
-import { purchasesRadar } from "./radar";
+import { purchaseFigures, purchasesRadar } from "./radar";
 import { seedPurchasesDemo } from "./seed";
 import { convertPurchases, linkPurchase, priceDifferences, restoreSupplierPrices, sameDeliveryNote, unusualPrices, DEFAULT_PURCHASE_SETTINGS, loadPurchase, purchaseSettings, supplierTerms, purchasePostingDate, validatePurchase, writePurchase } from "./service";
 import { purchaseConvertInput, purchaseInput, purchaseSettingsInput, replenishInput } from "./validation";
@@ -403,6 +403,9 @@ export const purchasesModule: ApiModule = {
       }
       return out;
     },
-    "radar.report": ({ user, today, settings }) => (canDoc(user, "receipt", "view") ? purchasesRadar(today, settings) : { signals: [] }),
+    "radar.report": ({ user, today, settings, range }) => ({
+      signals: canDoc(user, "receipt", "view") ? purchasesRadar(today, settings).signals : [],
+      figures: purchaseFigures({ orders: canDoc(user, "order", "view"), invoices: canDoc(user, "invoice", "view") }, today, range),
+    }),
   },
 };

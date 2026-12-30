@@ -16,8 +16,10 @@ await runSeed();
 if (hasBusinessData()) stop("This database already has products or documents: nothing was changed. The demo needs an empty one (`make dev-reset` deletes the dev database).");
 
 if (canRunDemo()) {
-  console.log("Loading a year of demo business…");
-  const { from, to, counts } = await runDemo();
+  // other sales at every run; DEMO_SEED plays a run again
+  const seed = Number(process.env.DEMO_SEED) || Math.floor(Math.random() * 1_000_000_000) + 1;
+  console.log(`Loading three years of demo business (seed ${seed})…`);
+  const { from, to, counts } = await runDemo({ years: 2, seed });
   console.log(`Demo data loaded, from ${from} to ${to}:`);
   for (const [label, n] of Object.entries(counts)) console.log(`  ${String(n).padStart(6)}  ${label}`);
   console.log(`Demo accounts: gerant, commercial, magasin, compta (password: ${DEMO_PASSWORD}). What to look at: README, "Demo data".`);

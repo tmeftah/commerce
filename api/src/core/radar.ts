@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { DEFAULT_RADAR_SETTINGS, radarWeeks, sortSignals, type RadarPart, type RadarSettings, type RadarView } from "@app/shared";
+import { DEFAULT_RADAR_SETTINGS, formatAmount, RADAR_COMPARES, RADAR_PERIODS, radarRange, radarWeeks, shiftDate, sortSignals, type RadarCompare, type RadarFigure, type RadarFlow, type RadarPart, type RadarPeriod, type RadarSettings, type RadarView } from "@app/shared";
 import { latestBackupAge } from "../lib/backup";
 import { readBackupStatus } from "../lib/backup-job";
 import { body, localToday, zInt } from "../lib/http";
@@ -18,6 +18,7 @@ const settingsInput = z.object({
   marginBp: zInt().max(10_000),
   uninvoicedDays: zInt().max(365),
   aheadDays: zInt(1).max(60),
+  monthlyGoal: zInt(),
 });
 
 /** What only the application knows about itself. */
@@ -55,25 +56,52 @@ function systemReport(user: AuthUser): RadarPart {
   return { signals };
 }
 
+/** What comes in less what goes out in the next 30 days. What is late is left out: nobody knows when it will come. */
+function cashFigure(flows: RadarFlow[], today: string): RadarFigure {
+  const end = shiftDate(today, 30);
+  const sum = (direction: RadarFlow["direction"]) => flows.filter((f) => f.direction === direction && f.date >= today && f.date <= end).reduce((n, f) => n + f.amount, 0);
+  const [come, go] = [sum("in"), sum("out")];
+  return {
+    id: "cash.net", area: "money", label: "Entrées moins sorties, 30 jours", value: come - go, unit: "amount", better: "up",
+    note: `${formatAmount(come)} à recevoir, ${formatAmount(go)} à payer`,
+    insight: come < go ? { text: `D'ici 30 jours, il doit sortir ${formatAmount(go - come)} DT de plus qu'il n'en rentre.`, impact: go - come, tone: "bad" } : undefined,
+    drivers: [{ title: "Prévu sous 30 jours, hors retards", signed: true, items: [{ label: "À recevoir", amount: come }, { label: "À payer", amount: -go }].filter((i) => i.amount) }],
+  };
+}
+
+const view = z.object({
+  period: z.enum(Object.keys(RADAR_PERIODS) as [RadarPeriod, ...RadarPeriod[]]).catch("30d"),
+  compare: z.enum(Object.keys(RADAR_COMPARES) as [RadarCompare, ...RadarCompare[]]).catch("previous"),
+});
+
 export const radarRoutes = new Hono<AppEnv>()
-  .get("/", requirePerm(RADAR.view), (c) => {
+  // the start page of everyone: each figure asks for the right to its own data, the alerts for `core.radar.view` too
+  .get("/", (c) => {
     const user = c.get("user");
     const settings = radarSettings();
     const today = localToday();
-    const parts = [...runHook("radar.report", { user, today, settings }), systemReport(user)];
-    const flows = parts.flatMap((p) => p.flows ?? []);
-    const view: RadarView = {
-      signals: sortSignals(parts.flatMap((p) => p.signals)),
-      figures: parts.flatMap((p) => p.figures ?? []),
+    const { period, compare } = view.parse(c.req.query());
+    const range = radarRange(period, compare, today);
+    const alerts = can(user, RADAR.view);
+    const parts = [...runHook("radar.report", { user, today, settings, range }), systemReport(user)];
+    const flows = alerts ? parts.flatMap((p) => p.flows ?? []) : [];
+    const figures = parts.flatMap((p) => p.figures ?? []);
+    // half of the money would be a wrong answer: both sides, or nothing
+    if (alerts && ["customer", "supplier"].every((k) => figures.some((f) => f.id === `payments.owed.${k}`))) figures.push(cashFigure(flows, today));
+    const out: RadarView = {
+      signals: sortSignals(parts.flatMap((p) => p.signals).filter((s) => alerts || s.followUp)),
+      figures,
+      drafts: parts.flatMap((p) => p.drafts ?? []).filter((d) => d.count),
       cash: flows.length ? radarWeeks(flows, today) : null,
-      settings,
+      range,
+      settings: alerts ? settings : null,
     };
-    return c.json(view);
+    return c.json(out);
   })
   .put("/settings", requirePerm(RADAR.manage), async (c) => {
     const input = await body(c, settingsInput);
     const before = radarSettings();
     setSetting("radar", input);
-    audit(c.get("user"), "update", "core.radar", null, "Seuils du radar", { before, after: input });
+    audit(c.get("user"), "update", "core.radar", null, "Seuils et objectif du tableau de bord", { before, after: input });
     return c.json(radarSettings());
   });

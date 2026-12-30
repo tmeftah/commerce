@@ -11,7 +11,7 @@ relevés) and accounting (déclaration mensuelle des impôts, journaux, échéan
 
 ```sh
 make dev          # dev stack in Docker: web http://localhost:5173, API on :3000
-make seed-demo    # optional, on an empty database: a year of sample business (about 20 s)
+make seed-demo    # optional, on an empty database: three years of sample business (one to two minutes)
 ```
 
 First login: `admin` / `admin1234` in dev (or `ADMIN_PASSWORD` when `.env` sets it). The first start
@@ -26,9 +26,11 @@ production's `data/commerce.db` and `backups`. Both stacks can run on one machin
 
 ## Demo data
 
-`make seed-demo` plays a year of a fictional hardware dealer, ending today: 32 products, 14 customers,
-6 suppliers, 2 warehouses, and about 800 sales documents, 240 purchase documents and 430 payments.
-It needs an empty database and every module, and is refused in production. All names, tax numbers and
+`make seed-demo` plays a fictional hardware dealer over the two years before this one and this one, ending today:
+32 products, 14 customers, 6 suppliers, 2 warehouses, and about 2,500 sales documents, 850 purchase documents and
+1,550 payments. Sales are drawn at random: every load is different, with good and bad months, articles in fashion for
+a year, customers who arrive or leave, and prices that rise every January. The load prints its number:
+`make seed-demo SEED=1234` plays the same one again on the same day. It needs an empty database and every module, and is refused in production. All names, tax numbers and
 banks are invented.
 
 | Account (password `demo1234`) | Role |
@@ -43,7 +45,7 @@ What to look at (search the customer code with `Ctrl K`):
 | Where | What it shows |
 |---|---|
 | Tableau de bord | Twelve months of revenue, best sellers, drafts |
-| Radar | What needs action, what to watch, money expected over six weeks |
+| Dashboard | Key figures, what needs action, what to watch, money expected over six weeks |
 | Factures → draft of C0006 | Sale at a loss and free article: press *Valider* as `gerant` to see the warnings |
 | Bons de livraison → draft of C0004 | More than the stock: refused to `commercial`, `gerant` can confirm |
 | C0011 Chantiers du Littoral | Overdue invoices of several ages, a bounced cheque, credit limit exceeded, *relevé de compte* |
@@ -58,7 +60,8 @@ What to look at (search the customer code with `Ctrl K`):
 | Produits | Colours and sizes, barcodes, quantity prices, a promotion (`VISS-18V`), an archived article |
 | Déclarations | Every month filed but the last one: open it, enter the payroll, read the checks, *Marquer déposée* |
 | Société | A closed period: documents of the months declared can't be cancelled |
-| Journal d'activité | Who did what, on each day of the year |
+| Journal d'activité | Who did what, on each day |
+| C0013 Ancien Client | Bought during the first year, then stopped: archived, with its history |
 
 The story is in `api/src/db/demo.ts`. It calls the real API as each user, with the clock set to the
 day, so it obeys every business rule.
@@ -89,7 +92,7 @@ the host in `./data` (the SQLite DB) and `./backups`. Migrations run automatical
 - `BACKUP_KEEP` must be a whole number of at least 1. Any other value counts as 30.
 - Each backup is checked before it gets its name. If it fails, or if the database is damaged, no old backup is deleted.
 - The second copy catches up by itself: each run copies every backup that is missing there.
-- After a failure the service tries again every hour. The radar shows a failed backup, a copy that no longer works, and
+- After a failure the service tries again every hour. The dashboard shows a failed backup, a copy that no longer works, and
   a copy on the same disk, to those who may download backups. It reads this in `backups/etat.json`.
 - Migrations run with foreign keys off, so rebuilding a table can't delete the rows that point to it. If a
   migration leaves broken links, all of it is undone and the app stops at startup, saying which.
@@ -117,7 +120,7 @@ the host in `./data` (the SQLite DB) and `./backups`. Migrations run automatical
 | Target | |
 |---|---|
 | `dev`, `dev-up`, `dev-down`, `dev-logs`, `dev-shell` | Dev stack (foreground / background / stop / logs / shell) |
-| `seed-demo` | Load a year of demo business into an empty dev DB (see *Demo data*) |
+| `seed-demo SEED=…` | Load three years of random demo business into an empty dev DB (see *Demo data*); `SEED` is optional |
 | `db-generate NAME=…` | Generate a migration after changing a schema |
 | `dev-backup`, `dev-reset` | Back up / delete the dev DB |
 | `prod`, `prod-down`, `prod-logs`, `prod-restart`, `prod-shell` | Production stack |
@@ -463,6 +466,12 @@ Rules:
   - A receipt at price 0 leaves the CMP unchanged, and validation warns about it.
 - Only products of type "Article stocké" are tracked; services and consumables are not.
 
+### ABC analysis
+
+`shared/src/abc.ts` (rules) and `api/src/modules/stock/abc.ts` (figures). Class by value going out over a year (A up to 80 %, B to 95 %, C the
+rest), at the cost of the day, from the stock ledger: a BL counts before its invoice. One class per article, all depots together.
+The screens use plain names (`ABC_GROUPS`), the letter is only a mark. Articles without a sale count while some is left in stock. Speed is apart: 12 sales in 90 days make a fast mover. The class shows without the right to the costs, the amounts don't.
+
 ### Purchases
 
 - Same document engine as sales, with the supplier on the other side:
@@ -583,17 +592,27 @@ What has to be declared, when, and the official sources are in `docs/fiscalite/O
 - **Limits:** TVA counts at the invoice date, also for services and public customers; no payroll, no general
   ledger.
 
-### Radar
+### Dashboard
 
-`g g`, and one line on the dashboard. It answers "is there something I have to do?": what needs action, what to
-watch, what was checked and is fine, the main figures, and the money due in and out over six weeks.
+The start page of everyone (`g h`; `g g` and `/radar` still lead there). It answers "how is it going, and is there something
+I have to do?": up to three sentences on what weighs most, a few figures, what needs action, and the money due in and out over six weeks.
+Code: `web/src/modules/home/`, `shared/src/radar.ts`, `api/src/core/radar.ts`. "Radar" remains the name in the code.
 
-- **Each module reports for itself** through the `radar.report` hook (`api/src/modules/*/radar.ts`); `core` adds the
-  backups and sorts. A new module only has to handle the hook.
-- **It opens nothing:** `core.radar.view` shows the screen, and every signal still needs the right to its own data
-  (the margin needs `products.costs.view`). `core.radar.manage` changes the thresholds, which are the same for all.
-- The migration gives both rights to an existing *Gérant* role, and the first to *Comptable*.
-- **Limits:** the margin uses today's costs, not those of the day of sale. The bank balance is not known.
+- **Each module reports for itself** through the `radar.report` hook (`api/src/modules/*/radar.ts`, `sales/figures.ts`);
+  `core` adds the backups and the net of the money expected, and sorts. A new module only has to handle the hook.
+- **A figure** (`RadarFigure`) has a value and, when it can, the compared period (`previous`), twelve months (`trend`), who or
+  what is behind it (`drivers`) and one sentence with the millimes at stake (`insight`). `briefing` says the heaviest sentences
+  first, each area once before any comes back. Its `id` is saved in users' choices: don't rename it.
+- **Few figures on purpose:** five by default, seven at most (`MAX_FIGURES`), the first in large. Charts and lists open on a click.
+- **Views** (`RADAR_VIEWS`): overview, sales, money, stock. Each user arranges each view; saved in `user_table_layouts` as
+  `home.<view>` (`order`: the figures shown, `hidden`: `cash`). View and period are kept in the browser, per user.
+- **Periods** (`radarRange`) end today and are compared at the same stage. Signals keep to their own delays, whatever the period.
+- **It opens nothing:** every figure and signal needs the right to its own data (margin and stock value need `products.costs.view`).
+  Without `core.radar.view`, only the figures and the signals marked `followUp` (daily work: quotes to chase, goods to order) show.
+  `core.radar.manage` changes the monthly goal and the thresholds, which are the same for all.
+- **Speed:** it is the first page of the day. Leave out what is slow and not shown (`loadDeclaration(…, { checks: false })`).
+- **Limits:** the margin uses today's costs, not those of the day of sale. The bank balance is not known. A quote counts as
+  accepted when a document was made from it; there is no "lost" status. "Mes commandes" are the orders the user created.
 
 ### Handbook (le manuel intégré)
 
@@ -679,7 +698,8 @@ Press `?` in the app for the full list.
 | `g` then `a r x y` | Go to purchase orders, receipts, supplier invoices, supplier avoirs |
 | `g` then `e t b w` | Go to encaissements, effets (cheques and traites), customer balances, retenues à la source |
 | `g` then `n j q z` | Go to tax declarations, journals, TEJ certificates, dossier fiscal |
-| `g` then `g` | Go to the radar |
+| `g` then `g` | Go to the dashboard (the former radar) |
+| `1`…`4` | On the dashboard: overview, sales, money, stock |
 | `c` then `d k l f v`, `a r x y` | Create that document, from any screen (same second letter as `g`) |
 | `c` then `c o p e` | Create a client, supplier, product, encaissement |
 | `Ctrl Shift Enter` | Validate the document (a new one is saved first; the confirmation stays) |
@@ -729,7 +749,7 @@ default passwords, rights given by managers, login limits, hidden costs and back
 `api/src/integrity.test.ts` covers the serious findings of the audit of 28/12/2026 (`docs/audit/2026-12-28/`).
 
 `api/src/accounting.test.ts` covers the tax declaration: calculation, deadlines and penalties, journals, filing,
-closing, reopening, the TEJ file, the Excel file and rights. `api/src/radar.test.ts` covers the radar, and that it shows nobody more than their rights.
+closing, reopening, the TEJ file, the Excel file and rights. `api/src/radar.test.ts` covers the dashboard, and that it shows nobody more than their rights.
 
 `api/src/handbook.test.ts` keeps the handbook true to the app (see [Handbook](#handbook-le-manuel-intégré)).
 

@@ -497,6 +497,6 @@ export const paymentsModule: ApiModule = {
     "purchases.documents.list": (rows) => listSettlements("purchases", rows),
     "sales.documents.payState": (state) => payStateSql("sales", state),
     "purchases.documents.payState": (state) => payStateSql("purchases", state),
-    "radar.report": ({ user, today, settings }) => paymentsRadar(viewableKinds(user), today, settings),
+    "radar.report": ({ user, today, settings, range }) => paymentsRadar(viewableKinds(user), today, settings, range),
   },
 };

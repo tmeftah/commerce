@@ -927,8 +927,8 @@ describe("credit notes", () => {
   });
 
   it("deducts credit notes from the turnover", async () => {
-    const stats = async () => (await admin.get("/sales/stats")).data;
-    const top = (s: any) => s.topProducts.find((p: any) => /AVOIR-3/.test(p.description));
+    const stats = async () => (await admin.get("/core/radar")).data.figures.find((f: any) => f.id === "sales.turnover");
+    const top = (s: any) => s.drivers.at(-1).items.find((p: any) => /AVOIR-3/.test(p.label));
     const v = (await newProduct("AVOIR-3")).variants[0].id as number;
     await received("receipt", [line(v, 20_000, 10_000)]);
     const before = await stats();
@@ -937,15 +937,17 @@ describe("credit notes", () => {
     ok(await admin.put(`/sales/documents/${cn.id}`, { ...cn, lines: [{ ...cn.lines[0], quantity: 4_000 }] }));
     ok(await admin.post(`/sales/documents/${cn.id}/validate`));
     let after = await stats();
-    expect(after.month.net - before.month.net).toBe(54_000_000);
-    expect(after.month.n - before.month.n).toBe(1);
-    expect(after.series.at(-1).net).toBe(after.month.net);
-    expect(top(after)).toMatchObject({ qty: 6_000, net: 54_000_000 });
-    // a price correction lowers the amount only
+    expect(after.value - before.value).toBe(54_000_000);
+    expect(after.trend).toHaveLength(12);
+    expect(after.trend.at(-1).value - before.trend.at(-1).value).toBe(54_000_000);
+    expect(top(after)).toMatchObject({ amount: 54_000_000 });
+    // a price correction lowers the amount only: 6 left at a cost of 10 DT, for 48 000 DT of sales
     const price = ok(await convert(inv.id, "credit_note"));
     ok(await admin.put(`/sales/documents/${price.id}`, { ...price, ext: { stock: { restock: false } }, lines: [{ ...price.lines[0], unitPrice: 1_000_000 }] }));
     ok(await admin.post(`/sales/documents/${price.id}/validate`));
     after = await stats();
-    expect(top(after)).toMatchObject({ qty: 6_000, net: 48_000_000 });
+    expect(top(after)).toMatchObject({ amount: 48_000_000 });
+    const margin = (await admin.get("/core/radar")).data.figures.find((f: any) => f.id === "sales.margin");
+    expect(margin.drivers[0].items.find((p: any) => /AVOIR-3/.test(p.label)).amount).toBe(48_000_000 - 6 * 10_000);
   });
 });
