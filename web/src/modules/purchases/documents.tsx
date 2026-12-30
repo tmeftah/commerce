@@ -52,7 +52,7 @@ export function PurchasesPage() {
     kinds: ["supplier", "user", "date", "min", "max", ...(hasModule("payments") && type === "invoice" ? ["pay" as const] : [])],
     words: { min: "TTC", max: "TTC" },
   });
-  const list = useServerList<Row>("/purchases/documents", { type, status, supplierId, tags: filter.param }, 50, type);
+  const list = useServerList<Row>("/purchases/documents", { type, status, supplierId, tags: filter.param }, 50, type, `purchases.${type}`);
   const setStatus = (s: string) => {
     const next = new URLSearchParams(params);
     if (s) next.set("status", s);
@@ -84,7 +84,6 @@ export function PurchasesPage() {
     <ListPage
       key={type}
       tableId={`purchases.${type}`}
-      filtersId={`purchases.${type}`}
       totalNote="hors annulés"
       filter={filter}
       rowTags={(r) => [

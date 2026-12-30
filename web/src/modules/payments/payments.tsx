@@ -30,7 +30,7 @@ export function PaymentsPage() {
     partyId,
     tags: filter.param,
   };
-  const list = useServerList<PaymentRow>("/payments/payments", filters, 50, kind);
+  const list = useServerList<PaymentRow>("/payments/payments", filters, 50, kind, `payments.${kind}`);
   const actions = usePaymentActions();
   const menu = usePaymentMenu(actions);
   const setTab = (s: string) => {
@@ -48,7 +48,6 @@ export function PaymentsPage() {
     <ListPage
       key={kind}
       tableId={`payments.${kind}`}
-      filtersId={`payments.${kind}`}
       totalNote="hors annulés"
       filter={filter}
       rowTags={(r) => [

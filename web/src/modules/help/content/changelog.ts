@@ -25,6 +25,7 @@ export const CHANGELOG: Release[] = [
       { kind: "new", topic: "products", text: "**Prix de vente depuis le coût** : dans la fiche d'un article, tapez un pourcentage dans {{Coût + %}} et le prix se calcule. Plus besoin de chercher le prix d'achat ni de calculatrice.", article: "creer-article" },
       { kind: "better", topic: "sales", text: "**Prix TTC dans sa colonne** : avec une liste TTC, le prix exact s'affiche dans **P.U. TTC**, à côté du prix HT. Les champs d'une ligne restent bien alignés.", article: "prix-et-remises" },
       { kind: "fixed", topic: "start", text: "Dans un document de vente ou d'achat, le cadre du total garde sa taille quand vous agrandissez les notes." },
+      { kind: "better", topic: "start", text: "Une liste qui a un **filtre par défaut** s'ouvre directement filtrée, sans charger d'abord toute la liste.", article: "filtrer-une-liste" },
       { kind: "better", topic: "payments", text: "Dans les encaissements et les décaissements, un **remboursement** s'affiche avec le signe moins et se soustrait du total.", article: "listes-colonnes-totaux" },
       { kind: "fixed", topic: "payments", text: "Le nombre de bordereaux affiché tient compte de la recherche." },
     ],

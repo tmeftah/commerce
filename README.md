@@ -178,8 +178,8 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
   so the limits of dates (`after`, `from`, `before`, `to`) are kinds of their own. The payment state comes from the hooks
   `sales|purchases.documents.payState`.
 - **Saved filters.** Per user and list (`user_list_filters`, sent with `/auth/me`): the query string of the page under a
-  name. Give a `ListPage` a `filtersId` only if everything that filters it is in the address. The starred one is applied
-  when the list is opened from a link without parameters. Renaming a parameter or a `filtersId` breaks what users saved.
+  name. Give `useServerList` a `filtersId` only if everything that filters it is in the address. The starred one is applied
+  when the list is opened from a link without parameters; the list waits for it, so the server is asked once. Renaming a parameter or a `filtersId` breaks what users saved.
 - **Sorting.** `?sort=total` or `-total`, by column key. Each list says what it can sort by (`sorting()` or `sortRows()` in
   `api/src/lib/sort.ts`) and answers it as `sorts`; only those titles are clickable. Empty values come last both ways.
   Product prices are left out: they are worked out one by one.

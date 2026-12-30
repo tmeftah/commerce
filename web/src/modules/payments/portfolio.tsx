@@ -67,7 +67,7 @@ function EffectsList({ tab, tabs }: { tab: Exclude<Tab, "deposits">; tabs: React
     words: { user: "Saisi par", date: "Échéance", method: "Effet" },
     due: true,
   });
-  const list = useServerList<PaymentRow>("/payments/payments", { ...filters, tags: filter.param }, 100);
+  const list = useServerList<PaymentRow>("/payments/payments", { ...filters, tags: filter.param }, 100, "", "payments.effects");
   const [selected, setSelected] = useState<Set<number>>(new Set());
   useEffect(() => setSelected(new Set()), [list.rows.length, filter.param]);
   const manage = can("payments.instruments.manage");
@@ -91,7 +91,6 @@ function EffectsList({ tab, tabs }: { tab: Exclude<Tab, "deposits">; tabs: React
       <ListPage
         title="Effets — chèques et traites"
         tableId="payments.effects"
-        filtersId="payments.effects"
         filter={filter}
         rowTags={(r) => [
         { tag: `${r.partyKind}:${r.partyId}`, label: r.partyName },

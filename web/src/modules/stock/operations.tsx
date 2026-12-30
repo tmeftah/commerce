@@ -35,7 +35,7 @@ export function OperationsPage() {
   const [params, setParams] = useSearchParams();
   const type = (params.get("type") ?? "") as OperationType | "";
   const status = params.get("status") ?? "";
-  const list = useServerList<Row>("/stock/operations", { type, status });
+  const list = useServerList<Row>("/stock/operations", { type, status }, 50, "", "stock.operations");
   // "n" creates an operation of the selected tab (an adjustment from "Tous")
   const createType: OperationType = type || "adjustment";
 
@@ -50,7 +50,6 @@ export function OperationsPage() {
     <ListPage
       title="Opérations de stock"
       tableId="stock.operations"
-      filtersId="stock.operations"
       list={list}
       rowKey={(r) => r.id}
       onOpen={(r) => navigate(`/stock/operations/${r.id}`)}

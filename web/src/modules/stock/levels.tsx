@@ -26,7 +26,7 @@ export function StockPage() {
   const warehouses = useWarehouses();
   const warehouseId = Number(params.get("warehouseId")) || null;
   const filter = (params.get("filter") ?? "") as Filter;
-  const list = useServerList<LevelRow>("/stock/levels", { warehouseId, filter });
+  const list = useServerList<LevelRow>("/stock/levels", { warehouseId, filter }, 50, "", "stock.levels");
   const data = list.query.data as { low?: number } | undefined;
   const canCosts = can("products.costs.view");
   const canMin = can("stock.adjustments.manage") && !!warehouseId;
@@ -53,7 +53,6 @@ export function StockPage() {
     <ListPage
       title="État du stock"
       tableId="stock.levels"
-      filtersId="stock.levels"
       subtitle={warehouseId ? warehouses.data?.find((w) => w.id === warehouseId)?.name : "Tous les dépôts"}
       list={list}
       rowKey={(r) => r.variantId}

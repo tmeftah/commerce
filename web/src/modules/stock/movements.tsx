@@ -46,7 +46,7 @@ export function MovementsPage() {
   const variantId = Number(params.get("variantId")) || null;
   const warehouseId = Number(params.get("warehouseId")) || null;
   const kind = params.get("kind") ?? "";
-  const list = useServerList<Movement>("/stock/movements", { variantId, warehouseId, kind });
+  const list = useServerList<Movement>("/stock/movements", { variantId, warehouseId, kind }, 50, "", "stock.movements");
   const article = variantId ? list.rows[0] : null;
 
   const setParam = (k: string, v: string | null) => {
@@ -60,7 +60,6 @@ export function MovementsPage() {
     <ListPage
       title="Mouvements de stock"
       tableId="stock.movements"
-      filtersId="stock.movements"
       subtitle={
         variantId ? (
           <span className="inline-flex items-center gap-2">

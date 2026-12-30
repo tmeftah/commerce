@@ -71,7 +71,7 @@ export function WithholdingsPage() {
     missing: missing ? "1" : undefined,
     groupBy: group,
   };
-  const list = useServerList<Row>(`${PATH}/${kind}`, filters, 100, kind);
+  const list = useServerList<Row>(`${PATH}/${kind}`, filters, 100, kind, "payments.withholdings");
   const data = list.query.data as Result | undefined;
   // while another grouping loads, the previous rows stay on screen: show them with their own columns
   const shown = data?.groupBy ?? null;
@@ -155,7 +155,6 @@ export function WithholdingsPage() {
     <ListPage
       key={kind}
       tableId={`payments.withholdings.${kind}${shown ? ".grouped" : ""}`}
-      filtersId="payments.withholdings"
       title="Retenues à la source"
       subtitle={kind === "customer" ? "Retenues par les clients sur leurs règlements" : "Retenues opérées sur les règlements fournisseurs"}
       list={list}
