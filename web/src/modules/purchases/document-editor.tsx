@@ -574,7 +574,7 @@ function Editor() {
             </fieldset>
               {id && d && <Slot name="documents.editor.footer" module="purchases" documentId={id} type={type} status={d.status} />}
             </div>
-            <Card bodyClassName="p-0">
+            <Card className="self-start" bodyClassName="p-0">
               <div className="flex flex-col gap-1.5 p-4 text-[12.5px]">
                 <TotalRow label="Total brut HT" value={totals.gross} muted />
                 {totals.discount > 0 && <TotalRow label="Remises" value={-totals.discount} muted />}

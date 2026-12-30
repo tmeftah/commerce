@@ -172,6 +172,8 @@ export const SALES: Article[] = [
         "De la date du document, si une promotion est en cours : la ligne porte alors la mention **Promo**.",
       ] },
       { t: "p", x: "Changer le client ou la liste recalcule les lignes du catalogue. Un message dit ce qui a changé, et {{Rétablir}} remet les prix d'avant." },
+      { t: "h", x: "La colonne P.U. TTC" },
+      { t: "p", x: "Elle apparaît quand les prix viennent d'une liste TTC, si le réglage qui garde ces prix exacts est coché. Elle montre le prix de la liste, avant remise, repris exactement dans le total. Un tiret indique une ligne calculée depuis son prix HT, par exemple après un prix tapé à la main." },
       { t: "h", x: "Le triangle orange" },
       { t: "p", x: "La ligne est vendue sous son coût de revient. Laissez la souris dessus pour voir la perte. Selon les réglages, la validation avertit ou bloque." },
     ],

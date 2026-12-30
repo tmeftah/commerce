@@ -264,6 +264,11 @@ function Editor() {
     return exactTtc({ ...l, taxBp: taxOf(l), priceTtc }, settings.data?.fodecBp);
   };
 
+  // The exact TTC prices have their own column, there from the first line with a TTC list so that it does not come and go.
+  const ttcPrices = v.lines.map((l) => (editable ? priceTtcOf(l) : l.priceTtc));
+  const showTtc = ttcPrices.some((p) => p != null)
+    || (editable && !!settings.data?.exactTtc && !!catalog.data?.priceLists.find((p) => p.id === effectivePriceList)?.pricesIncludeTax);
+
   const totals = useMemo(() => {
     const stamp = flow?.stamped && !cust?.stampExempt ? (correcting && doc.data?.stamp) || (settings.data?.stampMillimes ?? 1000) : 0;
     const d = id && !editable ? doc.data : undefined;
@@ -778,6 +783,7 @@ function Editor() {
                   <th className="px-2 text-left font-medium">Désignation</th>
                   <th className="w-[110px] px-2 text-right font-medium">Qté</th>
                   <th className="w-[130px] px-2 text-right font-medium">P.U. HT</th>
+                  {showTtc && <th className="w-[100px] px-2 text-right font-medium" title="Prix de la liste TTC, avant remise, exact dans le total">P.U. TTC</th>}
                   <th className="w-[84px] px-2 text-right font-medium">Remise</th>
                   <th className="w-[76px] px-2 text-right font-medium">TVA</th>
                   <th className="w-[120px] px-2 text-right font-medium">Total HT</th>
@@ -792,8 +798,7 @@ function Editor() {
                   const bc = belowCost[i];
                   const subject = { variantId: l.variantId, sku: l.sku, label: l.description };
                   const regular = regularPriceOf(l);
-                  const ttc = ro ? l.priceTtc : priceTtcOf(l);
-                  const ttcHint = ttc != null && <div className="px-1.5 text-right text-[10.5px] text-fg-subtle tnum" title="Prix de la liste TTC, exact dans le total">{formatAmount(ttc)} TTC</div>;
+                  const ttc = ttcPrices[i];
                   const promo = regular != null && (
                     <span className="shrink-0" title={`Prix en promotion · prix habituel ${formatAmount(regular)} HT`}>
                       <Badge tone="promo">Promo</Badge>
@@ -867,8 +872,8 @@ function Editor() {
                         ) : (
                           <div className="flex items-center gap-1">{warn}<AmountInput className="h-7 min-w-0 flex-1" value={l.unitPrice} onValue={(n) => patchLine(l.key, { unitPrice: n ?? 0, ...((n ?? 0) !== l.unitPrice ? { regularPrice: null } : {}) })} /></div>
                         )}
-                        {ttcHint}
                       </td>
+                      {showTtc && <td className="px-2 py-1.5 text-right text-fg-muted tnum">{ttc != null ? formatAmount(ttc) : <span className="text-fg-subtle" title="Prix hors liste TTC : le total est calculé depuis le P.U. HT">—</span>}</td>}
                       <td className="px-1 py-1.5">
                         {priceRo ? <div className="px-1.5 text-right tnum text-fg-muted">{l.discountBp ? formatRate(l.discountBp) : ""}</div> : <RateInput className="h-7" value={l.discountBp} onValue={(n) => patchLine(l.key, { discountBp: n ?? 0 })} suffix="%" />}
                       </td>
@@ -916,7 +921,7 @@ function Editor() {
             </fieldset>
               {id && d && !correcting && <Slot name="documents.editor.footer" module="sales" documentId={id} type={type} status={d.status} />}
             </div>
-            <Card bodyClassName="p-0">
+            <Card className="self-start" bodyClassName="p-0">
               {lossCount > 0 && (
                 <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-2.5 text-[12px] text-warn" role="status">
                   <span className="flex items-center gap-1.5">
