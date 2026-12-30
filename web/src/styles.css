@@ -144,6 +144,12 @@
   }
 }
 
+/* ─────────── settings: the one a search led to ─────────── */
+@keyframes setting-found {
+  from { background-color: color-mix(in srgb, var(--promo) 16%, transparent); }
+}
+.setting-found { animation: setting-found 1800ms ease-out; }
+
 /* ─────────── handbook: what to click in an example or a guided tour ─────────── */
 @keyframes help-pulse {
   0%, 100% { box-shadow: 0 0 0 2px var(--promo), 0 0 0 4px color-mix(in srgb, var(--promo) 25%, transparent); }

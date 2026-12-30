@@ -8,14 +8,15 @@ import { printingModule } from "./printing";
 import { productsModule } from "./products";
 import { purchasesModule } from "./purchases";
 import { salesModule } from "./sales";
+import { settingsModule } from "./settings";
 import { stockModule } from "./stock";
 import type { WebModule } from "./types";
 
 /** Order = sidebar order. A module shows only if the API enabled it (see MODULES env). */
-const ALL: WebModule[] = [homeModule, salesModule, purchasesModule, paymentsModule, accountingModule, productsModule, stockModule, printingModule, coreModule, helpModule];
+const ALL: WebModule[] = [homeModule, salesModule, purchasesModule, paymentsModule, accountingModule, productsModule, stockModule, printingModule, coreModule, settingsModule, helpModule];
 
 export function activeModules(me: Me | null): WebModule[] {
   if (!me) return [];
-  const enabled = new Set(["home", "help", ...me.modules.map((m) => m.id)]);
+  const enabled = new Set(["home", "settings", "help", ...me.modules.map((m) => m.id)]);
   return ALL.filter((m) => enabled.has(m.id));
 }

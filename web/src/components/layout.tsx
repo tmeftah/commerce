@@ -1,6 +1,7 @@
+import { useEffect, useRef } from "react";
 import { DropdownMenu } from "radix-ui";
 import { Link, matchPath, NavLink, Outlet, useLocation, useMatch, useNavigate } from "react-router";
-import { ArrowLeft, ArrowRight, BookOpen, ChevronsUpDown, KeyRound, LogOut, Moon, Search } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, ChevronsUpDown, KeyRound, LayoutGrid, LogOut, Moon, Search, Settings } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { hasUnsaved } from "@/lib/unsaved";
 import { BACK_KEYS, FORWARD_KEYS, useHistoryNav } from "@/lib/history";
@@ -11,6 +12,8 @@ import { HelpPanel } from "@/modules/help/panel";
 import { useHelpState } from "@/modules/help/state";
 import { TourCoach } from "@/modules/help/tour";
 import { activeModules } from "@/modules/registry";
+import { isInSettings, SETTINGS_KEYS, useSettingsMenu } from "@/modules/settings/menu";
+import { SETTINGS_GROUPS } from "@/modules/settings/pages";
 import type { CommandDef, NavItem } from "@/modules/types";
 import { useConfirm } from "./ui/dialog";
 import { CommandPalette } from "./command-palette";
@@ -19,8 +22,6 @@ import { Kbd } from "./ui/kbd";
 import { toggleTheme } from "./theme";
 
 function NavEntry({ item }: { item: NavItem }) {
-  const navigate = useNavigate();
-  useHotkey(item.shortcut ?? "__none", () => navigate(item.to), { enabled: !!item.shortcut });
   const matches = !!useMatch({ path: item.to, end: !!item.exact });
   const isActive = useCurrentSection() === item.to || matches;
   return (
@@ -37,6 +38,13 @@ function NavEntry({ item }: { item: NavItem }) {
       {item.shortcut && <Kbd className="ml-auto opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">{item.shortcut}</Kbd>}
     </Link>
   );
+}
+
+/** Shortcut of a screen ("g p"): works whichever menu is shown. */
+function NavHotkey({ keys, to }: { keys: string; to: string }) {
+  const navigate = useNavigate();
+  useHotkey(keys, () => navigate(to));
+  return null;
 }
 
 /** The handbook, always in the same place whatever the menu holds. */
@@ -89,7 +97,14 @@ export function Layout() {
   };
   const mods = activeModules(me);
   const visible = (n: NavItem) => !n.perm || can(n.perm);
-  const settings = mods.flatMap((m) => m.settings ?? []).filter(visible);
+  const settings = useSettingsMenu();
+  // the menu of the settings takes the place of the main one, which comes back with the screen left behind
+  const inSettings = isInSettings(location.pathname, settings);
+  const outside = useRef("/");
+  useEffect(() => {
+    if (!inSettings) outside.current = location.pathname + location.search;
+  }, [inSettings, location]);
+  const shortcuts = [...mods.flatMap((m) => m.nav).filter(visible), ...settings, ...(settings.length ? [{ shortcut: SETTINGS_KEYS, to: "/settings" }] : [])].flatMap((n) => (n.shortcut ? [{ keys: n.shortcut, to: n.to }] : []));
   const commands = mods.flatMap((m) => m.commands ?? []).filter((c) => c.shortcut && (!c.perm || can(c.perm)));
   const focus = mods.some((m) => m.routes.some((r) => r.focus && matchPath(r.path, location.pathname)));
   const initials = me?.user.name.split(" ").map((s) => s[0]).slice(0, 2).join("").toUpperCase();
@@ -116,7 +131,7 @@ export function Layout() {
         </button>
 
         <nav className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3 pb-3">
-          {mods.map((m) => {
+          {inSettings ? <SettingsMenu entries={settings} back={() => navigate(outside.current)} /> : mods.map((m) => {
             const items = m.nav.filter(visible);
             if (!items.length) return null;
             return (
@@ -126,15 +141,10 @@ export function Layout() {
               </div>
             );
           })}
-          {settings.length > 0 && (
-            <div className="mt-auto flex flex-col gap-0.5 pt-2">
-              <div className="px-2 pb-1 text-[11px] font-medium uppercase tracking-[0.05em] text-fg-subtle">Paramètres</div>
-              {settings.map((n) => <NavEntry key={n.to} item={n} />)}
-            </div>
-          )}
         </nav>
 
         <div className="border-t border-border p-2">
+          {settings.length > 0 && !inSettings && <NavEntry item={{ to: "/settings", label: "Paramètres", icon: Settings, shortcut: SETTINGS_KEYS }} />}
           <HelpEntry />
           <DropdownMenu.Root>
             <DropdownMenu.Trigger className="flex w-full items-center gap-2.5 rounded-md p-1.5 text-left outline-none hover:bg-hover focus-visible:bg-hover">
@@ -160,12 +170,36 @@ export function Layout() {
       <main className="min-w-0 flex-1 overflow-hidden bg-bg">
         <Outlet />
       </main>
+      {shortcuts.map((s) => <NavHotkey key={s.keys} {...s} />)}
       {commands.map((c) => <CommandHotkey key={c.id} command={c} />)}
       <CommandPalette />
       <ShortcutsHelp />
       <HelpPanel />
       <TourCoach />
     </div>
+  );
+}
+
+/** The settings, grouped, in place of the main menu. */
+function SettingsMenu({ entries, back }: { entries: ReturnType<typeof useSettingsMenu>; back: () => void }) {
+  return (
+    <>
+      <div className="flex flex-col gap-0.5">
+        <button type="button" onClick={back} className="flex h-[30px] items-center gap-2.5 rounded-md px-2 text-[13px] text-fg-muted transition-colors hover:bg-hover hover:text-fg">
+          <ArrowLeft size={15} strokeWidth={1.75} className="shrink-0" />Quitter les paramètres
+        </button>
+        <NavEntry item={{ to: "/settings", label: "Vue d'ensemble", icon: LayoutGrid, exact: true }} />
+      </div>
+      {SETTINGS_GROUPS.map((g) => {
+        const items = entries.filter((e) => e.group === g.id);
+        return items.length > 0 && (
+          <div key={g.id} className="flex flex-col gap-0.5">
+            <div className="px-2 pb-1 text-[11px] font-medium uppercase tracking-[0.05em] text-fg-subtle">{g.label}</div>
+            {items.map((e) => <NavEntry key={e.to} item={e} />)}
+          </div>
+        );
+      })}
+    </>
   );
 }
 

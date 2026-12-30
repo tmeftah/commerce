@@ -27,6 +27,7 @@ export const RIGHTS: Record<string, string> = {
   "stock.movements.view": "Consulter les mouvements et opérations",
   "stock.adjustments.manage": "Ajustements, transferts et seuils d'alerte (brouillons)",
   "stock.counts.manage": "Saisir les inventaires",
+  "stock.warehouses.manage": "Gérer les dépôts",
   "stock.settings.manage": "Paramètres du stock",
   "purchases.order.edit": "Commandes fournisseurs → Créer et modifier les brouillons",
   "purchases.receipt.edit": "Réceptions → Créer et modifier les brouillons",

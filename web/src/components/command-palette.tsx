@@ -3,7 +3,7 @@ import { Dialog as D } from "radix-ui";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, Box, FileText, Moon, Search, Truck, User, Users, type LucideIcon } from "lucide-react";
+import { ArrowRight, Box, FileText, Moon, Search, Settings, Truck, User, Users, type LucideIcon } from "lucide-react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useHotkey } from "@/lib/hotkeys";
@@ -12,6 +12,7 @@ import { hitKey, HIT_ICON, hitTitle, hitUrl } from "@/modules/help/results";
 import { useHelpScope } from "@/modules/help/scope";
 import { searchHelp } from "@/modules/help/search";
 import { activeModules } from "@/modules/registry";
+import { SETTINGS_KEYS, settingHits, useSettingsMenu } from "@/modules/settings/menu";
 import type { CommandDef } from "@/modules/types";
 import { Kbd } from "./ui/kbd";
 import { itemClass } from "./ui/combobox";
@@ -48,13 +49,16 @@ export function CommandPalette() {
     if (!open) setQ("");
   }, [open]);
 
+  const settings = useSettingsMenu();
+  const hits = useMemo(() => settingHits(settings), [settings]);
   const commands = useMemo(() => {
     const mods = activeModules(me);
     const nav: CommandDef[] = mods.flatMap((m) =>
-      [...m.nav, ...(m.settings ?? [])].map((n) => ({ id: `nav:${n.to}`, label: n.paletteLabel ?? n.label, group: "Aller à" as const, icon: n.icon, shortcut: n.shortcut, perm: n.perm, to: n.to })),
+      m.nav.map((n) => ({ id: `nav:${n.to}`, label: n.paletteLabel ?? n.label, group: "Aller à" as const, icon: n.icon, shortcut: n.shortcut, perm: n.perm, to: n.to })),
     );
+    if (settings.length) nav.push({ id: "nav:/settings", label: "Paramètres", group: "Aller à", icon: Settings, shortcut: SETTINGS_KEYS, keywords: "réglages configuration options", to: "/settings" });
     return [...mods.flatMap((m) => m.commands ?? []), ...nav].filter((c) => !c.perm || can(c.perm));
-  }, [me, can]);
+  }, [me, can, settings]);
 
   const search = useQuery({
     queryKey: ["search", dq],
@@ -140,6 +144,19 @@ export function CommandPalette() {
                   </Command.Group>
                 );
               })}
+              {/* every single setting: only for who searches */}
+              {q.trim().length > 1 && hits.length > 0 && (
+                <Command.Group heading="Paramètres" className={groupClass}>
+                  {hits.map((h) => (
+                    <Command.Item key={h.id} value={`Paramètres ${h.label} ${h.id}`} keywords={[h.keywords, h.entry.label]} onSelect={() => go(h.to)} className={itemClass + " h-9"}>
+                      <h.entry.icon size={15} className="text-fg-subtle" />
+                      <span className="truncate">{h.label}</span>
+                      {h.id !== h.entry.to && <span className="truncate text-[12px] text-fg-subtle">{h.entry.label}</span>}
+                      {h.entry.shortcut && h.id === h.entry.to && <Kbd className="ml-auto">{h.entry.shortcut}</Kbd>}
+                    </Command.Item>
+                  ))}
+                </Command.Group>
+              )}
               {help.length > 0 && (
                 <Command.Group heading="Aide" className={groupClass}>
                   {help.map((h) => {

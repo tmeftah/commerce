@@ -1,117 +1,132 @@
-import { useEffect } from "react";
 import { Plus, X } from "lucide-react";
-import { operationOf, tejOperationsAt } from "@app/shared";
-import { api } from "@/lib/api";
-import { useForm, useSave } from "@/lib/form";
-import { useHotkey } from "@/lib/hotkeys";
-import { LoadError, loadFailed } from "@/components/load-error";
+import { formatAmount, operationOf, tejOperationsAt } from "@app/shared";
 import { Button } from "@/components/ui/button";
-import { AmountInput, Checkbox, Field, Input, RateInput } from "@/components/ui/input";
+import { AmountInput, Input, RateInput } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import { Card, PageHeader } from "@/components/ui/misc";
+import { WithSettings, type SettingsSource } from "../settings/form";
+import { exampleNumber, NumberingSettings } from "../settings/numbering";
+import { MODE_FACT, ModeRow, SettingRow, Switch } from "../settings/ui";
+import type { SettingsSection } from "../types";
 import { usePaymentSettings, type PaymentSettings } from "./api";
 
-const PREFIXES: { key: keyof PaymentSettings["prefixes"]; label: string }[] = [
+export const PAYMENT_SETTINGS: SettingsSource<PaymentSettings> = { path: "/payments/settings" };
+const perm = "payments.settings.manage";
+
+function Credit() {
+  return (
+    <WithSettings source={PAYMENT_SETTINGS}>
+      {({ v, set, changed }) => (
+        <ModeRow id="credit-limit" hint="Le plafond se fixe sur la fiche du client. Il est comparé à son solde, plus les effets non encaissés et les BL non facturés." mode={v.creditLimitMode} onMode={(m) => set("creditLimitMode", m)} right="Valider au-delà du plafond de crédit" changed={changed("creditLimitMode")} />
+      )}
+    </WithSettings>
+  );
+}
+
+function Withholding() {
+  return (
+    <WithSettings source={PAYMENT_SETTINGS}>
+      {({ v, set, errors, changed }) => {
+        const rates = v.withholdingRates;
+        const edit = (i: number, change: Partial<(typeof rates)[number]>) => set("withholdingRates", rates.map((x, j) => (j === i ? { ...x, ...change } : x)));
+        return (
+          <>
+            <SettingRow id="withholding-threshold" hint="À partir de ce montant TTC, la retenue est proposée sur un règlement fournisseur. Seuil légal habituel : 1 000 DT." error={errors.withholdingThreshold} changed={changed("withholdingThreshold")}>
+              <span className="block w-[140px]"><AmountInput value={v.withholdingThreshold} onValue={(n) => set("withholdingThreshold", n ?? 0)} suffix="DT" /></span>
+            </SettingRow>
+            <SettingRow id="withholding-stamp" hint="Vaut aussi pour le seuil. Les règlements déjà enregistrés ne changent pas. À décider avec votre expert-comptable." changed={changed("withholdingOnStamp")}>
+              <Switch checked={v.withholdingOnStamp} onChange={(b) => set("withholdingOnStamp", b)} />
+            </SettingRow>
+            <SettingRow id="withholding-rates" hint="Le premier sert quand la fiche du fournisseur ne précise rien. Vérifiez les taux avec votre expert-comptable." changed={changed("withholdingRates")} wide group>
+              <span className="grid grid-cols-[minmax(0,1fr)_92px_minmax(0,1fr)_32px] gap-2">
+                <span className="text-[11.5px] text-fg-muted">Nom</span><span className="text-[11.5px] text-fg-muted">Taux</span><span className="col-span-2 text-[11.5px] text-fg-muted">Nature pour TEJ</span>
+                {rates.map((r, i) => (
+                  <span key={i} className="contents">
+                    <Input autoFocus={!r.label} aria-label="Nom du taux" value={r.label} invalid={!!errors[`withholdingRates.${i}.label`]} onChange={(e) => edit(i, { label: e.target.value })} />
+                    <RateInput aria-label="Taux" value={r.bp} suffix="%" onValue={(n) => edit(i, { bp: n ?? 0, code: null })} />
+                    <Select aria-label="Nature pour TEJ" value={operationOf(r.code, r.bp) ?? ""} onChange={(e) => edit(i, { code: e.target.value || null })}>
+                      <option value="">Nature TEJ à préciser</option>
+                      {tejOperationsAt(r.bp).map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+                    </Select>
+                    <Button size="icon" variant="ghost" onClick={() => set("withholdingRates", rates.filter((_, j) => j !== i))} title="Retirer" aria-label={`Retirer ${r.label}`}><X size={14} /></Button>
+                  </span>
+                ))}
+              </span>
+              <Button className="mt-2" variant="ghost" size="sm" icon={<Plus size={13} />} onClick={() => set("withholdingRates", [...rates, { label: "", bp: 100 }])}>Ajouter un taux</Button>
+            </SettingRow>
+          </>
+        );
+      }}
+    </WithSettings>
+  );
+}
+
+function Banks() {
+  return (
+    <WithSettings source={PAYMENT_SETTINGS}>
+      {({ v, set, errors, changed }) => (
+        <SettingRow id="banks" hint="Proposées quand vous remettez des chèques ou des traites. Par exemple « BIAT, agence Lac »." changed={changed("banks")} wide group>
+          <span className="flex max-w-[480px] flex-col gap-2">
+            {v.banks.map((b, i) => (
+              <span key={i} className="flex gap-2">
+                <Input autoFocus={!b} aria-label={`Banque ${i + 1}`} value={b} invalid={!!errors[`banks.${i}`]} onChange={(e) => set("banks", v.banks.map((x, j) => (j === i ? e.target.value : x)))} />
+                <Button size="icon" variant="ghost" onClick={() => set("banks", v.banks.filter((_, j) => j !== i))} title="Retirer" aria-label={`Retirer ${b}`}><X size={14} /></Button>
+              </span>
+            ))}
+            <span><Button variant="ghost" size="sm" icon={<Plus size={13} />} onClick={() => set("banks", [...v.banks, ""])}>Ajouter une banque</Button></span>
+          </span>
+        </SettingRow>
+      )}
+    </WithSettings>
+  );
+}
+
+const TYPES: { key: keyof PaymentSettings["prefixes"]; label: string }[] = [
   { key: "customer_in", label: "Encaissement" },
   { key: "supplier_out", label: "Règlement fournisseur" },
   { key: "customer_out", label: "Remboursement client" },
   { key: "supplier_in", label: "Remboursement fournisseur" },
   { key: "deposit", label: "Bordereau de remise" },
 ];
+const Numbering = () => <NumberingSettings source={PAYMENT_SETTINGS} ids={["payment-format", "payment-prefixes"]} types={TYPES} />;
 
-function preview(format: string, prefix: string) {
-  const y = String(new Date().getFullYear());
-  return format.replace("{PREFIX}", prefix).replace("{YYYY}", y).replace("{YY}", y.slice(2)).replace(/\{SEQ(\d)?\}/, (_, n) => "1".padStart(n ? Number(n) : 1, "0"));
-}
-
-export function PaymentSettingsPage() {
-  const q = usePaymentSettings();
-  const form = useForm<PaymentSettings | null>(null);
-  useEffect(() => {
-    if (q.data) form.reset(q.data);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q.data]);
-  const save = useSave((b: PaymentSettings) => api.put("/payments/settings", b), { form, invalidate: [["/payments/settings"]], success: "Paramètres enregistrés" });
-  useHotkey(["mod+s", "mod+enter"], () => form.values && save.mutate(form.values), { inInputs: true });
-  const v = form.values;
-  if (!v) return loadFailed(q) ? <LoadError query={q} /> : null;
-  const set = <K extends keyof PaymentSettings>(k: K, x: PaymentSettings[K]) => form.setValues((f) => ({ ...f!, [k]: x }));
-  const e = form.errors;
-
-  return (
-    <div className="flex h-full flex-col">
-      <PageHeader
-        title="Paramètres des règlements"
-        actions={<Button variant="primary" loading={save.isPending} disabled={!form.dirty} onClick={() => save.mutate(v)} shortcut="mod+s">Enregistrer</Button>}
-      />
-      <div className="min-h-0 flex-1 overflow-auto px-6 py-5">
-        <div className="mx-auto flex max-w-[760px] flex-col gap-4">
-          <Card title="Plafond de crédit client">
-            <Field label="Quand une vente dépasse le plafond du client" hint="L'encours compte le solde, les effets non encaissés et les BL non facturés. Le plafond se règle sur la fiche client. La permission « Valider au-delà du plafond » permet de passer outre.">
-              <Select value={v.creditLimitMode} onChange={(ev) => set("creditLimitMode", ev.target.value as PaymentSettings["creditLimitMode"])}>
-                <option value="off">Ne rien faire</option>
-                <option value="warn">Avertir</option>
-                <option value="block">Bloquer la validation (commandes, BL, factures)</option>
-              </Select>
-            </Field>
-          </Card>
-
-          <Card title="Retenue à la source">
-            <Field label="Proposée sur les règlements fournisseurs à partir de (TTC)" hint="Seuil légal habituel : 1 000 DT. Vérifiez les taux avec votre expert-comptable.">
-              <div className="w-[180px]"><AmountInput value={v.withholdingThreshold} onValue={(n) => set("withholdingThreshold", n ?? 0)} suffix="DT" /></div>
-            </Field>
-            <div className="mt-4">
-              <Checkbox
-                checked={v.withholdingOnStamp}
-                onChange={(b) => set("withholdingOnStamp", b)}
-                label="Inclure le timbre fiscal dans la base de la retenue"
-                hint="Vaut aussi pour le seuil. Les règlements déjà enregistrés ne changent pas. À décider avec votre expert-comptable."
-              />
-            </div>
-            <div className="mt-4 flex flex-col gap-2">
-              <span className="text-[12px] font-medium text-fg-muted">Taux proposés (le premier sert quand la fiche du fournisseur ne précise rien)</span>
-              {v.withholdingRates.map((r, i) => (
-                <div key={i} className="grid grid-cols-[1fr_96px_1fr_32px] gap-2">
-                  <Input value={r.label} invalid={!!e[`withholdingRates.${i}.label`]} onChange={(ev) => set("withholdingRates", v.withholdingRates.map((x, j) => (j === i ? { ...x, label: ev.target.value } : x)))} />
-                  <RateInput value={r.bp} suffix="%" onValue={(n) => set("withholdingRates", v.withholdingRates.map((x, j) => (j === i ? { ...x, bp: n ?? 0, code: null } : x)))} />
-                  <Select aria-label="Nature pour TEJ" value={operationOf(r.code, r.bp) ?? ""} onChange={(ev) => set("withholdingRates", v.withholdingRates.map((x, j) => (j === i ? { ...x, code: ev.target.value || null } : x)))}>
-                    <option value="">Nature TEJ à préciser</option>
-                    {tejOperationsAt(r.bp).map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
-                  </Select>
-                  <Button size="icon" variant="ghost" onClick={() => set("withholdingRates", v.withholdingRates.filter((_, j) => j !== i))} title="Retirer"><X size={14} /></Button>
-                </div>
-              ))}
-              <div><Button variant="ghost" icon={<Plus size={13} />} onClick={() => set("withholdingRates", [...v.withholdingRates, { label: "", bp: 100 }])}>Ajouter un taux</Button></div>
-            </div>
-          </Card>
-
-          <Card title="Banques de la société">
-            <div className="flex flex-col gap-2">
-              <span className="text-[12px] text-fg-subtle">Proposées pour les bordereaux de remise (ex. « BIAT — agence Lac, RIB 08 … »).</span>
-              {v.banks.map((b, i) => (
-                <div key={i} className="grid grid-cols-[1fr_32px] gap-2">
-                  <Input value={b} onChange={(ev) => set("banks", v.banks.map((x, j) => (j === i ? ev.target.value : x)))} />
-                  <Button size="icon" variant="ghost" onClick={() => set("banks", v.banks.filter((_, j) => j !== i))} title="Retirer"><X size={14} /></Button>
-                </div>
-              ))}
-              <div><Button variant="ghost" icon={<Plus size={13} />} onClick={() => set("banks", [...v.banks, ""])}>Ajouter une banque</Button></div>
-            </div>
-          </Card>
-
-          <Card title="Numérotation">
-            <Field label="Format" error={e.numberFormat} hint="Jetons : {PREFIX} {YYYY} {YY} {SEQ} {SEQ4} {SEQ5} {SEQ6} — l'année est obligatoire, le compteur repart à 1 en janvier.">
-              <Input className="font-mono" value={v.numberFormat} onChange={(ev) => set("numberFormat", ev.target.value)} />
-            </Field>
-            <div className="mt-4 grid grid-cols-3 gap-3">
-              {PREFIXES.map((p) => (
-                <Field key={p.key} label={p.label} hint={<span className="font-mono">{preview(v.numberFormat, v.prefixes[p.key] ?? "")}</span>}>
-                  <Input className="font-mono" value={v.prefixes[p.key] ?? ""} onChange={(ev) => set("prefixes", { ...v.prefixes, [p.key]: ev.target.value.toUpperCase() })} />
-                </Field>
-              ))}
-            </div>
-          </Card>
-        </div>
-      </div>
-    </div>
-  );
-}
+export const paymentSections: SettingsSection[] = [
+  {
+    id: "banks", page: "banks", title: "Remises en banque", perm, Component: Banks,
+    items: [{ id: "banks", label: "Banques de la société", keywords: "banque agence bordereau remise chèque compte" }],
+    useFacts: () => {
+      const s = usePaymentSettings().data;
+      return s && [{ label: s.banks.length > 1 ? `${s.banks.length} banques` : "Banque", value: s.banks.join(", ") || "Aucune" }];
+    },
+  },
+  {
+    id: "withholding", page: "taxes", title: "Retenue à la source", perm, Component: Withholding,
+    items: [
+      { id: "withholding-threshold", label: "Seuil de la retenue", keywords: "retenue source rs 1000 fournisseur" },
+      { id: "withholding-stamp", label: "Inclure le timbre fiscal dans la base de la retenue", keywords: "retenue source base" },
+      { id: "withholding-rates", label: "Taux proposés", keywords: "retenue source taux honoraires loyer tej nature" },
+    ],
+    useFacts: () => {
+      const s = usePaymentSettings().data;
+      return s && [{ label: "Retenue dès", value: `${formatAmount(s.withholdingThreshold)} DT` }];
+    },
+  },
+  {
+    id: "credit", page: "controls", title: "Crédit client", perm, Component: Credit,
+    items: [{ id: "credit-limit", label: "Quand une vente dépasse le plafond du client", keywords: "crédit plafond encours dépassement bloquer avertir contrôle" }],
+    useFacts: () => {
+      const s = usePaymentSettings().data;
+      return s && [{ label: "Plafond dépassé", value: MODE_FACT[s.creditLimitMode] }];
+    },
+  },
+  {
+    id: "payment-numbering", page: "numbering", title: "Règlements", perm, Component: Numbering,
+    items: [
+      { id: "payment-format", label: "Forme des numéros de règlement", keywords: "numérotation format numéro reçu encaissement compteur année" },
+      { id: "payment-prefixes", label: "Préfixes des règlements", keywords: "numérotation préfixe reçu encaissement bordereau" },
+    ],
+    useFacts: () => {
+      const s = usePaymentSettings().data;
+      return s && [{ label: "Encaissement", value: exampleNumber(s.numberFormat, s.prefixes.customer_in) }];
+    },
+  },
+];

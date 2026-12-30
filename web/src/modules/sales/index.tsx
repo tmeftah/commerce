@@ -1,4 +1,4 @@
-import { FilePlus2, FileText, FileMinus, ClipboardList, Receipt, Settings, Truck as TruckIcon, UserPlus, Users } from "lucide-react";
+import { FilePlus2, FileText, FileMinus, ClipboardList, Receipt, Truck as TruckIcon, UserPlus, Users } from "lucide-react";
 import { DOCUMENT_LABELS, type DocumentType } from "@app/shared";
 import { PartyLink } from "@/components/party-link";
 import type { SlotProps } from "../slots";
@@ -8,7 +8,7 @@ import { CustomersPage } from "./customers";
 import { DocumentEditor } from "./document-editor";
 import { DocumentsPage } from "./documents";
 import { PrintDocument, salesPrints } from "./print";
-import { SalesSettingsPage } from "./settings";
+import { salesSections } from "./settings";
 
 const viewCustomers = ["sales.customers.view", "sales.customers.manage"];
 
@@ -39,13 +39,12 @@ export const salesModule: WebModule = {
     ...NAV.map((n) => ({ to: `/sales/t/${TYPE_SLUGS[n.type]}`, label: DOCUMENT_LABELS[n.type].many, icon: n.icon, shortcut: `g ${n.key}`, perm: docPerm(n.type, "view") })),
     { to: "/customers", label: "Clients", icon: Users, shortcut: "g c", perm: viewCustomers },
   ],
-  settings: [{ to: "/sales/settings", label: "Ventes", icon: Settings, perm: "sales.settings.manage" }],
+  settingsSections: salesSections,
   routes: [
     { path: "/sales/t/:type", element: <DocumentsPage /> },
     { path: "/sales/new/:type", element: <DocumentEditor /> },
     { path: "/sales/:id", element: <DocumentEditor /> },
     { path: "/sales/:id/print", element: <PrintDocument />, bare: true },
-    { path: "/sales/settings", element: <SalesSettingsPage />, perm: "sales.settings.manage" },
     { path: "/customers", element: <CustomersPage />, perm: viewCustomers },
     { path: "/customers/:id", element: <CustomersPage />, perm: viewCustomers },
   ],

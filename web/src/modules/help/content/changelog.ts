@@ -11,6 +11,11 @@ export const CHANGELOG: Release[] = [
     title: "Modèles d'impression, filtres, tri et totaux",
     summary: "Vos documents s'impriment avec votre mise en page. Les listes se filtrent en quelques mots, se trient d'un clic, additionnent leurs montants, et chacun choisit ses colonnes.",
     changes: [
+      { kind: "new", topic: "core", text: "**Paramètres refaits** : une entrée en bas du menu, rangés par question et non plus par module. Tous les contrôles sur une page, tous les numéros sur une autre. {{Vue d'ensemble}} montre comment tout est réglé, et un clic change ce qu'il faut.", article: "regler-l-application" },
+      { kind: "new", topic: "core", text: "**Chercher un réglage** avec vos mots, dans les paramètres ou avec [[mod+k]] : « timbre », « stock négatif », « RIB »… L'écran s'ouvre au bon endroit.", article: "regler-l-application" },
+      { kind: "new", topic: "core", text: "**Configuration guidée** : les questions l'une après l'autre, pour régler l'application sans rien oublier.", article: "regler-l-application" },
+      { kind: "better", topic: "core", text: "**Aperçu en direct** : la fiche de la société et les textes imprimés se voient sur une facture d'exemple pendant que vous tapez.", article: "fiche-societe" },
+      { kind: "better", topic: "sales", text: "**Numérotation** : choisissez la forme de vos numéros sur des exemples. L'application prévient quand deux documents ont le même préfixe.", article: "numerotation" },
       { kind: "new", topic: "start", text: "**Tableau de bord et radar réunis** sur une page : ce qui pèse le plus en une phrase, quelques chiffres, puis ce qu'il y a à faire. Un clic sur un chiffre montre ce qui l'explique.", article: "radar" },
       { kind: "new", topic: "start", text: "**Un tableau de bord à votre goût** : {{Personnaliser}} choisit et déplace les chiffres, le premier s'affiche en grand. Onglets Ventes, Trésorerie, Stock et achats ; période et comparaison au choix.", article: "radar" },
       { kind: "new", topic: "start", text: "**Objectif de ventes du mois**, avec la prévision de fin de mois, dans {{Objectif et seuils}}.", article: "radar" },

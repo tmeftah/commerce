@@ -51,7 +51,7 @@ function systemReport(user: AuthUser): RadarPart {
     }
   }
   if (can(user, "core.settings.manage") && !getSetting("company", DEFAULT_COMPANY).matriculeFiscal) {
-    signals.push({ id: "core.company", area: "system", level: "act", title: "Matricule fiscal de la société absent", detail: "Il est obligatoire sur les factures.", url: "/admin/company" });
+    signals.push({ id: "core.company", area: "system", level: "act", title: "Matricule fiscal de la société absent", detail: "Il est obligatoire sur les factures.", url: "/settings/company" });
   }
   return { signals };
 }

@@ -46,7 +46,7 @@ export function defaultWarehouseId(tx: Tx = db): number {
     .orderBy(sql`${warehouses.isDefault} desc`, asc(warehouses.id))
     .limit(1)
     .get();
-  if (!w) throw conflict("Aucun dépôt actif : créez-en un dans Paramètres → Stock.");
+  if (!w) throw conflict("Aucun dépôt actif : créez-en un dans Paramètres → Dépôts.");
   return w.id;
 }
 

@@ -1,10 +1,12 @@
 import type { LucideIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
 import type { PartyKind } from "@app/shared";
 import type { MenuDocument } from "@/components/document-menu";
 import type { MenuParty } from "@/components/party-menu";
 import type { PrintSource } from "@/components/print/templates";
 import type { DocModule } from "@/lib/document-actions";
+import type { SettingsGroupId, SettingsPageId } from "./settings/pages";
+import type { Fact, SettingItem } from "./settings/ui";
 import type { SlotComponents } from "./slots";
 
 export interface NavItem {
@@ -68,13 +70,40 @@ export interface MenuArticle {
 }
 type Can = (permission: string | string[]) => boolean;
 
+/** A screen of its own in "Paramètres" (users, warehouses…). */
+export interface SettingsScreen extends NavItem {
+  group: SettingsGroupId;
+  hint: string;
+  /** What can be found on it, for the search. */
+  items?: SettingItem[];
+  /** Its present state, for the overview. A hook. */
+  useFacts?: () => Fact[] | undefined;
+}
+
+/** Settings a module brings to one of the shared pages of "Paramètres" (see settings/pages.ts). */
+export interface SettingsSection {
+  id: string;
+  page: SettingsPageId;
+  title: string;
+  hint?: ReactNode;
+  perm: string | string[];
+  /** Every setting of the section: names its rows (`SettingRow`) and feeds the search. */
+  items: SettingItem[];
+  Component: ComponentType;
+  useFacts?: () => Fact[] | undefined;
+  /** Lower comes first; the order of the modules otherwise. */
+  order?: number;
+}
+
 /** A front-end module: mirrors an API module and contributes navigation, routes and commands. */
 export interface WebModule {
   id: string; // must match the API module id
   label: string;
   nav: NavItem[];
-  /** Entries for the "Paramètres" section of the sidebar. */
-  settings?: NavItem[];
+  /** Screens of its own in "Paramètres". */
+  settings?: SettingsScreen[];
+  /** Settings on the shared pages of "Paramètres". */
+  settingsSections?: SettingsSection[];
   routes: RouteDef[];
   commands?: CommandDef[];
   /** UI contributed to other modules' screens (see slots.tsx). */

@@ -1,4 +1,4 @@
-import { BookOpenText, CalendarClock, FileOutput, Landmark, ReceiptText, Send } from "lucide-react";
+import { BookOpenText, CalendarClock, FileOutput, Landmark, Send } from "lucide-react";
 import type { WebModule } from "../types";
 import { DeclarationPage } from "./declaration";
 import { DeclarationsPage } from "./declarations";
@@ -6,7 +6,7 @@ import { DossierPage } from "./dossier";
 import { JournalsPage } from "./journals";
 import { ObligationsPage } from "./obligations";
 import { PrintDeclaration } from "./print";
-import { TaxSettingsPage } from "./settings";
+import { taxSections } from "./settings";
 import { TejPage } from "./tej";
 
 const view = "accounting.declaration.view";
@@ -21,7 +21,7 @@ export const accountingModule: WebModule = {
     { to: "/accounting/dossier", label: "Dossier fiscal", paletteLabel: "Dossier fiscal pour l'expert-comptable (Excel)", icon: FileOutput, shortcut: "g z", perm: "accounting.dossier.export" },
     { to: "/accounting/obligations", label: "Échéances fiscales", icon: CalendarClock, perm: view },
   ],
-  settings: [{ to: "/accounting/settings", label: "Fiscalité", icon: ReceiptText, perm: "accounting.settings.manage" }],
+  settingsSections: taxSections,
   routes: [
     { path: "/accounting/declarations", element: <DeclarationsPage />, perm: view },
     { path: "/accounting/declarations/:period", element: <DeclarationPage />, perm: view },
@@ -30,6 +30,5 @@ export const accountingModule: WebModule = {
     { path: "/accounting/tej", element: <TejPage />, perm: view },
     { path: "/accounting/dossier", element: <DossierPage />, perm: "accounting.dossier.export" },
     { path: "/accounting/obligations", element: <ObligationsPage />, perm: view },
-    { path: "/accounting/settings", element: <TaxSettingsPage />, perm: "accounting.settings.manage" },
   ],
 };
