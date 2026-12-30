@@ -466,6 +466,12 @@ Rules:
   - A receipt at price 0 leaves the CMP unchanged, and validation warns about it.
 - Only products of type "Article stocké" are tracked; services and consumables are not.
 
+### ABC analysis
+
+`shared/src/abc.ts` (rules) and `api/src/modules/stock/abc.ts` (figures). Class by value going out over a year (A up to 80 %, B to 95 %, C the
+rest), at the cost of the day, from the stock ledger: a BL counts before its invoice. One class per article, all depots together.
+The screens use plain names (`ABC_GROUPS`), the letter is only a mark. Articles without a sale count while some is left in stock. Speed is apart: 12 sales in 90 days make a fast mover. The class shows without the right to the costs, the amounts don't.
+
 ### Purchases
 
 - Same document engine as sales, with the supplier on the other side:

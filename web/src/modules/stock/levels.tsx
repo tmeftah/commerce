@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Boxes, ClipboardCheck, Hash, SlidersHorizontal } from "lucide-react";
-import { formatAmount, formatQty } from "@app/shared";
+import { ABC_GROUPS, formatAmount, formatQty, type AbcFilter, type AbcGroup } from "@app/shared";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { copyText } from "@/lib/clipboard";
@@ -14,6 +14,7 @@ import { ListPage, useServerList } from "@/components/list-page";
 import { Button } from "@/components/ui/button";
 import { QtyInput } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { AbcMark } from "@/components/abc-mark";
 import { Badge, Tabs } from "@/components/ui/misc";
 import { Slot } from "@/modules/slots";
 import { useWarehouses, type LevelRow } from "./api";
@@ -27,7 +28,9 @@ export function StockPage() {
   const warehouses = useWarehouses();
   const warehouseId = Number(params.get("warehouseId")) || null;
   const filter = (params.get("filter") ?? "") as Filter;
-  const list = useServerList<LevelRow>("/stock/levels", { warehouseId, filter }, 50, "", "stock.levels");
+  const abc = params.get("abc") ?? "";
+  const list = useServerList<LevelRow>("/stock/levels", { warehouseId, filter, abc }, 50, "", "stock.levels");
+  const groups = useQuery({ queryKey: ["/stock/levels", "abc", warehouseId], queryFn: () => api.get<AbcGroup[]>("/stock/levels/abc", { warehouseId }), placeholderData: keepPreviousData });
   const data = list.query.data as { low?: number } | undefined;
   const canCosts = can("products.costs.view");
   const canMin = can("stock.adjustments.manage") && !!warehouseId;
@@ -75,7 +78,14 @@ export function StockPage() {
           {warehouses.data?.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
         </Select>
       }
-      tabs={
+      tabs={<>
+        {!!groups.data?.length && <Classes groups={groups.data} abc={abc} filter={filter} onPick={(key, low) => {
+          const next = new URLSearchParams(params);
+          const same = abc === key && (filter === "low") === low;
+          if (same) next.delete("abc"); else next.set("abc", key);
+          if (low && !same) next.set("filter", "low"); else if (filter === "low" || key === "none") next.delete("filter");
+          setParams(next, { replace: true });
+        }} />}
         <Tabs
           value={filter}
           onChange={(f) => setParam("filter", f || null)}
@@ -87,20 +97,30 @@ export function StockPage() {
             { value: "negative", label: "Négatif" },
           ]}
         />
-      }
+      </>}
       footer={
         list.rows.length > 0 && (
           <div className="flex h-9 items-center border-t border-border bg-panel px-6 text-[12px] text-fg-subtle">
-            Entrée : mouvements de l'article · réservé = commandes validées non livrées{canCosts && " · valeur au coût d'achat"}
+            Entrée : mouvements de l'article · réservé = commandes validées non livrées{canCosts && " · valeur au coût d'achat"} · rapide = se vend environ chaque semaine
           </div>
         )
       }
       columns={[
-        { key: "sku", header: "Référence", width: "170px", cell: (r) => <span className="font-mono text-[12px] text-fg-muted">{r.sku}</span> },
+        { key: "sku", header: "Référence", width: "150px", cell: (r) => <span className="font-mono text-[12px] text-fg-muted">{r.sku}</span> },
         { key: "label", header: "Article", cell: (r) => <span className="font-medium">{r.label}</span> },
+        {
+          key: "abc", header: "Classe", width: "104px",
+          cell: (r) => (
+            <span className="inline-flex items-center gap-2" title={`${ABC_GROUPS[r.abc ?? "none"].name}. ${r.sales} ${r.sales > 1 ? "ventes" : "vente"} en 90 jours.`}>
+              <AbcMark group={r.abc ?? "none"} />
+              {r.fast && <span className="text-[11.5px] text-fg-muted">rapide</span>}
+            </span>
+          ),
+        },
         { key: "onHand", header: "En stock", width: "120px", align: "right", cell: (r) => <Qty value={r.onHand} unit={r.unit} className={r.onHand < 0 ? "text-danger" : ""} /> },
         { key: "reserved", header: "Réservé", width: "100px", align: "right", cell: (r) => (r.reserved ? <Qty value={r.reserved} className="text-fg-muted" /> : <span className="text-fg-subtle">—</span>) },
         { key: "available", header: "Disponible", width: "110px", align: "right", cell: (r) => <Qty value={r.available} className={r.available <= 0 ? "font-medium text-danger" : "font-medium"} /> },
+        { key: "cover", header: "Stock pour", width: "110px", align: "right", cell: (r) => <span className={cn("tnum", r.cover != null && r.cover <= SOON ? "font-medium text-danger" : "text-fg-muted")} title="Au rythme des ventes des 90 derniers jours">{r.cover == null ? "—" : r.cover > 365 ? "plus d'un an" : `${r.cover} ${r.cover > 1 ? "jours" : "jour"}`}</span> },
         {
           key: "min", header: "Seuil", width: canMin ? "130px" : "110px", align: "right",
           cell: (r) => (canMin ? <MinQtyCell row={r} warehouseId={warehouseId!} /> : (
@@ -115,6 +135,35 @@ export function StockPage() {
           : []),
       ]}
     />
+  );
+}
+
+/** Days of stock below which the number is red. */
+const SOON = 7;
+
+/** What the letters of the list mean, and a click to keep one of them. A second click shows everything again. */
+function Classes({ groups, abc, filter, onPick }: { groups: AbcGroup[]; abc: string; filter: Filter; onPick: (key: AbcFilter, low: boolean) => void }) {
+  return (
+    <div role="group" aria-label="Classes d'articles" className="grid grid-cols-4 gap-2 px-6 pb-1.5 pt-0.5">
+      {groups.map((g) => {
+        const on = abc === g.key;
+        return (
+          <div key={g.key} className={cn("relative flex items-center gap-2.5 rounded-md border px-2.5 py-1.5 transition-colors hover:border-border-strong", on ? "border-fg bg-subtle" : "border-border")}>
+            <AbcMark group={g.key} />
+            <div className="min-w-0 flex-1 leading-tight">
+              <div className="flex items-baseline justify-between gap-2">
+                <button type="button" aria-pressed={on} title={ABC_GROUPS[g.key].advice} onClick={() => onPick(g.key, false)} className="truncate text-[12.5px] font-medium after:absolute after:inset-0">{ABC_GROUPS[g.key].name}</button>
+                <span className="whitespace-nowrap text-[11.5px] text-fg-subtle tnum">{g.count} {g.count > 1 ? "articles" : "article"}</span>
+              </div>
+              <div className="flex items-baseline justify-between gap-2 text-[11.5px]">
+                <span className="truncate text-fg-subtle tnum">{g.key === "none" ? "À écouler" : `${Math.round(g.sold / 100)} % des ventes`}</span>
+                {g.low > 0 && g.key !== "none" && <button type="button" aria-pressed={on && filter === "low"} title="Sous leur seuil" onClick={() => onPick(g.key, true)} className={cn("relative z-10 whitespace-nowrap font-medium hover:underline", g.key === "A" ? "text-danger" : "text-warn")}>{g.low} à commander</button>}
+              </div>
+            </div>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 

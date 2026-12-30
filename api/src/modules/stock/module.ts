@@ -1,17 +1,18 @@
 import { and, asc, count, desc, eq, gte, inArray, like, lte, or, sql, type SQL } from "drizzle-orm";
 import { Hono } from "hono";
-import { normalizeSearch } from "@app/shared";
+import { ABC_CLASSES, coverDays, FAST_SALES, normalizeSearch, type AbcClass } from "@app/shared";
 import { can, requirePerm } from "../../core/auth";
 import { users } from "../../core/schema";
 import { audit, setSetting } from "../../core/services";
 import { db, type Tx } from "../../db/client";
 import { crud } from "../../lib/crud";
 import { conflict, forbidden, notFound, validationError } from "../../lib/errors";
-import { body, idParam, pageQuery, paged, sentVersion } from "../../lib/http";
+import { body, idParam, localToday, pageQuery, paged, sentVersion } from "../../lib/http";
 import { byLabel, byText, sorting, sortRows } from "../../lib/sort";
 import { products, units, variants } from "../products/schema";
 import type { ApiModule, AppEnv, AuthUser } from "../types";
 import { stockCosts, stockLevels, stockMovements, stockOperationLines, stockOperations, warehouses, MOVEMENT_KINDS, type MovementKind } from "./schema";
+import { abcClasses, abcGroups, salesPace } from "./abc";
 import { stockRadar } from "./radar";
 import { seedStock, seedStockDemo } from "./seed";
 import {
@@ -95,11 +96,18 @@ const levelsRoutes = new Hono<AppEnv>()
   .get("/", requirePerm(SK.levels), (c) => {
     const user = c.get("user");
     const p = pageQuery(c);
-    const { wh, base, where } = levelsQuery(c.req.query());
+    const { wh, base, where: state } = levelsQuery(c.req.query());
+    const today = localToday();
+    const classes = abcClasses(today);
+    const wanted = c.req.query("abc") ?? "";
+    const inClass = (ids: number[]) => sql`(select value from json_each(${JSON.stringify(ids)}))`;
+    const where = wanted === "none" ? sql`${state} and t.onHand > 0 and t.variantId not in ${inClass([...classes.keys()])}`
+      : ABC_CLASSES.includes(wanted as AbcClass) ? sql`${state} and t.variantId in ${inClass([...classes].filter(([, x]) => x.abc === wanted).map(([id]) => id))}`
+      : state;
     const costs = can(user, COSTS);
     const sort = c.req.query("sort");
-    // what is reserved is worked out below, so these two need every row
-    const computed = /^-?(reserved|available)$/.test(sort ?? "");
+    // what is worked out below needs every row to be sorted
+    const computed = /^-?(reserved|available|abc|cover)$/.test(sort ?? "");
     const order = sorting(sort, {
       sku: byText(sql`t.sku`), label: byText(sql`t.productName`), onHand: sql`t.onHand`, min: sql`t.minQty`,
       ...(costs ? { value: sql`(max(0, t.onHand) * t.unitCost)` } : {}),
@@ -111,19 +119,25 @@ const levelsRoutes = new Hono<AppEnv>()
           from (${base}) t where ${where}`,
     )!;
     const reserved = reservedQuantities(db, computed ? undefined : rows.map((r) => r.variantId));
+    const pace = salesPace(today, wh);
     const items = rows.map((r) => {
       const res = reservedFor(reserved, r.variantId, wh);
+      const p = pace.get(r.variantId);
       return {
         variantId: r.variantId, productId: r.productId, sku: r.sku,
         label: r.hasVariants && r.variantName ? `${r.productName} — ${r.variantName}` : r.productName,
         unit: r.unit, onHand: r.onHand, reserved: res, available: r.onHand - res, minQty: r.minQty,
+        abc: classes.get(r.variantId)?.abc ?? null, sales: p?.recent ?? 0, fast: (p?.recent ?? 0) >= FAST_SALES, cover: coverDays(r.onHand, p?.sold ?? 0),
         ...(costs ? { unitCost: r.unitCost, value: r.unitCost != null ? Math.round((Math.max(0, r.onHand) * r.unitCost) / 1000) : null } : {}),
       };
     });
-    const byStock = sortRows(sort, items, { reserved: (r) => r.reserved, available: (r) => r.available });
+    const byStock = sortRows(sort, items, { reserved: (r) => r.reserved, available: (r) => r.available, abc: (r) => (costs ? classes.get(r.variantId)?.rank : r.abc), // the exact order would tell the costs
+      cover: (r) => r.cover });
     const page = computed ? byStock.rows.slice(p.offset, p.offset + p.pageSize) : items;
     return c.json({ ...paged(page, agg.n, p, costs ? { value: Math.round(agg.value) } : undefined, [...order.sorts, ...byStock.sorts]), low: agg.low });
   })
+  /** The classes above the list: how many articles, their share of the sales, what is missing. */
+  .get("/abc", requirePerm(SK.levels), (c) => c.json(abcGroups(localToday(), { costs: can(c.get("user"), COSTS), warehouseId: Number(c.req.query("warehouseId")) || null }).groups))
   .put("/min", requirePerm(SK.adjust), async (c) => {
     const input = await body(c, minQtyInput);
     db.insert(stockLevels)

@@ -1,4 +1,5 @@
 // The dashboard: the key figures, what needs action and the money expected, as each module reports them.
+import type { AbcGroup } from "./abc";
 import { formatAmount, formatRate } from "./money";
 
 /** act: someone has to do something; watch: worth a look; ok: checked, nothing to do. */
@@ -34,7 +35,7 @@ export interface RadarSignal {
 }
 
 /** Who or what is behind a figure. `signed`: amounts are changes, up or down. */
-export interface RadarDrivers { title: string; signed?: boolean; items: { label: string; amount: number; url?: string }[] }
+export interface RadarDrivers { title: string; signed?: boolean; /** Numbers of things, not millimes. */ count?: boolean; items: { label: string; amount: number; url?: string }[] }
 
 export interface RadarFigure {
   /** Stable: users keep it in their own choice of figures. */
@@ -55,6 +56,8 @@ export interface RadarFigure {
   /** Last twelve months, oldest first ("YYYY-MM"). */
   trend?: { month: string; value: number }[];
   drivers?: RadarDrivers[];
+  /** The articles by class, best sellers first. */
+  abc?: AbcGroup[];
   /** Worth saying in one sentence. `impact`: millimes at stake, to say the heaviest first. */
   insight?: { text: string; impact: number; tone: "good" | "bad" | "info" };
 }
@@ -184,10 +187,10 @@ export const MAX_FIGURES = 7;
 
 /** Points of view on the same business. `figures`: shown until the user chooses, the first one in large. */
 export const RADAR_VIEWS = [
-  { id: "all", label: "Vue d'ensemble", areas: Object.keys(RADAR_AREAS) as RadarArea[], figures: ["sales.turnover", "sales.margin", "payments.owed.customer", "cash.net", "sales.goal", "sales.mine", "sales.quotes", "sales.orders", "purchases.awaited", "stock.low"] },
+  { id: "all", label: "Vue d'ensemble", areas: Object.keys(RADAR_AREAS) as RadarArea[], figures: ["sales.turnover", "sales.margin", "payments.owed.customer", "cash.net", "sales.goal", "sales.mine", "sales.quotes", "sales.orders", "stock.abc", "purchases.awaited", "stock.low"] },
   { id: "sales", label: "Ventes", areas: ["sales"] as RadarArea[], figures: ["sales.goal", "sales.turnover", "sales.margin", "sales.quotes", "sales.orders", "sales.mine"] },
   { id: "money", label: "Trésorerie", areas: ["money", "tax"] as RadarArea[], figures: ["cash.net", "payments.collected", "payments.owed.customer", "payments.owed.supplier", "accounting.vat"] },
-  { id: "stock", label: "Stock et achats", areas: ["stock", "purchases"] as RadarArea[], figures: ["stock.value", "stock.sleeping", "stock.low", "purchases.awaited", "purchases.bought"] },
+  { id: "stock", label: "Stock et achats", areas: ["stock", "purchases"] as RadarArea[], figures: ["stock.abc", "stock.value", "stock.sleeping", "stock.low", "purchases.awaited", "purchases.bought"] },
 ] as const;
 export type RadarViewId = (typeof RADAR_VIEWS)[number]["id"];
 

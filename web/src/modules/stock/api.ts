@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import type { AbcClass } from "@app/shared";
 import { api } from "@/lib/api";
 
 export type OperationType = "adjustment" | "transfer" | "count";
@@ -58,6 +59,13 @@ export interface LevelRow {
   reserved: number;
   available: number;
   minQty: number | null;
+  /** By value sold over a year. null: nothing sold. */
+  abc: AbcClass | null;
+  /** Sales in the last 90 days. */
+  sales: number;
+  fast: boolean;
+  /** Days the stock lasts at the pace of the last 90 days. */
+  cover: number | null;
   unitCost?: number | null;
   value?: number | null;
 }

@@ -1,10 +1,11 @@
 import { useState, type DragEvent, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 import { ArrowDownRight, ArrowLeft, ArrowRight, ArrowUpRight, GripVertical, Maximize2, Plus, X } from "lucide-react";
-import { changeOf, formatAmount, formatRate, MAX_FIGURES, signedAmount, signedRate, type RadarDrivers, type RadarFigure, type RadarRange } from "@app/shared";
+import { ABC_GROUPS, changeOf, formatAmount, formatRate, MAX_FIGURES, signedAmount, signedRate, type AbcFilter, type AbcGroup, type RadarDrivers, type RadarFigure, type RadarRange } from "@app/shared";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { AbcMark } from "@/components/abc-mark";
 
 /** Below this change, in basis points, nothing is coloured: business is never flat. */
 const NOTABLE = 500;
@@ -82,9 +83,68 @@ function Drivers({ group, count, links }: { group: RadarDrivers; count?: number;
       {group.items.slice(0, count).map((i, n) => (
         <div key={n} className="flex h-[26px] items-center justify-between gap-3 text-[12.5px]">
           {links && i.url ? <Link to={i.url} className="truncate hover:underline" title={i.label}>{i.label}</Link> : <span className="truncate" title={i.label}>{i.label}</span>}
-          <span className={cn("whitespace-nowrap tnum", group.signed ? (i.amount < 0 ? "text-danger" : "text-ok") : "text-fg-muted")}>{group.signed ? signedAmount(i.amount) : formatAmount(i.amount)}</span>
+          <span className={cn("whitespace-nowrap tnum", group.signed ? (i.amount < 0 ? "text-danger" : "text-ok") : "text-fg-muted")}>{group.count ? i.amount : group.signed ? signedAmount(i.amount) : formatAmount(i.amount)}</span>
         </div>
       ))}
+    </div>
+  );
+}
+const articles = (n: number) => `${n} ${n > 1 ? "articles" : "article"}`;
+const percent = (bp: number) => `${Math.round(bp / 100)} %`;
+
+/** The classes in plain words, each a way into its list, with what to do about it. */
+function AbcLarge({ figure: f, onOpen }: { figure: RadarFigure; onOpen?: () => void }) {
+  const groups = f.abc!;
+  const total = groups.reduce((n, g) => n + g.count, 0);
+  return (
+    <>
+      <div className="flex items-center justify-between gap-3 text-[13px] text-fg-muted">
+        {f.label}
+        {onOpen && <button type="button" onClick={onOpen} className="text-[12px] hover:text-fg hover:underline">Voir le détail</button>}
+      </div>
+      <p className="mt-1 text-[19px] leading-snug tracking-[-0.015em] text-fg-muted"><strong className="font-semibold text-fg">{articles(f.value)}</strong> sur {total} {f.value > 1 ? "font" : "fait"} <strong className="font-semibold text-fg">{percent(groups[0].sold)}</strong> de vos ventes.</p>
+      <div className="-mx-2 mt-auto pt-3">
+        {groups.filter((g) => g.count).map((g) => (
+          <div key={g.key} className="group relative grid grid-cols-[22px_minmax(0,1fr)_minmax(0,150px)_96px] items-center gap-x-3 rounded-md px-2 py-[5px] hover:bg-hover">
+            <AbcMark group={g.key} />
+            <div className={cn("min-w-0 leading-tight", g.key === "none" && "col-span-2")}>
+              <Link to={abcUrl(g.key)} className="text-[12.5px] font-medium after:absolute after:inset-0 after:rounded-md">{ABC_GROUPS[g.key].name}</Link>
+              <div className="truncate text-[11.5px] text-fg-subtle" title={ABC_GROUPS[g.key].advice}>{ABC_GROUPS[g.key].advice}</div>
+            </div>
+            {g.key !== "none" && <div className="text-[11.5px] text-fg-muted"><Bar bp={g.sold} /><span className="tnum">{percent(g.sold)}</span> des ventes</div>}
+            <div className="text-right text-[12px]">
+              {g.low > 0 && g.key !== "none"
+                ? <Link to={`${abcUrl(g.key)}&filter=low`} title="Sous leur seuil" className={cn("relative z-10 whitespace-nowrap font-medium hover:underline", g.key === "A" ? "text-danger" : "text-warn")}>{g.low} à commander</Link>
+                : <span className="whitespace-nowrap text-fg-subtle tnum">{articles(g.count)}</span>}
+            </div>
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+const abcUrl = (key: AbcFilter) => `/stock?abc=${key}`;
+const Bar = ({ bp, light }: { bp: number; light?: boolean }) => <span className="mb-1 block h-1.5 rounded-full bg-subtle"><span className={cn("block h-1.5 rounded-full", light ? "bg-fg/30" : "bg-fg/80")} style={{ width: `${bp ? Math.max(2, bp / 100) : 0}%` }} /></span>;
+
+/** The same with the money in stock beside the sales, and what the two say together. */
+function AbcDetail({ groups }: { groups: AbcGroup[] }) {
+  const known = groups[0].tied !== undefined;
+  const slow = groups.filter((g) => g.key === "C" || g.key === "none");
+  const [sold, tied] = [slow.reduce((n, g) => n + g.sold, 0), slow.reduce((n, g) => n + (g.tied ?? 0), 0)];
+  return (
+    <div>
+      <div className={cn("grid items-center gap-x-6 gap-y-2.5 text-[12.5px]", known ? "grid-cols-[minmax(0,1fr)_150px_150px]" : "grid-cols-[minmax(0,1fr)_220px]")}>
+        <span /><span className="text-[11.5px] text-fg-subtle">Part des ventes</span>{known && <span className="text-[11.5px] text-fg-subtle">Part de l'argent en stock</span>}
+        {groups.filter((g) => g.count).map((g) => (
+          <div key={g.key} className="contents">
+            <div className="flex min-w-0 items-center gap-3"><AbcMark group={g.key} /><span className="min-w-0"><Link to={abcUrl(g.key)} className="font-medium hover:underline">{ABC_GROUPS[g.key].name}</Link><span className="ml-2 text-fg-subtle">{articles(g.count)}</span><span className="block text-[11.5px] text-fg-subtle">{ABC_GROUPS[g.key].advice}</span></span></div>
+            <div className="tnum"><Bar bp={g.sold} />{percent(g.sold)}</div>
+            {known && <div className="tnum"><Bar bp={g.tied!} light />{percent(g.tied!)}</div>}
+          </div>
+        ))}
+      </div>
+      {known && tied > sold && <p className="mt-3 text-[13px]">Les petites ventes et les articles sans vente font {percent(sold)} des ventes, mais retiennent {percent(tied)} de l'argent en stock : c'est là que vous pouvez réduire en perdant peu de ventes.</p>}
+      <p className="mt-3 text-[11.5px] text-fg-subtle">C'est l'analyse ABC, sur un an et au coût d'achat. A : les articles qui font les premiers 80 % des ventes. B : jusqu'à 95 %. C : le reste.</p>
     </div>
   );
 }
@@ -147,8 +207,10 @@ export function Figures({ figures, range, onOpen, editing }: { figures: RadarFig
               <Tool label="Reculer" disabled={i === ids.length - 1} onClick={() => place(f.id, i + 1)}><ArrowRight size={13} /></Tool>
               <Tool label="Retirer" disabled={ids.length === 1} onClick={() => editing.onChange(ids.filter((x) => x !== f.id))}><X size={13} /></Tool>
             </div>
-            <Tile figure={f} range={range} large={i === 0} />
+            {i === 0 && f.abc ? <div className="pointer-events-none"><AbcLarge figure={f} /></div> : <Tile figure={f} range={range} large={i === 0} />}
           </div>
+        ) : i === 0 && f.abc ? (
+          <div key={f.id} className={frame(i)}><AbcLarge figure={f} onOpen={() => onOpen(f)} /></div>
         ) : (
           <button key={f.id} type="button" onClick={() => onOpen(f)} aria-label={`${f.label} : voir le détail`} className={cn(frame(i), "transition-colors hover:border-border-strong")}>
             <Tile figure={f} range={range} large={i === 0} />
@@ -190,6 +252,7 @@ export function FigureDetail({ figure: f, range, onClose, extra, actions }: { fi
           {f.insight && <p className="mt-3 text-[13px]">{f.insight.text}</p>}
         </div>
         {extra}
+        {f.abc && <AbcDetail groups={f.abc} />}
         {f.trend && (
           <div>
             <div className="mb-2 flex items-center justify-between text-[11.5px] text-fg-subtle">Les 12 derniers mois<button type="button" className="hover:text-fg hover:underline" onClick={() => setTable(!table)}>{table ? "Voir le graphique" : "Voir les chiffres"}</button></div>

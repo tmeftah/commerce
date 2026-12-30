@@ -178,7 +178,7 @@ describe("on the server", () => {
       ["/sales/customers?active=all", { ...party, disc: "discountBp", ca: "invoiced" }],
       ["/products/suppliers?active=all", { ...party, products: "productCount" }],
       ["/products/items?active=all", { sku: "sku", name: "name", category: "category", brand: "brand", tva: "taxBp" }],
-      ["/stock/levels", { sku: "sku", label: null, onHand: "onHand", min: "minQty", value: null, reserved: "reserved", available: "available" }],
+      ["/stock/levels", { sku: "sku", label: null, onHand: "onHand", min: "minQty", value: null, reserved: "reserved", available: "available", abc: null, cover: "cover" }],
       ["/stock/movements", { date: "date", kind: "kind", ref: "reference", article: null, wh: "warehouseName", qty: "quantity", user: "userName" }],
       ["/stock/operations", { number: "number", type: null, date: "date", wh: "warehouseName", reason: "reason", lines: "lineCount", user: "userName" }],
       ["/core/users", { name: "name", username: "username", last: "lastLoginAt" }],
