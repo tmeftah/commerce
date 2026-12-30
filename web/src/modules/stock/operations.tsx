@@ -3,7 +3,7 @@ import { ArrowRight, ClipboardCheck } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { formatDate } from "@/lib/utils";
 import { ListPage, useServerList } from "@/components/list-page";
-import { Select } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { Dot, Tabs } from "@/components/ui/misc";
 import { editPerm, OPERATION_LABELS, OPERATION_TYPES, type OperationType } from "./api";
 

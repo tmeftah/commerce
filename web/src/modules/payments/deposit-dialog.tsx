@@ -7,7 +7,8 @@ import { useSave } from "@/lib/form";
 import { todayISO } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { Field, Input, inputClass } from "@/components/ui/input";
+import { DateInput } from "@/components/ui/date-input";
+import { Field, Input } from "@/components/ui/input";
 import { invalidateMoney, usePaymentSettings } from "./api";
 
 /** Creates a bordereau de remise for the chosen effects, then opens it for printing. */
@@ -51,7 +52,7 @@ export function DepositDialog({ ids, total, onClose, onSaved }: { ids: number[];
           <datalist id="deposit-banks">{settings.data?.banks.map((b) => <option key={b} value={b} />)}</datalist>
         </Field>
         <Field label="Date de remise">
-          <input type="date" className={inputClass} value={date} onChange={(e) => setDate(e.target.value)} />
+          <DateInput value={date} onValue={(d) => setDate(d)} />
         </Field>
       </div>
     </Dialog>

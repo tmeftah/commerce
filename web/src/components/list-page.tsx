@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigationType, useSearchParams } from "react-router";
-import { ChevronLeft, ChevronRight, ListFilter } from "lucide-react";
+import { ChevronLeft, ChevronRight, ListFilter, X } from "lucide-react";
 import { api, type Paged } from "@/lib/api";
 import { describeTag, type ListTags } from "@/lib/list-tags";
 import { useOpeningFilter } from "@/lib/list-filters";
-import { useHotkey } from "@/lib/hotkeys";
+import { shortcutLabel, useHotkey } from "@/lib/hotkeys";
+import type { Selection } from "@/lib/selection";
 import { cn, useDebounced } from "@/lib/utils";
 import { DataTable, type Column } from "./data-table";
 import { FilterSearch } from "./filter-search";
@@ -70,7 +71,35 @@ export function useServerList<T>(path: string, filters: Record<string, string | 
     placeholderData: keepPreviousData,
     enabled: !opening,
   });
-  return { filtersId, loading: opening || query.isLoading, q, setQ, page, setPage, active, setActive, sort, setSort, query, rows: query.data?.items ?? [], total: query.data?.total ?? 0, pageSize };
+  /** What the rows shown answer, and whether they are its own (not those of the page before). */
+  const view = JSON.stringify([path, dq, page, params]);
+  const settled = !!query.data && !query.isPlaceholderData;
+  return { filtersId, view, settled, loading: opening || query.isLoading, q, setQ, page, setPage, active, setActive, sort, setSort, query, rows: query.data?.items ?? [], total: query.data?.total ?? 0, pageSize };
+}
+
+/** How many rows are ticked, with a way out. Goes before the buttons that act on them. */
+export function SelectionCount({ selection, noun = "document", children }: { selection: Pick<Selection<unknown>, "rows" | "elsewhere" | "clear">; noun?: string; children?: ReactNode }) {
+  const n = selection.rows.length;
+  const s = n > 1 ? "s" : "";
+  return (
+    <span className="flex items-center gap-1 whitespace-nowrap text-[12px] text-fg-muted">
+      <span>
+        {n} {noun}{s} sélectionné{s}
+        {selection.elsewhere > 0 && `, dont ${selection.elsewhere} hors de cette page`}
+        {children}
+      </span>
+      <Button size="icon" variant="ghost" className="size-7" onClick={selection.clear} title="Tout désélectionner" aria-label="Tout désélectionner"><X size={13} /></Button>
+    </span>
+  );
+}
+
+/** Line under a list whose rows can be ticked. */
+export function SelectionHint({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex h-9 items-center border-t border-border bg-panel px-6 text-[12px] text-fg-subtle">
+      x pour sélectionner · {shortcutLabel("mod+a")} pour toute la page · Maj + clic pour une suite de lignes · {children}
+    </div>
+  );
 }
 
 /**
@@ -92,8 +121,7 @@ export function ListPage<T>({
   tabs,
   searchPlaceholder = "Rechercher…",
   footer,
-  selected,
-  onToggleSelect,
+  selection,
   menu,
   tableId,
   totalNote,
@@ -115,8 +143,8 @@ export function ListPage<T>({
   tabs?: ReactNode;
   searchPlaceholder?: string;
   footer?: ReactNode;
-  selected?: Set<string | number>;
-  onToggleSelect?: (r: T) => void;
+  /** Rows can be ticked. See `useSelection`. */
+  selection?: Selection<T>;
   /** Right-click menu of a row. */
   menu?: (r: T) => RowMenuDef;
   /** Lets each user hide and move the columns. Must not change afterwards. */
@@ -215,8 +243,8 @@ export function ListPage<T>({
           loading={list.loading}
           active={active}
           onActiveChange={setActive}
-          selected={selected}
-          onToggleSelect={onToggleSelect}
+          selected={selection?.keys}
+          onSelect={selection?.set}
           menu={rowMenu}
           tableId={tableId}
           sums={list.query.data?.sums}

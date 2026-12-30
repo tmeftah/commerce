@@ -4,7 +4,7 @@ import { formatAmount, periodLabel } from "@app/shared";
 import { formatDate, todayISO } from "@/lib/utils";
 import { DataTable } from "@/components/data-table";
 import { LoadError, loadFailed } from "@/components/load-error";
-import { Select } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { Badge, PageHeader } from "@/components/ui/misc";
 import { capital, DECLARATIONS, useYear, type MonthState } from "./api";
 

@@ -18,7 +18,9 @@ import { LoadError, loadFailed } from "@/components/load-error";
 import { PrintButton } from "@/components/print/view";
 import { Button, Spinner } from "@/components/ui/button";
 import { Dialog, useConfirm } from "@/components/ui/dialog";
-import { AmountInput, Checkbox, Field, Input, Select, Textarea, inputClass } from "@/components/ui/input";
+import { DateInput } from "@/components/ui/date-input";
+import { AmountInput, Checkbox, Field, Input, Textarea } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { Kbd } from "@/components/ui/kbd";
 import { Card, Badge, DescList, EmptyState, PageHeader } from "@/components/ui/misc";
 import { DOC_MODULE, invalidateMoney, KIND_SLUGS, kindFromSlug, payPerm, usePaymentSettings, viewPerms, type OpenDocument, type Payment } from "./api";
@@ -212,7 +214,7 @@ function NewPayment() {
                   <AmountInput id="pay-value" className="h-9 text-[15px] font-medium" value={v.value || null} onValue={(n) => set("value", n ?? 0)} suffix="DT" autoFocus={!!v.partyId} />
                 </Field>
                 <Field label="Date" error={errors.date}>
-                  <input type="date" className={cn(inputClass, "h-9")} value={v.date} onChange={(e) => set("date", e.target.value)} />
+                  <DateInput className="h-9" value={v.date} onValue={(d) => set("date", d)} />
                 </Field>
                 <div className="col-span-2">
                   <MethodPicker value={v.method} onChange={(m) => set("method", m)} />
@@ -237,7 +239,7 @@ function NewPayment() {
                 )}
                 {instrument && (
                   <Field label="Échéance" error={errors.dueDate} required={v.method === "draft"} hint={v.dueDate && v.dueDate < v.date ? <span className="text-danger">Échéance avant la date du règlement : vérifiez l'année.</span> : v.method === "check" ? "Chèque post-daté : date d'encaissement" : undefined}>
-                    <input type="date" className={inputClass} value={v.dueDate} onChange={(e) => set("dueDate", e.target.value)} />
+                    <DateInput after={v.date} terms value={v.dueDate} onValue={(d) => set("dueDate", d)} />
                   </Field>
                 )}
                 {instrument && kind === "customer" && (

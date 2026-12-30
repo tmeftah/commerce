@@ -8,7 +8,8 @@ import { useHotkey } from "@/lib/hotkeys";
 import { LoadError, loadFailed } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
 import { formatDate } from "@/lib/utils";
-import { Field, Input, inputClass } from "@/components/ui/input";
+import { DateInput } from "@/components/ui/date-input";
+import { Field, Input } from "@/components/ui/input";
 import { Card, PageHeader } from "@/components/ui/misc";
 
 const FIELDS: { key: string; label: string; span?: 2 }[] = [
@@ -46,7 +47,7 @@ function ClosingCard() {
       actions={<Button variant="secondary" size="sm" loading={save.isPending} disabled={!form.dirty} onClick={() => save.mutate(form.values)}>Enregistrer la clôture</Button>}
     >
       <Field label="Clôturé jusqu'au (inclus)" error={form.errors.closedUntil} hint="Plus aucun document, règlement ou mouvement daté de cette période ne peut être validé ou annulé. Vide = rien n'est clôturé.">
-        <input type="date" className={inputClass} value={form.values.closedUntil ?? ""} onChange={(e) => form.set("closedUntil", e.target.value || null)} />
+        <DateInput value={form.values.closedUntil} onValue={(d) => form.set("closedUntil", d || null)} clearable />
       </Field>
     </Card>
   );

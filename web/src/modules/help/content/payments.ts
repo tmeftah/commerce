@@ -38,7 +38,7 @@ export const PAYMENTS: Article[] = [
     blocks: [
       { t: "demo", id: "cheque" },
       { t: "steps", items: [
-        "Dans {{Effets}}, onglet {{À remettre}}, cochez les chèques à porter à la banque ([[x]]).",
+        "Dans {{Effets}}, onglet {{À remettre}}, cochez les chèques à porter à la banque ([[x]]), ou la case du haut pour toute la page.",
         "Cliquez sur {{Remettre en banque}} : le bordereau se crée et s'imprime.",
         "Quand la banque a crédité votre compte, onglet {{Remis en banque}}, cochez-les puis {{Encaissés}}.",
       ] },

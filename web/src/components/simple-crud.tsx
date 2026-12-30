@@ -8,7 +8,8 @@ import { DataTable, type Column } from "./data-table";
 import { LoadError, loadFailed } from "./load-error";
 import { Button } from "./ui/button";
 import { Dialog, useConfirm } from "./ui/dialog";
-import { AmountInput, Checkbox, Field, Input, IntInput, RateInput, Select } from "./ui/input";
+import { AmountInput, Checkbox, Field, Input, IntInput, RateInput } from "./ui/input";
+import { Select } from "./ui/select";
 import { EmptyState } from "./ui/misc";
 
 export type FieldDef<T> =

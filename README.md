@@ -163,6 +163,10 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
 - **Dates.** Posting dates can't be in the future. *Paramètres → Société → Clôture de période*
   closes everything up to a date: no document, payment or stock movement of that period can be
   validated or cancelled.
+- **Date fields and lists of choices.** `DateInput` and `Select` (`web/src/components/ui/`), never `<input type="date">` or
+  `<select>`. `parseDateInput` (`shared/src/dates.ts`) reads what is typed; `after` gives the date it normally follows, `terms`
+  offers 30, 60, 90 days. What can't be read is refused with a message, and the old value stays. `Select` takes `<option>`
+  children; above 15 choices it has a search.
 - **Two users on one draft.** Saving or validating a version that someone else has changed since is
   refused (409, code `stale`), and the screen offers « Recharger ».
 - **Unsaved work.** Leaving a changed form (menu, `Ctrl K`, `g` shortcuts, closing the tab) asks first.
@@ -183,6 +187,9 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
 - **Sorting.** `?sort=total` or `-total`, by column key. Each list says what it can sort by (`sorting()` or `sortRows()` in
   `api/src/lib/sort.ts`) and answers it as `sorts`; only those titles are clickable. Empty values come last both ways.
   Product prices are left out: they are worked out one by one.
+- **Selecting rows.** `useSelection` (`web/src/lib/selection.ts`) keeps the ticked rows themselves, across pages and searches, so
+  that counts, sums and checks cover those not shown. The box in the header ticks the page and is indeterminate for a part of it.
+  `max` is what the API accepts in one request.
 - **Columns per user.** A list with a `tableId` lets each user hide and move its columns (*Colonnes* at the end of the
   headers, or dragging a header). Saved in `user_table_layouts`, sent with `/auth/me`. Renaming a `tableId` or a column
   key loses what users chose. Exports always hold every column.

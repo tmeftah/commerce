@@ -22,6 +22,7 @@ import type { MenuEntry } from "@/components/row-menu";
 import { Button, Spinner } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/dialog";
 import { inputClass } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { EmptyState } from "@/components/ui/misc";
 import { CELLS_TYPE, parseHtml, parseTsv, toTsv, type Pasted } from "./clipboard";
 import { Grid, ZOOMS, type GridHandle, type Pos, type Selection, type Typing, type Zoom } from "./grid";
@@ -498,10 +499,10 @@ function Editor({ start }: { start: () => Start }) {
         <span className="min-w-0 flex-1 truncate">{wrong ? wrong.message : brush ? "Cliquez sur les cellules à mettre en forme. Esc pour arrêter." : `Ligne ${active.r + 1} : ${BANDS[view.rows[active.r].band].label.toLowerCase()}. ${BANDS[view.rows[active.r].band].hint}.`}</span>
         <span className={cn("tnum", w > max + 0.5 && "text-warn")} title="Largeur des colonnes et largeur du papier entre les marges">{Math.round(w)} / {Math.round(max)} mm</span>
         {!preview && (
-          <select aria-label="Zoom" title="Zoom (Ctrl + molette)" className="rounded bg-transparent text-right outline-none hover:text-fg" value={zoom} onChange={(e) => { setZoom(e.target.value === "auto" ? "auto" : Number(e.target.value)); back(); }}>
+          <Select aria-label="Zoom" title="Zoom (Ctrl + molette)" bare value={zoom} onChange={(e) => { setZoom(e.target.value === "auto" ? "auto" : Number(e.target.value)); back(); }}>
             <option value="auto">Ajusté ({Math.round(shown * 100)} %)</option>
             {ZOOMS.map((z) => <option key={z} value={z}>{z * 100} %</option>)}
-          </select>
+          </Select>
         )}
       </footer>
       {browsing && saved && <VersionsDialog saved={saved} kind={kind} data={data} onClose={() => { setBrowsing(false); back(); }} onRestore={restore} />}

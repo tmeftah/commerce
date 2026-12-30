@@ -15,7 +15,9 @@ import { LineSearch, scanArticle, type LookupItem } from "@/modules/products/lin
 import { LoadError, loadFailed } from "@/components/load-error";
 import { Button, Spinner } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/dialog";
-import { Checkbox, Field, Input, QtyInput, Select, Textarea, inputClass } from "@/components/ui/input";
+import { DateInput } from "@/components/ui/date-input";
+import { Checkbox, Field, Input, QtyInput, Textarea } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { Kbd } from "@/components/ui/kbd";
 import { Card, EmptyState, PageHeader } from "@/components/ui/misc";
 import { ADJUSTMENT_REASONS, editPerm, OPERATION_LABELS, OPERATION_TYPES, useWarehouses, type LevelRow, type OperationLine, type OperationType, type StockOperation } from "./api";
@@ -300,7 +302,7 @@ function Editor() {
                   </Field>
                 )}
                 <Field label="Date" error={errors.date}>
-                  <input type="date" className={inputClass} value={v.date} onChange={(e) => set("date", e.target.value)} />
+                  <DateInput value={v.date} onValue={(d) => set("date", d)} />
                 </Field>
                 <Field label="Motif" className={type === "transfer" ? undefined : "col-span-2"}>
                   <Input list="stock-reasons" value={v.reason} onChange={(e) => set("reason", e.target.value)} placeholder={type === "count" ? "ex. Inventaire annuel 2026" : type === "transfer" ? "ex. Réassort magasin" : "ex. Casse"} />

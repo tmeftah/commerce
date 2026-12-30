@@ -7,7 +7,7 @@ import {
 import { BORDER_PRESETS, BORDER_STYLES, CELL_FORMATS, PRINT_FONTS, type BorderPreset, type Cell, type CellBorder, type CellFormat, type CellStyle, type PrintFont, type PrintTemplate } from "@app/shared";
 import { cn } from "@/lib/utils";
 import { shortcutLabel } from "@/lib/hotkeys";
-import { inputClass } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { BorderIcon, FillColorIcon, NoZeroIcon, TextColorIcon } from "./icons";
 
 const COLORS = [
@@ -82,8 +82,8 @@ function Borders({ onPick }: { onPick: (p: BorderPreset, b: CellBorder) => void 
         ))}
       </div>
       <div className="mt-2 flex items-center gap-1.5 border-t border-border pt-2">
-        <select aria-label="Trait" className={cn(inputClass, "select-arrow h-7 min-w-0 flex-1 appearance-none pl-2 pr-6 text-[12px]")} value={b.s} onChange={(e) => setB({ ...b, s: e.target.value as CellBorder["s"] })}>{BORDER_STYLES.map((s) => <option key={s} value={s}>{LINES[s]}</option>)}</select>
-        <select aria-label="Épaisseur" className={cn(inputClass, "select-arrow h-7 w-[78px] appearance-none pl-2 pr-6 text-[12px]")} value={b.w} onChange={(e) => setB({ ...b, w: Number(e.target.value) as CellBorder["w"] })}><option value={1}>Fin</option><option value={2}>Moyen</option><option value={3}>Épais</option></select>
+        <Select aria-label="Trait" className="h-7 min-w-0 flex-1 pl-2 pr-6 text-[12px]" value={b.s} onChange={(e) => setB({ ...b, s: e.target.value as CellBorder["s"] })}>{BORDER_STYLES.map((s) => <option key={s} value={s}>{LINES[s]}</option>)}</Select>
+        <Select aria-label="Épaisseur" className="h-7 w-[78px] pl-2 pr-6 text-[12px]" value={b.w} onChange={(e) => setB({ ...b, w: Number(e.target.value) as CellBorder["w"] })}><option value={1}>Fin</option><option value={2}>Moyen</option><option value={3}>Épais</option></Select>
         <input type="color" aria-label="Couleur du trait" value={b.c} onChange={(e) => setB({ ...b, c: e.target.value })} className="h-7 w-8 cursor-pointer rounded border border-border bg-panel" />
       </div>
     </>
@@ -114,7 +114,7 @@ export function Toolbar({ template: t, cell, style, merged, painting, onBorders,
   const flip = (key: "b" | "i" | "u" | "up" | "nowrap" | "noZero") => style({ [key]: s[key] ? undefined : true });
   const align = (align: CellStyle["align"]) => style({ align: s.align === align ? undefined : align });
   const valign = (valign: CellStyle["valign"]) => style({ valign: s.valign === valign ? undefined : valign });
-  const small = cn(inputClass, "select-arrow h-7 shrink-0 appearance-none pl-2 pr-6 text-[12px] shadow-none");
+  const small = "h-7 shrink-0 pl-2 pr-6 text-[12px] shadow-none";
   const icon = { size: 16, strokeWidth: 1.75 };
   return (
     <div role="toolbar" aria-label="Mise en forme" className="flex flex-wrap items-center gap-1.5 border-b border-border bg-panel px-3 py-1" data-help="print-toolbar">
@@ -124,13 +124,13 @@ export function Toolbar({ template: t, cell, style, merged, painting, onBorders,
         <Tool label="Reproduire la mise en forme : cliquez ensuite sur les cellules" on={painting} onClick={onPaint}><PaintRoller {...icon} /></Tool>
         <Tool label="Effacer la mise en forme" onClick={onClear}><RemoveFormatting {...icon} /></Tool>
       </Group>
-      <select aria-label="Police" title="Police" tabIndex={-1} className={cn(small, "w-[112px]")} value={s.font ?? ""} onChange={(e) => { style({ font: (e.target.value || undefined) as PrintFont | undefined }); back(); }}>
+      <Select aria-label="Police" title="Police" tabIndex={-1} className={cn(small, "w-[112px]")} value={s.font ?? ""} onChange={(e) => { style({ font: (e.target.value || undefined) as PrintFont | undefined }); back(); }}>
         <option value="">{PRINT_FONTS[t.font].label}</option>
         {(Object.keys(PRINT_FONTS) as PrintFont[]).filter((f) => f !== t.font).map((f) => <option key={f} value={f}>{PRINT_FONTS[f].label}</option>)}
-      </select>
-      <select aria-label="Taille" title="Taille du texte" tabIndex={-1} className={cn(small, "tnum w-[62px]")} value={size} onChange={(e) => { style({ size: Number(e.target.value) }); back(); }}>
+      </Select>
+      <Select aria-label="Taille" title="Taille du texte" tabIndex={-1} className={cn(small, "tnum w-[62px]")} value={size} onChange={(e) => { style({ size: Number(e.target.value) }); back(); }}>
         {[...new Set([...SIZES, size])].sort((a, b) => a - b).map((x) => <option key={x} value={x}>{String(x).replace(".", ",")}</option>)}
-      </select>
+      </Select>
       <Group>
         <Tool label="Gras" shortcut="mod+b" on={!!s.b} onClick={() => flip("b")}><Bold {...icon} /></Tool>
         <Tool label="Italique" shortcut="mod+i" on={!!s.i} onClick={() => flip("i")}><Italic {...icon} /></Tool>
@@ -162,10 +162,10 @@ export function Toolbar({ template: t, cell, style, merged, painting, onBorders,
         <Tool label={merged ? "Défusionner les cellules" : "Fusionner les cellules"} on={merged} onClick={onMerge}>{merged ? <TableCellsSplit {...icon} /> : <TableCellsMerge {...icon} />}</Tool>
         <Tool label="Insérer une image" onClick={onImage}><ImagePlus {...icon} /></Tool>
       </Group>
-      <select aria-label="Format" title="Format des nombres et des dates" tabIndex={-1} className={cn(small, "w-[154px]")} value={s.fmt ?? ""} onChange={(e) => { style({ fmt: (e.target.value || undefined) as CellFormat | undefined }); back(); }}>
+      <Select aria-label="Format" title="Format des nombres et des dates" tabIndex={-1} className={cn(small, "w-[154px]")} value={s.fmt ?? ""} onChange={(e) => { style({ fmt: (e.target.value || undefined) as CellFormat | undefined }); back(); }}>
         <option value="">Format automatique</option>
         {(Object.keys(CELL_FORMATS) as CellFormat[]).map((f) => <option key={f} value={f}>{CELL_FORMATS[f]}</option>)}
-      </select>
+      </Select>
       <Group><Tool label="Ne rien imprimer quand la valeur est zéro" on={!!s.noZero} onClick={() => flip("noZero")}><NoZeroIcon /></Tool></Group>
     </div>
   );

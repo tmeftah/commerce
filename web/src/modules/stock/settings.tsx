@@ -7,7 +7,8 @@ import { useHotkey } from "@/lib/hotkeys";
 import { LoadError, loadFailed } from "@/components/load-error";
 import { SimpleCrud } from "@/components/simple-crud";
 import { Button } from "@/components/ui/button";
-import { Checkbox, Field, Select } from "@/components/ui/input";
+import { Checkbox, Field } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { Badge, Card, PageHeader, Tabs } from "@/components/ui/misc";
 import { useStockSettings, type StockSettings, type Warehouse } from "./api";
 

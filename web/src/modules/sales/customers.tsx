@@ -14,7 +14,8 @@ import { usePartyMenu } from "@/components/party-menu";
 import { ListPage, useServerList } from "@/components/list-page";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { AmountInput, Checkbox, Field, Input, IntInput, RateInput, Select, Textarea } from "@/components/ui/input";
+import { AmountInput, Checkbox, Field, Input, IntInput, RateInput, Textarea } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { Badge } from "@/components/ui/misc";
 import type { CustomerRow } from "./api";
 

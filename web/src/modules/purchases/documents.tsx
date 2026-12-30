@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { FileText, Shuffle } from "lucide-react";
 import { formatAmount, PURCHASE_FLOW, PURCHASE_LABELS, type DocumentStatus, type SettlementState, type PurchaseType } from "@app/shared";
@@ -6,9 +5,10 @@ import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useSave } from "@/lib/form";
 import { useListTags } from "@/lib/list-tags";
+import { useSelection } from "@/lib/selection";
 import { formatDate, todayISO } from "@/lib/utils";
 import { selectionMenu, useDocumentMenu } from "@/components/document-menu";
-import { ListPage, useServerList } from "@/components/list-page";
+import { ListPage, SelectionCount, SelectionHint, useServerList } from "@/components/list-page";
 import { Button } from "@/components/ui/button";
 import { Slot } from "@/modules/slots";
 import { Badge, CreatedBy, EmptyState, Tabs } from "@/components/ui/misc";
@@ -59,11 +59,11 @@ export function PurchasesPage() {
     else next.delete("status");
     setParams(next, { replace: true });
   };
-  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const selection = useSelection(list, JSON.stringify([type, status, supplierId, filter.param]), 100);
+  const selected = selection.rows;
   const documentMenu = useDocumentMenu("purchases");
-  useEffect(() => setSelected(new Set()), [type, status, filter.param]);
 
-  const convert = useSave((t: PurchaseType) => api.post<PurchaseDocument>("/purchases/documents/convert", { type: t, sourceIds: [...selected], date: todayISO() }), {
+  const convert = useSave((t: PurchaseType) => api.post<PurchaseDocument>("/purchases/documents/convert", { type: t, sourceIds: selected.map((r) => r.id), date: todayISO() }), {
     invalidate: [["/purchases/documents"]],
     success: (d) => `${PURCHASE_LABELS[d.type].one} brouillon créé(e)`,
     onSuccess: (d) => navigate(`/purchases/${d.id}`),
@@ -75,10 +75,8 @@ export function PurchasesPage() {
   const labels = PURCHASE_LABELS[type];
   const flow = PURCHASE_FLOW[type];
   const targets = flow.targets.filter((t) => can(purchasePerm(t, "edit")));
-  const selectedRows = list.rows.filter((r) => selected.has(r.id));
-  const selectionOk = selectedRows.length > 0 && selectedRows.every((r) => r.status === "validated") && new Set(selectedRows.map((r) => r.supplierId)).size === 1;
+  const selectionOk = selected.length > 0 && selected.every((r) => r.status === "validated") && new Set(selected.map((r) => r.supplierId)).size === 1;
   const blocked = selectionOk ? undefined : "Documents validés d'un même fournisseur uniquement";
-  const toggle = (r: Row) => setSelected((s) => { const n = new Set(s); if (n.has(r.id)) n.delete(r.id); else n.add(r.id); return n; });
 
   return (
     <ListPage
@@ -102,17 +100,16 @@ export function PurchasesPage() {
       searchPlaceholder="N°, fournisseur, réf. fournisseur…"
       emptyIcon={<FileText size={18} />}
       emptyText="Aucun document"
-      selected={targets.length ? selected : undefined}
-      onToggleSelect={targets.length ? toggle : undefined}
+      selection={targets.length ? selection : undefined}
       menu={(r) =>
-        selected.size > 1 && selected.has(r.id)
-          ? selectionMenu("purchases", { count: selected.size, targets, blocked, convert: (t) => convert.mutate(t as PurchaseType), clear: () => setSelected(new Set()) })
+        selected.length > 1 && selection.keys.has(r.id)
+          ? selectionMenu("purchases", { count: selected.length, targets, blocked, convert: (t) => convert.mutate(t as PurchaseType), clear: selection.clear })
           : documentMenu({ ...r, partyId: r.supplierId })
       }
       actions={
-        selected.size > 0 && (
+        selected.length > 0 && (
           <div className="flex items-center gap-2">
-            <span className="text-[12px] text-fg-muted">{selected.size} sélectionné(s)</span>
+            <SelectionCount selection={selection} />
             {targets.map((t) => (
               <Button
                 key={t}
@@ -122,7 +119,7 @@ export function PurchasesPage() {
                 title={blocked}
                 onClick={() => convert.mutate(t)}
               >
-                {selected.size > 1 ? "Regrouper en" : "Transformer en"} {PURCHASE_LABELS[t].short.toLowerCase()}
+                {selected.length > 1 ? "Regrouper en" : "Transformer en"} {PURCHASE_LABELS[t].short.toLowerCase()}
               </Button>
             ))}
           </div>
@@ -142,7 +139,7 @@ export function PurchasesPage() {
       }
       footer={
         list.rows.length > 0 && targets.length > 0 && (
-          <div className="flex h-9 items-center border-t border-border bg-panel px-6 text-[12px] text-fg-subtle">x pour sélectionner · sélection multiple pour regrouper</div>
+          <SelectionHint>cochez-en plusieurs pour les regrouper</SelectionHint>
         )
       }
       columns={[

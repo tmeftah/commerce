@@ -5,7 +5,8 @@ import { useForm, useSave } from "@/lib/form";
 import { useHotkey } from "@/lib/hotkeys";
 import { LoadError, loadFailed } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
-import { AmountInput, Field, RateInput, Select } from "@/components/ui/input";
+import { AmountInput, Field, RateInput } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { Card, PageHeader } from "@/components/ui/misc";
 import { DECLARATIONS, useTaxSettings } from "./api";
 

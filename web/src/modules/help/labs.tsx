@@ -2,7 +2,8 @@ import { useState, type ReactNode } from "react";
 import { ArrowRight, RotateCcw } from "lucide-react";
 import { computeDocument, formatAmount, formatQty, formatRate, roundHalfUp, withholdingBase } from "@app/shared";
 import { Button } from "@/components/ui/button";
-import { AmountInput, Checkbox, Field, IntInput, RateInput, Select } from "@/components/ui/input";
+import { AmountInput, Checkbox, Field, IntInput, RateInput } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import type { LabId } from "./types";
 

@@ -13,7 +13,9 @@ import { LoadError, loadFailed } from "@/components/load-error";
 import { Button, Spinner } from "@/components/ui/button";
 import { Combobox } from "@/components/ui/combobox";
 import { useConfirm } from "@/components/ui/dialog";
-import { AmountInput, Checkbox, Field, Input, IntInput, QtyInput, RateInput, Select, Textarea, inputClass } from "@/components/ui/input";
+import { DateInput } from "@/components/ui/date-input";
+import { AmountInput, Checkbox, Field, Input, IntInput, QtyInput, RateInput, Textarea } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { Kbd } from "@/components/ui/kbd";
 import { Badge, Card, DescList, PageHeader } from "@/components/ui/misc";
 import { Slot } from "@/modules/slots";
@@ -667,8 +669,8 @@ function PriceListBlock({
                     </span>
                   )}
                 </td>
-                <td className="p-1.5"><input type="date" className={cn(inputClass, "h-7", variants.length > 0 && "px-1.5 text-[12px]")} value={p.validFrom ?? ""} onChange={(e) => onChange(i, { validFrom: e.target.value || null })} /></td>
-                <td className="p-1.5"><input type="date" className={cn(inputClass, "h-7", variants.length > 0 && "px-1.5 text-[12px]")} value={p.validTo ?? ""} onChange={(e) => onChange(i, { validTo: e.target.value || null })} /></td>
+                <td className="p-1.5"><DateInput dense value={p.validFrom} onValue={(d) => onChange(i, { validFrom: d || null })} clearable /></td>
+                <td className="p-1.5"><DateInput dense after={p.validFrom} value={p.validTo} onValue={(d) => onChange(i, { validTo: d || null })} clearable /></td>
                 <td className="p-1.5 pr-2"><Button size="icon" variant="ghost" className="size-7" onClick={() => onRemove(i)} title="Supprimer"><X size={13} /></Button></td>
               </tr>
             ))}
