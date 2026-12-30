@@ -55,7 +55,7 @@ export const SALES: Article[] = [
       ] },
       { t: "h", x: "Regrouper plusieurs BL sur une facture" },
       { t: "steps", items: [
-        "Dans la liste des bons de livraison, cochez ceux du même client avec [[x]].",
+        "Dans la liste des bons de livraison, cochez ceux du même client avec [[x]]. Liste filtrée sur ce client ? La case du haut les coche tous.",
         "Cliquez sur {{Regrouper en facture}}.",
       ] },
       { t: "h", x: "Le client ne prendra pas le reste" },

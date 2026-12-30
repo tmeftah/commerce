@@ -1,12 +1,12 @@
-import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { FileStack, Hash, Landmark, Printer, RotateCcw, ShieldCheck, XCircle } from "lucide-react";
 import { formatAmount } from "@app/shared";
 import { useAuth } from "@/lib/auth";
 import { copyText } from "@/lib/clipboard";
 import { useListTags } from "@/lib/list-tags";
+import { useSelection } from "@/lib/selection";
 import { cn, formatDate, todayISO } from "@/lib/utils";
-import { ListPage, useServerList } from "@/components/list-page";
+import { ListPage, SelectionCount, SelectionHint, useServerList } from "@/components/list-page";
 import { Button } from "@/components/ui/button";
 import { CreatedBy, EmptyState, Tabs } from "@/components/ui/misc";
 import { viewPerms, type PaymentRow } from "./api";
@@ -68,14 +68,12 @@ function EffectsList({ tab, tabs }: { tab: Exclude<Tab, "deposits">; tabs: React
     due: true,
   });
   const list = useServerList<PaymentRow>("/payments/payments", { ...filters, tags: filter.param }, 100, "", "payments.effects");
-  const [selected, setSelected] = useState<Set<number>>(new Set());
-  useEffect(() => setSelected(new Set()), [list.rows.length, filter.param]);
+  const selection = useSelection(list, filter.param ?? "", 200);
   const manage = can("payments.instruments.manage");
-  const rows = list.rows.filter((r) => selected.has(r.id));
+  const { rows, clear } = selection;
   const sum = rows.reduce((s, r) => s + r.amount, 0);
   const today = todayISO();
 
-  const clear = () => setSelected(new Set());
   const actions = usePaymentActions(clear);
   const menu = usePaymentMenu(actions);
   // of the ticked effects, which are all in the state of this tab
@@ -102,16 +100,15 @@ function EffectsList({ tab, tabs }: { tab: Exclude<Tab, "deposits">; tabs: React
         tabs={tabs}
         rowKey={(r) => r.id}
         onOpen={(r) => navigate(`/payments/${r.id}`)}
-        menu={(r) => (selected.size > 1 && selected.has(r.id) ? effectsMenu(selected.size, bulk, clear) : menu(r))}
+        menu={(r) => (rows.length > 1 && selection.keys.has(r.id) ? effectsMenu(rows.length, bulk, clear) : menu(r))}
         searchPlaceholder="N° de chèque, tiers, banque…"
         emptyIcon={<FileStack size={18} />}
         emptyText="Aucun effet"
-        selected={manage ? selected : undefined}
-        onToggleSelect={manage ? (r) => setSelected((s) => { const n = new Set(s); if (n.has(r.id)) n.delete(r.id); else n.add(r.id); return n; }) : undefined}
+        selection={manage ? selection : undefined}
         actions={
-          selected.size > 0 && (
+          rows.length > 0 && (
             <div className="flex items-center gap-2">
-              <span className="text-[12px] text-fg-muted">{selected.size} effet(s) · <span className="tnum font-medium text-fg">{formatAmount(sum)}</span></span>
+              <SelectionCount selection={selection} noun="effet"> · <span className="tnum font-medium text-fg">{formatAmount(sum)}</span></SelectionCount>
               {bulk.map(({ id, label, icon: Icon, quiet, run }) => (
                 <Button key={id} variant={quiet ? "ghost" : undefined} icon={<Icon size={13} />} loading={id === "paid" && actions.busy} onClick={run}>{label}</Button>
               ))}
@@ -120,7 +117,7 @@ function EffectsList({ tab, tabs }: { tab: Exclude<Tab, "deposits">; tabs: React
         }
         footer={
           list.rows.length > 0 && manage && (
-            <div className="flex h-9 items-center border-t border-border bg-panel px-6 text-[12px] text-fg-subtle">x pour sélectionner · classés par échéance</div>
+            <SelectionHint>classés par échéance</SelectionHint>
           )
         }
         columns={[

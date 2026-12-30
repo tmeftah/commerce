@@ -4,7 +4,7 @@ import { formatAmount } from "@app/shared";
 import { arrange, moveColumn, nextSort } from "@/lib/columns";
 import { useTableLayout } from "@/lib/table-layout";
 import { cn } from "@/lib/utils";
-import { useHotkey } from "@/lib/hotkeys";
+import { isTyping, shortcutLabel, useHotkey } from "@/lib/hotkeys";
 import { openAppMenu, wantsTextMenu } from "./app-menu";
 import { ColumnsMenu } from "./columns-menu";
 import { RowHotkeys, RowMenu, type RowMenuDef } from "./row-menu";
@@ -23,6 +23,31 @@ export interface Column<T> {
   sum?: (row: T) => number;
   /** How the total reads. Default: an amount. */
   formatSum?: (total: number) => ReactNode;
+}
+
+/** Tick box of a row, or of all of them. The whole cell takes the click: missing the box must not open the row. */
+function SelectBox({ checked, partial = false, label, title, tabIndex, onChange }: { checked: boolean; partial?: boolean; label: string; title?: string; tabIndex?: number; onChange: (shift: boolean) => void }) {
+  return (
+    <>
+      <span className="inline-block w-[14px]" />
+      <label
+        title={title}
+        className="absolute inset-0 flex cursor-pointer items-center pl-6"
+        onClick={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.preventDefault()} // the keys stay with the list, and Shift selects no text
+      >
+        <input
+          ref={(el) => { if (el) el.indeterminate = partial; }}
+          type="checkbox"
+          tabIndex={tabIndex}
+          aria-label={label}
+          className="size-[14px] cursor-pointer accent-[var(--accent)]"
+          checked={checked}
+          onChange={(e) => onChange(!!(e.nativeEvent as MouseEvent).shiftKey)}
+        />
+      </label>
+    </>
+  );
 }
 
 const totalCell = "h-9 whitespace-nowrap border-y border-border bg-subtle";
@@ -45,7 +70,7 @@ export function DataTable<T>({
   rowClassName,
   dense,
   selected,
-  onToggleSelect,
+  onSelect,
   menu,
   tableId,
   sums,
@@ -65,9 +90,9 @@ export function DataTable<T>({
   hotkeysEnabled?: boolean;
   rowClassName?: (row: T) => string | undefined;
   dense?: boolean;
-  /** Multi-selection (x / space toggles the active row). */
+  /** Multi-selection: x / space ticks the active row, Shift+click a run of rows, the title or Ctrl+A all of them. */
   selected?: Set<string | number>;
-  onToggleSelect?: (row: T) => void;
+  onSelect?: (rows: T[], on: boolean) => void;
   menu?: (row: T) => RowMenuDef;
   tableId?: string;
   /** Totals by column key, from the server: the rows here are only one page. */
@@ -104,7 +129,29 @@ export function DataTable<T>({
   useHotkey("home", () => setActive(0), { enabled });
   useHotkey("end", () => setActive(rows.length - 1), { enabled });
   useHotkey("enter", () => rows[active] && onOpen?.(rows[active]), { enabled: enabled && !!onOpen });
-  useHotkey(["x", "space"], () => rows[active] && onToggleSelect?.(rows[active]), { enabled: enabled && !!onToggleSelect });
+
+  /* ─────────── selection ─────────── */
+
+  /** Last row ticked or unticked: Shift+click goes from there. */
+  const anchor = useRef<string | number | null>(null);
+  const isSelected = (r: T) => selected?.has(rowKey(r)) ?? false;
+  const toggle = (i: number, run = false) => {
+    const row = rows[i];
+    if (!row) return;
+    const from = run ? rows.findIndex((r) => rowKey(r) === anchor.current) : -1;
+    anchor.current = rowKey(row);
+    onSelect?.(from < 0 ? [row] : rows.slice(Math.min(from, i), Math.max(from, i) + 1), !isSelected(row));
+  };
+  const count = onSelect ? rows.filter(isSelected).length : 0;
+  const all = count > 0 && count === rows.length;
+  const toggleAll = () => onSelect?.(rows, !all);
+  useHotkey(["x", "space"], () => toggle(active), { enabled: enabled && !!onSelect });
+  // in a field, Ctrl+A keeps selecting its text
+  useHotkey("mod+a", (e) => {
+    if (isTyping(e)) return;
+    e.preventDefault();
+    toggleAll();
+  }, { enabled: enabled && !!onSelect, preventDefault: false });
 
   /* ─────────── menu of a row ─────────── */
 
@@ -133,30 +180,29 @@ export function DataTable<T>({
   /* ─────────── columns ─────────── */
 
   const { layout, setLayout } = useTableLayout(tableId);
-  const { all, shown } = arrange(columns, layout);
+  const { all: allColumns, shown } = arrange(columns, layout);
   /** Header being dragged, and where it would land. */
   const [drag, setDrag] = useState<{ key: string; over?: string; after?: boolean } | null>(null);
   const drop = () => {
-    if (drag?.over && drag.over !== drag.key) setLayout(moveColumn(all.map((c) => c.key), layout, drag.key, drag.over, !!drag.after));
+    if (drag?.over && drag.over !== drag.key) setLayout(moveColumn(allColumns.map((c) => c.key), layout, drag.key, drag.over, !!drag.after));
     setDrag(null);
   };
 
-  const cols: Column<T>[] = onToggleSelect
+  const cols: Column<T>[] = onSelect
     ? [
         {
           key: "__sel",
-          header: "",
-          width: "36px",
-          cell: (r) => (
-            <input
-              type="checkbox"
-              tabIndex={-1}
-              className="size-[14px] align-middle accent-[var(--accent)]"
-              checked={selected?.has(rowKey(r)) ?? false}
-              onClick={(e) => e.stopPropagation()}
-              onChange={() => onToggleSelect(r)}
+          header: rows.length > 0 && (
+            <SelectBox
+              checked={all}
+              partial={count > 0 && !all}
+              label={all ? "Désélectionner toute la page" : "Sélectionner toute la page"}
+              title={`${all ? "Désélectionner" : "Sélectionner"} toute la page (${shortcutLabel("mod+a")})`}
+              onChange={toggleAll}
             />
           ),
+          width: "50px",
+          cell: (r) => <SelectBox tabIndex={-1} checked={isSelected(r)} label="Sélectionner la ligne" onChange={(shift) => toggle(rows.indexOf(r), shift)} />,
         },
         ...shown,
       ]
@@ -182,7 +228,7 @@ export function DataTable<T>({
             if (i !== active) setActive(i);
             onOpen?.(row);
           }}
-          data-selected={selected?.has(rowKey(row)) || undefined}
+          data-selected={isSelected(row) || undefined}
           className={cn("group cursor-default scroll-mt-8 data-[selected]:bg-subtle", lead >= 0 && "scroll-mb-9", onOpen && "cursor-pointer", rowClassName?.(row))}
         >
           {cols.map((c, ci) => (
@@ -225,12 +271,12 @@ export function DataTable<T>({
   return (
     <div className="relative">
       {menu && enabled && rows[active] && <RowHotkeys menu={menu(rows[active])} />}
-      {tableId && all.length > 1 && (
+      {tableId && allColumns.length > 1 && (
         // over the margin of the headers, above the ⋯ of the rows; not inside a header, which may move while the menu is open
         <div className="sticky top-0 z-20 h-0">
           <ColumnsMenu
             className="absolute right-0.5 top-1.5 bg-bg"
-            columns={all.map((c) => ({ key: c.key, label: c.label ?? (typeof c.header === "string" && c.header ? c.header : c.key) }))}
+            columns={allColumns.map((c) => ({ key: c.key, label: c.label ?? (typeof c.header === "string" && c.header ? c.header : c.key) }))}
             shown={new Set(shown.map((c) => c.key))}
             layout={layout}
             onChange={setLayout}
@@ -250,7 +296,7 @@ export function DataTable<T>({
                 aria-sort={sorted ?? undefined}
                 onClick={sortable ? () => onSort!(nextSort(sort, c.key, c.align === "right")) : undefined}
                 style={{ width: c.width }}
-                draggable={(!!tableId && c.key !== "__sel" && all.length > 1) || undefined}
+                draggable={(!!tableId && c.key !== "__sel" && allColumns.length > 1) || undefined}
                 onDragStart={(e) => {
                   e.dataTransfer.effectAllowed = "move";
                   e.dataTransfer.setData("text/plain", c.key); // Firefox starts no drag without data
@@ -269,7 +315,7 @@ export function DataTable<T>({
                 }}
                 onDragEnd={() => setDrag(null)}
                 className={cn(
-                  "h-8 whitespace-nowrap border-b border-border bg-bg/95 px-3 text-left text-[11px] font-medium uppercase tracking-[0.04em] text-fg-subtle backdrop-blur first:pl-6 last:pr-6",
+                  "relative h-8 whitespace-nowrap border-b border-border bg-bg/95 px-3 text-left text-[11px] font-medium uppercase tracking-[0.04em] text-fg-subtle backdrop-blur first:pl-6 last:pr-6",
                   c.align === "right" && "text-right",
                   c.align === "center" && "text-center",
                   sortable && "group/title cursor-pointer hover:text-fg",

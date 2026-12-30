@@ -80,7 +80,7 @@ export const START: Article[] = [
     topic: "start",
     title: "Lire et arranger les listes",
     summary: "La dernière ligne d'une liste additionne ses montants. Un clic sur un titre trie la liste. {{Colonnes}}, au bout des titres, choisit ce que vous voyez.",
-    keywords: "trier tri classer croissant décroissant colonne masquer cacher afficher déplacer ordre position total somme addition tableau personnaliser",
+    keywords: "trier tri classer croissant décroissant colonne masquer cacher afficher déplacer ordre position total somme addition tableau personnaliser cocher case sélectionner tout sélection multiple page",
     blocks: [
       { t: "h", x: "Les totaux" },
       { t: "p", x: "Sous les colonnes de montants, la ligne **Total** additionne tout ce que la recherche et les filtres retiennent, même quand la liste a plusieurs pages. Dans les ventes, les achats et les règlements, elle laisse de côté les lignes annulées. Dans les encaissements et les décaissements, un **remboursement** porte le signe moins et se soustrait : le total est ce que vous avez vraiment reçu ou payé. Les brouillons comptent : pour les écarter, choisissez l'onglet {{Validés}}." },
@@ -92,6 +92,16 @@ export const START: Article[] = [
         "Les lignes sans valeur, comme un brouillon sans numéro, restent à la fin.",
         "Les colonnes d'état ne se trient pas : filtrez-les plutôt, par exemple avec « échu ». Le prix, le coût et la marge des articles non plus.",
       ] },
+      { t: "h", x: "Sélectionner plusieurs lignes" },
+      { t: "p", x: "Dans les ventes, les achats et les effets, une case devant chaque ligne sert à agir sur plusieurs à la fois : regrouper des bons, remettre des chèques en banque." },
+      { t: "list", items: [
+        "La case **en haut de la colonne**, ou [[mod+a]], coche toutes les lignes de la page. Un deuxième clic les décoche.",
+        "Un **tiret** dans cette case veut dire qu'une partie seulement de la page est cochée. Un clic coche le reste.",
+        "Pour une suite de lignes : cochez la première, puis cliquez sur la case de la dernière en gardant la touche **Maj** enfoncée. Au clavier, [[x]] coche la ligne en cours.",
+        "Les lignes restent cochées quand vous changez de page ou de recherche : le nombre affiché en haut compte aussi celles que vous ne voyez pas. Changer d'onglet ou d'étiquette décoche tout, comme la croix à côté du nombre.",
+        "On peut cocher 100 documents, ou 200 effets, à la fois.",
+      ] },
+      { t: "tip", x: "Pour regrouper tous les BL d'un client : filtrez la liste sur ce client et sur {{Validés}}, puis cochez la case du haut." },
       { t: "h", x: "Les colonnes" },
       { t: "steps", items: [
         "Cliquez sur la petite icône {{Colonnes}}, à droite des titres de la liste.",

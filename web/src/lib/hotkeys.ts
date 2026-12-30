@@ -22,7 +22,7 @@ const isInteractive = (e: KeyboardEvent) => {
   return !!t && (["BUTTON", "A", "SUMMARY"].includes(t.tagName) || t.getAttribute("role") === "option" || t.getAttribute("role") === "tab");
 };
 
-const isTyping = (e: KeyboardEvent) => {
+export const isTyping = (e: KeyboardEvent) => {
   const t = e.target as HTMLElement | null;
   if (!t) return false;
   return t.isContentEditable || ["INPUT", "TEXTAREA"].includes(t.tagName) || t.hasAttribute("data-select"); // letters go to a choice of the list

@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { FileText, Shuffle } from "lucide-react";
 import { DOCUMENT_FLOW, DOCUMENT_LABELS, formatAmount, STATUS_LABELS, type DocumentStatus, type SettlementState, type DocumentType } from "@app/shared";
@@ -6,9 +5,10 @@ import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useSave } from "@/lib/form";
 import { useListTags } from "@/lib/list-tags";
+import { useSelection } from "@/lib/selection";
 import { formatDate, todayISO } from "@/lib/utils";
 import { selectionMenu, useDocumentMenu } from "@/components/document-menu";
-import { ListPage, useServerList } from "@/components/list-page";
+import { ListPage, SelectionCount, SelectionHint, useServerList } from "@/components/list-page";
 import { Button } from "@/components/ui/button";
 import { Slot } from "@/modules/slots";
 import { Badge, CreatedBy, Dot, EmptyState, Tabs } from "@/components/ui/misc";
@@ -70,11 +70,11 @@ export function DocumentsPage() {
     else next.delete("status");
     setParams(next, { replace: true });
   };
-  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const selection = useSelection(list, JSON.stringify([type, status, customerId, filter.param]), 100);
+  const selected = selection.rows;
   const documentMenu = useDocumentMenu("sales");
-  useEffect(() => setSelected(new Set()), [type, status, filter.param]);
 
-  const convert = useSave((t: DocumentType) => api.post<SalesDocument>("/sales/documents/convert", { type: t, sourceIds: [...selected], date: todayISO() }), {
+  const convert = useSave((t: DocumentType) => api.post<SalesDocument>("/sales/documents/convert", { type: t, sourceIds: selected.map((r) => r.id), date: todayISO() }), {
     invalidate: [["/sales/documents"]],
     success: (d) => `${DOCUMENT_LABELS[d.type].one} brouillon créé`,
     onSuccess: (d) => navigate(`/sales/${d.id}`),
@@ -85,8 +85,7 @@ export function DocumentsPage() {
 
   const labels = DOCUMENT_LABELS[type];
   const targets = DOCUMENT_FLOW[type].targets.filter((t) => can(docPerm(t, "edit")));
-  const selectedRows = list.rows.filter((r) => selected.has(r.id));
-  const selectionOk = selectedRows.length > 0 && selectedRows.every((r) => r.status === "validated") && new Set(selectedRows.map((r) => r.customerId)).size === 1;
+  const selectionOk = selected.length > 0 && selected.every((r) => r.status === "validated") && new Set(selected.map((r) => r.customerId)).size === 1;
   const blocked = selectionOk ? undefined : "Documents validés d'un même client uniquement";
 
   return (
@@ -111,17 +110,16 @@ export function DocumentsPage() {
       searchPlaceholder="N°, client, référence…"
       emptyIcon={<FileText size={18} />}
       emptyText="Aucun document"
-      selected={targets.length ? selected : undefined}
-      onToggleSelect={targets.length ? (r) => setSelected((s) => { const n = new Set(s); if (n.has(r.id)) n.delete(r.id); else n.add(r.id); return n; }) : undefined}
+      selection={targets.length ? selection : undefined}
       menu={(r) =>
-        selected.size > 1 && selected.has(r.id)
-          ? selectionMenu("sales", { count: selected.size, targets, blocked, convert: (t) => convert.mutate(t as DocumentType), clear: () => setSelected(new Set()) })
+        selected.length > 1 && selection.keys.has(r.id)
+          ? selectionMenu("sales", { count: selected.length, targets, blocked, convert: (t) => convert.mutate(t as DocumentType), clear: selection.clear })
           : documentMenu({ ...r, partyId: r.customerId })
       }
       actions={
-        selected.size > 0 && (
+        selected.length > 0 && (
           <div className="flex items-center gap-2">
-            <span className="text-[12px] text-fg-muted">{selected.size} sélectionné(s)</span>
+            <SelectionCount selection={selection} />
             {targets.map((t) => (
               <Button
                 key={t}
@@ -131,7 +129,7 @@ export function DocumentsPage() {
                 title={blocked}
                 onClick={() => convert.mutate(t)}
               >
-                {selected.size > 1 ? "Regrouper en" : "Transformer en"} {DOCUMENT_LABELS[t].one.toLowerCase()}
+                {selected.length > 1 ? "Regrouper en" : "Transformer en"} {DOCUMENT_LABELS[t].one.toLowerCase()}
               </Button>
             ))}
           </div>
@@ -151,7 +149,7 @@ export function DocumentsPage() {
       }
       footer={
         list.rows.length > 0 && targets.length > 0 && (
-          <div className="flex h-9 items-center border-t border-border bg-panel px-6 text-[12px] text-fg-subtle">x pour sélectionner · sélection multiple pour regrouper</div>
+          <SelectionHint>cochez-en plusieurs pour les regrouper</SelectionHint>
         )
       }
       columns={[
