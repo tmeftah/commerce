@@ -23,7 +23,7 @@ export function BalancesPage() {
   const { can } = useAuth();
   const filter = params.get("filter") ?? "open";
   const tags = useListTags({ path: `/payments/balances/${kind}/tags`, params: { filter }, kinds: [kind ?? "customer", "min", "max"], words: { min: "Solde", max: "Solde" } });
-  const list = useServerList<BalanceRow>(`/payments/balances/${kind}`, { filter, tags: tags.param }, 500, kind);
+  const list = useServerList<BalanceRow>(`/payments/balances/${kind}`, { filter, tags: tags.param }, 500, kind, `payments.balances.${kind}`);
   const menu = usePartyMenu(kind ?? "customer");
   const totals = (list.query.data as { totals?: Totals } | undefined)?.totals;
 
@@ -35,7 +35,6 @@ export function BalancesPage() {
     <ListPage
       key={kind}
       tableId={`payments.balances.${kind}`}
-      filtersId={`payments.balances.${kind}`}
       title={customer ? "Soldes clients" : "Soldes fournisseurs"}
       subtitle={customer ? "Ce que les clients nous doivent, effets en cours et retards" : "Ce que nous devons aux fournisseurs et nos retards"}
       list={list}

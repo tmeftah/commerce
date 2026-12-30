@@ -63,7 +63,7 @@ export function DocumentsPage() {
     kinds: ["customer", "user", "date", "min", "max", ...(hasModule("payments") && type === "invoice" ? ["pay" as const] : [])],
     words: { min: "TTC", max: "TTC" },
   });
-  const list = useServerList<Row>("/sales/documents", { type, status, customerId, tags: filter.param }, 50, type);
+  const list = useServerList<Row>("/sales/documents", { type, status, customerId, tags: filter.param }, 50, type, `sales.${type}`);
   const setStatus = (s: string) => {
     const next = new URLSearchParams(params);
     if (s) next.set("status", s);
@@ -93,7 +93,6 @@ export function DocumentsPage() {
     <ListPage
       key={type}
       tableId={`sales.${type}`}
-      filtersId={`sales.${type}`}
       totalNote="hors annulés"
       filter={filter}
       rowTags={(r) => [

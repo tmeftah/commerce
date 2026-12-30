@@ -4,6 +4,7 @@ import { useLocation, useNavigationType, useSearchParams } from "react-router";
 import { ChevronLeft, ChevronRight, ListFilter } from "lucide-react";
 import { api, type Paged } from "@/lib/api";
 import { describeTag, type ListTags } from "@/lib/list-tags";
+import { useOpeningFilter } from "@/lib/list-filters";
 import { useHotkey } from "@/lib/hotkeys";
 import { cn, useDebounced } from "@/lib/utils";
 import { DataTable, type Column } from "./data-table";
@@ -28,9 +29,11 @@ const visited = new Map<string, ListState>();
 
 /**
  * Hook: paged + searchable server list. `scope` tells apart the lists one screen shows in turn
- * (devis, factures…): each starts with its own empty search.
+ * (devis, factures…): each starts with its own empty search. `filtersId` lets each user save the filters
+ * of the list, which must all be in the address.
  */
-export function useServerList<T>(path: string, filters: Record<string, string | number | boolean | null | undefined> = {}, pageSize = 50, scope: string | null = "") {
+export function useServerList<T>(path: string, filters: Record<string, string | number | boolean | null | undefined> = {}, pageSize = 50, scope: string | null = "", filtersId?: string) {
+  const opening = useOpeningFilter(filtersId);
   const [address, setAddress] = useSearchParams();
   const sort = address.get("sort") ?? undefined;
   const params = { ...filters, sort };
@@ -65,8 +68,9 @@ export function useServerList<T>(path: string, filters: Record<string, string | 
     queryKey: [path, "list", dq, page, params],
     queryFn: () => api.get<Paged<T> & Record<string, unknown>>(path, { q: dq, page, pageSize, ...params }),
     placeholderData: keepPreviousData,
+    enabled: !opening,
   });
-  return { q, setQ, page, setPage, active, setActive, sort, setSort, query, rows: query.data?.items ?? [], total: query.data?.total ?? 0, pageSize };
+  return { filtersId, loading: opening || query.isLoading, q, setQ, page, setPage, active, setActive, sort, setSort, query, rows: query.data?.items ?? [], total: query.data?.total ?? 0, pageSize };
 }
 
 /**
@@ -95,7 +99,6 @@ export function ListPage<T>({
   totalNote,
   filter,
   rowTags,
-  filtersId,
 }: {
   title: ReactNode;
   subtitle?: ReactNode;
@@ -122,8 +125,6 @@ export function ListPage<T>({
   totalNote?: string;
   /** The search also takes filter tags. */
   filter?: ListTags;
-  /** Lets each user save the filters of this list, which must all be in the address. Must not change afterwards. */
-  filtersId?: string;
   /** Tags a row can give, offered in its right-click menu ("only this client"). */
   rowTags?: (r: T) => { tag: string; label?: string }[];
 }) {
@@ -181,7 +182,7 @@ export function ListPage<T>({
           onEnter={() => list.rows[active] && onOpen?.(list.rows[active])}
         />
         {filters}
-        {filtersId && <SavedFilters listId={filtersId} suggestion={filter?.tags.map((t) => describeTag(t, filter.words, tagNames).text).join(" · ")} onApply={() => list.setQ("")} />}
+        {list.filtersId && <SavedFilters listId={list.filtersId} suggestion={filter?.tags.map((t) => describeTag(t, filter.words, tagNames).text).join(" · ")} onApply={() => list.setQ("")} />}
         <div className="ml-auto flex h-8 shrink-0 items-center gap-1 whitespace-nowrap text-[12px] text-fg-muted tnum">
           {list.query.isFetching && <span className="mr-2 size-1.5 animate-pulse rounded-full bg-fg-subtle" />}
           {list.query.isError && !failed && (
@@ -211,7 +212,7 @@ export function ListPage<T>({
           columns={columns}
           rowKey={rowKey}
           onOpen={onOpen}
-          loading={list.query.isLoading}
+          loading={list.loading}
           active={active}
           onActiveChange={setActive}
           selected={selected}

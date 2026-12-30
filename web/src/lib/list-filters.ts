@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigationType, useSearchParams } from "react-router";
 import { toast } from "sonner";
@@ -16,23 +16,39 @@ export interface ListFilter {
   isDefault: boolean;
 }
 
+/**
+ * Applies the default filter of a list opened without any. True until it is in the address: the list
+ * must wait, or it would be asked twice, first without the filter.
+ */
+export function useOpeningFilter(listId: string | undefined): boolean {
+  const { me } = useAuth();
+  const { key, search } = useLocation();
+  const opened = useNavigationType() === "PUSH";
+  const [, setAddress] = useSearchParams();
+  // decided once, on arrival: a tag taken off, "back", a reload or a star just clicked must not bring the filter back
+  const arrival = useRef<{ place: string; params?: string }>({ place: "" });
+  const place = `${key}|${listId}`;
+  if (arrival.current.place !== place) {
+    const start = listId && opened && !search ? me?.listFilters.find((f) => f.listId === listId && f.isDefault) : undefined;
+    arrival.current = { place, params: start?.params || undefined };
+  }
+  const { params } = arrival.current;
+  useEffect(() => {
+    if (params) setAddress(new URLSearchParams(params), { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [place]);
+  return !!params;
+}
+
 /** Filters the signed-in user saved for a list. Kept on the server: the same on every computer. */
 export function useListFilters(listId: string) {
   const { me } = useAuth();
   const qc = useQueryClient();
-  const location = useLocation();
-  const opened = useNavigationType() === "PUSH";
   const [address, setAddress] = useSearchParams();
   const filters = (me?.listFilters ?? []).filter((f) => f.listId === listId);
   const current = filterOf(address);
-  const start = filters.find((f) => f.isDefault);
 
   const apply = (params: string) => setAddress(new URLSearchParams(params), { replace: true });
-  // only on arrival: a tag taken off, "back" or a reload must not bring the filter back
-  useEffect(() => {
-    if (opened && !location.search && start) apply(start.params);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [location.key]);
 
   const store = (listFilters: ListFilter[]) => {
     void qc.cancelQueries({ queryKey: ["me"] }); // an answer on its way would bring the old ones back
