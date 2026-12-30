@@ -177,7 +177,7 @@ export const CORE: Article[] = [
         "Paramètres → Société, {{Télécharger une sauvegarde}}.",
         "Rangez le fichier hors du magasin : disque externe ou autre ordinateur.",
       ] },
-      { t: "p", x: "Le [radar](radar) prévient les personnes qui ont ce droit quand une sauvegarde automatique a échoué." },
+      { t: "p", x: "Le [tableau de bord](radar) prévient les personnes qui ont ce droit quand une sauvegarde automatique a échoué." },
       { t: "warn", x: "Ce fichier contient toutes vos données : clients, prix, comptes. Ne l'envoyez pas par une messagerie publique. Pour restaurer une sauvegarde, contactez le support." },
     ],
     related: ["fiche-societe", "radar"],

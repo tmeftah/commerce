@@ -34,13 +34,24 @@ export function accountingRadar(today: string, s: RadarSettings): RadarPart {
   const soon = shiftDate(today, s.aheadDays);
   const thisMonth = today.slice(0, 7);
   const months = monthsToFollow(today);
-  const declarations = months.map((p) => loadDeclaration(p));
+  const declarations = months.map((p) => loadDeclaration(p, db, { checks: false }));
 
   const open = declarations.filter((d) => d.status !== "filed");
+  for (const d of open) flows.push({ date: d.deadline, direction: "out", amount: d.declaration.total });
+  // several late months are one and the same job: one line, the oldest first
+  const overdue = open.filter((d) => d.deadline < today).reverse();
+  if (overdue.length > 1) {
+    const penalty = overdue.reduce((n, d) => n + d.penalty, 0);
+    signals.push({
+      id: "accounting.declaration.late", area: "tax", level: "act", amount: overdue.reduce((n, d) => n + d.declaration.total, 0), due: overdue[0].deadline, url: `/accounting/declarations/${overdue[0].period}`,
+      title: `${overdue.length} déclarations mensuelles en retard`, detail: `${penalty > 0 ? `Pénalités estimées à ce jour : ${formatAmount(penalty)} DT. ` : ""}Commencez par la plus ancienne : le crédit de TVA passe d'un mois à l'autre.`,
+      items: overdue.map((d) => ({ label: periodLabel(d.period), amount: d.declaration.total, url: `/accounting/declarations/${d.period}` })),
+    });
+  }
   for (const d of open) {
     const late = d.deadline < today;
-    const checks = d.checks.filter((c) => c.level !== "info").length;
-    flows.push({ date: d.deadline, direction: "out", amount: d.declaration.total });
+    if (late && overdue.length > 1) continue;
+    const checks = loadDeclaration(d.period).checks.filter((c) => c.level !== "info").length;
     signals.push({
       id: `accounting.declaration.${d.period}`, area: "tax", level: late || d.deadline <= soon ? "act" : "watch", amount: d.declaration.total, due: d.deadline, url: `/accounting/declarations/${d.period}`,
       title: late ? `Déclaration de ${periodLabel(d.period)} en retard` : `Déclaration de ${periodLabel(d.period)} à déposer`,
@@ -77,11 +88,11 @@ export function accountingRadar(today: string, s: RadarSettings): RadarPart {
     signals.push({ id: `accounting.obligation.${o.id}`, area: "tax", level: "watch", due: o.date, title: o.title, detail: `${o.to}. ${o.content}`, url: "/accounting/obligations" });
   }
 
-  const running = loadDeclaration(thisMonth);
+  const running = loadDeclaration(thisMonth, db, { checks: false });
   flows.push({ date: running.deadline, direction: "out", amount: running.declaration.total });
   const { due, credit } = running.declaration.vat;
   return {
     signals, flows,
-    figures: [{ id: "accounting.vat", label: due || !credit ? "TVA à payer, mois en cours" : "Crédit de TVA, mois en cours", value: due || credit, unit: "amount", note: "Provisoire", url: `/accounting/declarations/${thisMonth}` }],
+    figures: [{ id: "accounting.vat", area: "tax", label: due || !credit ? "TVA à payer, mois en cours" : "Crédit de TVA, mois en cours", value: due || credit, unit: "amount", note: "Provisoire", url: `/accounting/declarations/${thisMonth}` }],
   };
 }

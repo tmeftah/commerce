@@ -85,22 +85,56 @@ describe("radar", () => {
     };
     expect(await areas()).toEqual({ ids: [], figures: [], cash: null });
     const stock = await areas("stock.levels.view");
-    expect(new Set(stock.ids)).toEqual(new Set(["stock.low", "stock.negative"]));
+    expect(new Set(stock.ids)).toEqual(new Set(["stock.low", "stock.negative", "stock.soon"]));
     expect(stock.cash).toBeNull();
+    expect(stock.figures).toEqual(["stock.low"]); // no value without the purchase costs
     const seller = await areas("sales.invoice.view");
-    expect(seller.figures).toEqual(["sales.turnover"]); // no margin without the purchase costs
+    expect(seller.figures).toEqual(["sales.turnover", "sales.goal"]); // no margin without the purchase costs
     expect(seller.ids).not.toContain("sales.margin");
     const cashier = await areas("payments.customer.view");
-    expect(cashier.figures).toEqual(["payments.owed.customer"]);
+    expect(cashier.figures).toEqual(["payments.collected", "payments.owed.customer"]); // nor the net of the money expected, with one side only
     expect(cashier.cash!.weeks.every((w) => !w.out)).toBe(true);
     const tax = await areas("accounting.declaration.view");
     expect(tax.figures).toEqual(["accounting.vat"]);
     expect(tax.ids.every((i) => i.startsWith("accounting."))).toBe(true);
   });
 
-  it("needs its own rights to see it and to change the thresholds", async () => {
-    const none = await userWith("sales.invoice.view");
-    expect((await none.get("/core/radar")).status).toBe(403);
+  it("shows the figures and the daily work without the right to the alerts, and nothing else", async () => {
+    const seller = await radar(await userWith("sales.invoice.view", "sales.quote.view", "sales.delivery.view", "payments.customer.view"));
+    expect(seller.figures.map((f) => f.id)).toEqual(["sales.turnover", "sales.goal", "sales.quotes", "payments.collected", "payments.owed.customer"]);
+    expect(seller.signals.every((s) => s.followUp)).toBe(true);
+    expect(seller.signals.map((s) => s.id).sort()).toEqual(["sales.quotes", "sales.silent"]);
+    expect(seller).toMatchObject({ cash: null, settings: null });
+  });
+
+  it("follows quotes until something is made from them, and orders until they are delivered", async () => {
+    const figure = async (id: string) => (await radar()).figures.find((f) => f.id === id)!;
+    const [quotes, orders] = [(await figure("sales.quotes")).value, (await figure("sales.orders")).value];
+    const q = await document("sales", "quote", ago(10), customer.id, 700_000, { dueDate: shiftDate(today, 5) });
+    await document("sales", "quote", ago(10), customer.id, 900_000, { dueDate: ago(1) }); // expired: nobody waits for it
+    expect((await figure("sales.quotes")).value - quotes).toBe(700_000);
+    expect(signal(await radar(), "sales.quotes")!.items).toContainEqual({ label: `Client radar · ${q.number}`, amount: 700_000, url: `/sales/${q.id}` });
+    const order = (await admin.post("/sales/documents/convert", { sourceIds: [q.id], type: "order" })).data;
+    expect((await admin.post(`/sales/documents/${order.id}/validate`)).status).toBe(200);
+    expect((await figure("sales.quotes")).value).toBe(quotes);
+    expect((await figure("sales.orders")).value - orders).toBe(700_000);
+    expect((await figure("sales.mine")).value).toBeGreaterThanOrEqual(700_000);
+  });
+
+  it("measures the month against the goal, and compares over the period asked", async () => {
+    const r = await radar();
+    expect(r.settings!.monthlyGoal).toBe(0);
+    await admin.put("/core/radar/settings", { ...r.settings, monthlyGoal: 100_000_000 });
+    const goal = (await radar()).figures.find((f) => f.id === "sales.goal")!;
+    expect(goal).toMatchObject({ unit: "rate", progress: { done: goal.value } });
+    expect(goal.progress!.expected).toBeGreaterThanOrEqual(goal.progress!.done);
+    await admin.put("/core/radar/settings", r.settings);
+    const year = (await admin.get<RadarView>("/core/radar?period=year")).data;
+    expect(year.range.from).toBe(`${today.slice(0, 4)}-01-01`);
+    expect((await admin.get<RadarView>("/core/radar?period=nonsense")).data.range).toEqual(r.range);
+  });
+
+  it("needs its own right to change the thresholds", async () => {
     const viewer = await userWith("core.radar.view");
     expect((await viewer.put("/core/radar/settings", (await radar()).settings)).status).toBe(403);
     const roles = (await admin.get("/core/roles")).data.items;

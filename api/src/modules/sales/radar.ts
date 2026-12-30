@@ -1,27 +1,16 @@
-import { formatAmount, formatRate, roundHalfUp, shiftDate, type RadarPart, type RadarSettings, type RadarSignal } from "@app/shared";
+import { changeOf, daysBetween, formatAmount, formatRate, shiftDate, type RadarPart, type RadarRange, type RadarSettings, type RadarSignal } from "@app/shared";
 import { raw } from "../../db/raw";
 import { keptQuantity } from "../../lib/chain";
-import { unitCosts } from "../products/service";
+import { invoicesOf, margin, openOrders, openQuotes, plural, salesFigures, silentCustomers, sold, turnover, type SalesRights } from "./figures";
 
-const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
-
-/** Invoices less credit notes, HT. Thirty days against the thirty before: no month that has just begun. */
-const turnover = (from: string, to: string) =>
-  raw().get<{ net: number }>(
-    `select coalesce(sum(case when type = 'credit_note' then -net else net end), 0) as net from sales_documents
-     where type in ('invoice', 'credit_note') and status = 'validated' and date between ? and ?`, from, to)!.net;
-
-export function salesRadar(may: { invoices: boolean; deliveries: boolean; costs: boolean }, today: string, s: RadarSettings): RadarPart {
+export function salesRadar(may: SalesRights, userId: number, today: string, s: RadarSettings, range: RadarRange): RadarPart {
   const signals: RadarSignal[] = [];
-  const figures: NonNullable<RadarPart["figures"]> = [];
   const from = shiftDate(today, -29);
 
   if (may.invoices) {
     const now = turnover(from, today);
     const before = turnover(shiftDate(today, -59), shiftDate(today, -30));
-    const change = before > 0 ? Math.round(((now - before) * 10_000) / before) : null;
-    const said = change == null ? "Pas de ventes les 30 jours d'avant" : `${change >= 0 ? "+" : "−"}${formatRate(Math.abs(change))} par rapport aux 30 jours d'avant`;
-    figures.push({ id: "sales.turnover", label: "Ventes HT, 30 jours", value: now, unit: "amount", note: said, url: "/sales/t/factures" });
+    const change = changeOf(now, before);
     const drop = change != null && change < 0 ? -change : 0;
     signals.push(drop >= s.turnoverDropBp && drop > 0
       ? { id: "sales.turnover", area: "sales", level: drop >= 2 * s.turnoverDropBp ? "act" : "watch", title: `Ventes en baisse de ${formatRate(drop)} sur 30 jours`, amount: now - before, detail: `${formatAmount(now)} DT HT, contre ${formatAmount(before)} DT les 30 jours d'avant.`, url: "/sales/t/factures" }
@@ -35,25 +24,9 @@ export function salesRadar(may: { invoices: boolean; deliveries: boolean; costs:
       : { id: "sales.drafts", area: "sales", level: "ok", title: "Aucune facture oubliée en brouillon", url: "/sales/t/factures" });
 
     if (may.costs) {
-      const lines = raw().all<{ variantId: number | null; label: string; quantity: number; net: number }>(
-        // a credit note without goods coming back (price correction) lowers the amount, not the quantity
-        `select l.variant_id as variantId, max(l.description) as label,
-           sum(case when d.type = 'invoice' then l.quantity when json_extract(d.ext, '$.stock.restock') is 0 and json_extract(d.ext, '$.stock.kept') is not 1 then 0 else -l.quantity end) as quantity,
-           sum(case when d.type = 'credit_note' then -l.net else l.net end) as net
-         from sales_document_lines l join sales_documents d on d.id = l.document_id
-         where d.type in ('invoice', 'credit_note') and d.status = 'validated' and d.date between ? and ? group by coalesce(l.variant_id, -l.id)`, from, today);
-      const costs = unitCosts(lines.flatMap((l) => l.variantId ?? []));
-      const known = lines.flatMap((l) => {
-        const c = l.variantId == null ? undefined : costs.get(l.variantId);
-        return c ? [{ ...l, margin: l.net - roundHalfUp((c.cost * l.quantity) / 1000) }] : [];
-      });
-      const net = known.reduce((n, l) => n + l.net, 0);
-      if (net > 0) {
-        const total = known.reduce((n, l) => n + l.margin, 0);
-        const bp = Math.round((total * 10_000) / net);
+      const { known, bp } = margin(sold(from, today));
+      if (bp != null) {
         const rate = `${bp < 0 ? "−" : ""}${formatRate(Math.abs(bp))}`;
-        const missing = lines.reduce((n, l) => n + l.net, 0) - net;
-        figures.push({ id: "sales.margin", label: "Marge estimée, 30 jours", value: bp, unit: "rate", note: `${formatAmount(total)} DT, aux coûts actuels${missing > 0 ? ` ; ${formatAmount(missing)} DT de ventes sans coût connu` : ""}` });
         const loss = known.filter((l) => l.margin < 0).sort((a, b) => a.margin - b.margin);
         const low = bp < s.marginBp;
         const lossTitle = plural(loss.length, "article vendu sous son coût actuel", "articles vendus sous leur coût actuel");
@@ -62,6 +35,27 @@ export function salesRadar(may: { invoices: boolean; deliveries: boolean; costs:
           : { id: "sales.margin", area: "sales", level: "ok", title: `Marge estimée à ${rate}, aucun article vendu à perte` });
       }
     }
+  }
+
+  if (may.invoices) {
+    const silent = silentCustomers(today);
+    signals.push(silent.length
+      ? { id: "sales.silent", area: "sales", level: "watch", followUp: true, title: plural(silent.length, "client régulier n'achète plus", "clients réguliers n'achètent plus"), amount: silent.reduce((n, c) => n + c.amount, 0), detail: "Rien depuis plus d'un mois, et deux fois plus longtemps que d'habitude. Montant : leurs achats HT sur un an.", items: silent.slice(0, 5).map((c) => ({ label: `${c.name} : rien depuis ${daysBetween(c.last, today)} jours`, amount: c.amount, url: invoicesOf(c.id) })) }
+      : { id: "sales.silent", area: "sales", level: "ok", followUp: true, title: "Aucun client régulier ne s'est arrêté d'acheter" });
+  }
+
+  if (may.quotes) {
+    const old = openQuotes(today).filter((q) => q.date <= shiftDate(today, -7));
+    signals.push(old.length
+      ? { id: "sales.quotes", area: "sales", level: "watch", followUp: true, title: `${old.length} devis sans réponse depuis plus d'une semaine`, amount: old.reduce((n, q) => n + q.amount, 0), detail: "Un appel suffit souvent. Les plus gros d'abord.", url: "/sales/t/devis", items: old.slice(0, 5).map((q) => ({ label: `${q.name} · ${q.number}`, amount: q.amount, url: `/sales/${q.id}` })) }
+      : { id: "sales.quotes", area: "sales", level: "ok", followUp: true, title: "Aucun devis à relancer", url: "/sales/t/devis" });
+  }
+
+  if (may.orders) {
+    const late = openOrders().filter((o) => o.dueDate && o.dueDate < today);
+    signals.push(late.length
+      ? { id: "sales.orders.late", area: "sales", level: "act", followUp: true, title: plural(late.length, "commande client en retard de livraison", "commandes clients en retard de livraison"), amount: late.reduce((n, o) => n + o.amount, 0), detail: "La date promise est passée. Livrez, prévenez le client, ou soldez la commande.", url: "/sales/t/commandes", items: late.slice(0, 5).map((o) => ({ label: `${o.name} · ${o.number}`, amount: o.amount, url: `/sales/${o.id}` })) }
+      : { id: "sales.orders.late", area: "sales", level: "ok", followUp: true, title: "Aucune commande client en retard de livraison", url: "/sales/t/commandes" });
   }
 
   if (may.deliveries) {
@@ -77,5 +71,5 @@ export function salesRadar(may: { invoices: boolean; deliveries: boolean; costs:
       ? { id: "sales.uninvoiced", area: "sales", level: "act", title: `${plural(old.length, "livraison non facturée", "livraisons non facturées")} depuis plus de ${s.uninvoicedDays} jours`, amount: old.reduce((n, d) => n + d.amount, 0), detail: "De l'argent que vous ne pouvez pas réclamer, et une TVA déjà due.", url: "/sales/t/livraisons", items: old.slice(0, 5).map((d) => ({ label: `${d.number} · ${d.name}`, amount: d.amount, url: `/sales/${d.id}` })) }
       : { id: "sales.uninvoiced", area: "sales", level: "ok", title: `Aucune livraison non facturée depuis plus de ${s.uninvoicedDays} jours`, url: "/sales/t/livraisons" });
   }
-  return { signals, figures };
+  return { signals, figures: salesFigures(may, userId, today, s, range) };
 }

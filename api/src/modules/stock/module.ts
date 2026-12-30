@@ -387,7 +387,7 @@ export const stockModule: ApiModule = {
   seed: seedStock,
   seedDemo: seedStockDemo,
   hooks: {
-    "radar.report": ({ user }) => (can(user, SK.levels) ? stockRadar() : { signals: [] }),
+    "radar.report": ({ user, today, settings }) => (can(user, SK.levels) ? stockRadar({ costs: can(user, COSTS) }, today, settings) : { signals: [] }),
     "sales.document.validated": (tx, doc, user, issues) => onSalesDocumentValidated(tx, doc, user, issues),
     "sales.document.cancelled": (tx, doc, user) => onSalesDocumentCancelled(tx, doc, user),
     "purchases.document.validated": (tx, doc, user, issues) => {

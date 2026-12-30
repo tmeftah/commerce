@@ -292,8 +292,8 @@ export const coreModule: ApiModule = {
   name: "Administration",
   description: "Utilisateurs, rôles, permissions, paramètres et journal d'activité.",
   permissions: [
-    { key: RADAR.view, label: "Voir le radar (chacun n'y voit que ce que ses autres droits permettent)", group: "Pilotage" },
-    { key: RADAR.manage, label: "Régler les seuils d'alerte du radar", group: "Pilotage" },
+    { key: RADAR.view, label: "Voir les alertes et l'argent attendu du tableau de bord (selon les autres droits)", group: "Pilotage" },
+    { key: RADAR.manage, label: "Modifier l'objectif et les seuils d'alerte", group: "Pilotage" },
     { key: P.users, label: "Gérer les utilisateurs", group: "Utilisateurs" },
     { key: P.roles, label: "Gérer les rôles et permissions", group: "Utilisateurs" },
     { key: P.settings, label: "Modifier les paramètres de la société", group: "Paramètres" },

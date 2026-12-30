@@ -320,7 +320,8 @@ export function previousCredit(period: string, tx: Tx = db): number {
   return row?.status === "filed" ? row.snapshot!.declaration.vat.credit : 0;
 }
 
-export function loadDeclaration(period: string, tx: Tx = db) {
+/** `checks: false` leaves out what to verify before filing: most of the work, for a screen that follows many months. */
+export function loadDeclaration(period: string, tx: Tx = db, { checks = true }: { checks?: boolean } = {}) {
   const row = declarationRow(period, tx);
   const settings = taxSettings(tx);
   const inputs: DeclarationInputs = { ...emptyInputs(), ...row?.inputs };
@@ -339,7 +340,7 @@ export function loadDeclaration(period: string, tx: Tx = db) {
     figures: filed?.figures ?? current,
     previousCredit: carried,
     declaration,
-    checks: filed ? [] : taxChecks(period, current, inputs, tx),
+    checks: filed || !checks ? [] : taxChecks(period, current, inputs, tx),
     /** Filed, and the documents have changed since: a corrective declaration may be needed. */
     drift: filed ? declarationDrift(filed.declaration, now) : [],
     deadline,
