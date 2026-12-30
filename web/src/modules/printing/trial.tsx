@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { samplePrintData, type PrintKind } from "@app/shared";
 import { useAuth } from "@/lib/auth";
-import { Select } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { activeModules } from "../registry";
 
 const EXAMPLE = "exemple", LONG = "long";

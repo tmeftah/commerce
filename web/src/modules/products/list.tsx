@@ -13,7 +13,7 @@ import { ListPage, useServerList } from "@/components/list-page";
 import type { RowMenuDef } from "@/components/row-menu";
 import { Button } from "@/components/ui/button";
 import { Combobox } from "@/components/ui/combobox";
-import { Select } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { Badge } from "@/components/ui/misc";
 import { categoryPath, useCatalogOptions } from "./api";
 

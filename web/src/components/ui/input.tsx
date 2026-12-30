@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
+import { forwardRef, useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from "react";
 import { amountToInput, parseAmount, parseQty, parseRate, qtyToInput, rateToInput } from "@app/shared";
 import { cn } from "@/lib/utils";
 
@@ -16,25 +16,6 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
   ),
 );
 Textarea.displayName = "Textarea";
-
-/** Native select: fully keyboard driven (type-ahead, arrows) and accessible. */
-export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSelectElement> & { invalid?: boolean }>(
-  ({ className, invalid, children, ...props }, ref) => (
-    <select
-      ref={ref}
-      aria-invalid={invalid || undefined}
-      className={cn(
-        inputClass,
-        "select-arrow appearance-none pr-7",
-        className,
-      )}
-      {...props}
-    >
-      {children}
-    </select>
-  ),
-);
-Select.displayName = "Select";
 
 export function Field({
   label,

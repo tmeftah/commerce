@@ -23,6 +23,8 @@ export const CHANGELOG: Release[] = [
       { kind: "new", topic: "start", text: "**Colonnes à votre goût** : masquez-les ou déplacez-les avec {{Colonnes}}, à droite des titres. Le réglage est pour vous seul.", article: "listes-colonnes-totaux" },
       { kind: "new", topic: "start", text: "**Qui a créé le document** : une colonne le dit dans les listes des ventes, des achats et des règlements.", article: "journal-activite" },
       { kind: "new", topic: "products", text: "**Prix de vente depuis le coût** : dans la fiche d'un article, tapez un pourcentage dans {{Coût + %}} et le prix se calcule. Plus besoin de chercher le prix d'achat ni de calculatrice.", article: "creer-article" },
+      { kind: "new", topic: "start", text: "**Dates plus rapides à saisir** : tapez `5/12`, `051226`, `+30` ou `demain`, ou choisissez dans le nouveau calendrier. Une échéance se remplit d'un clic : {{30 j}}, {{60 j}}, {{90 j}} ou {{Fin de mois}}.", article: "saisir-une-date" },
+      { kind: "better", topic: "start", text: "**Listes de choix** plus lisibles et identiques partout : les premières lettres mènent à un choix, et les longues listes ont une recherche.", article: "saisir-une-date" },
       { kind: "better", topic: "sales", text: "**Prix TTC dans sa colonne** : avec une liste TTC, le prix exact s'affiche dans **P.U. TTC**, à côté du prix HT. Les champs d'une ligne restent bien alignés.", article: "prix-et-remises" },
       { kind: "fixed", topic: "start", text: "Dans un document de vente ou d'achat, le cadre du total garde sa taille quand vous agrandissez les notes." },
       { kind: "better", topic: "start", text: "Une liste qui a un **filtre par défaut** s'ouvre directement filtrée, sans charger d'abord toute la liste.", article: "filtrer-une-liste" },

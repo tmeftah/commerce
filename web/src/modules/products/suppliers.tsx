@@ -12,8 +12,11 @@ import { LoadError, loadFailed } from "@/components/load-error";
 import { usePartyMenu } from "@/components/party-menu";
 import { ListPage, useServerList } from "@/components/list-page";
 import { Button } from "@/components/ui/button";
+import { todayISO } from "@/lib/utils";
 import { Dialog } from "@/components/ui/dialog";
-import { Checkbox, Field, Input, inputClass, IntInput, Select, Textarea } from "@/components/ui/input";
+import { DateInput } from "@/components/ui/date-input";
+import { Checkbox, Field, Input, IntInput, Textarea } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { Badge } from "@/components/ui/misc";
 
 interface Row {
@@ -92,7 +95,7 @@ export function SupplierFiscalFields({ values: v, set, errors }: { values: Suppl
       {(!v.matriculeFiscal || v.cin) && (
         <>
           <Field label="CIN (personne sans matricule)" error={errors.cin}><Input className="font-mono" value={v.cin} onChange={(e) => set("cin", e.target.value)} invalid={!!errors.cin} /></Field>
-          <Field label="Date de naissance" error={errors.birthDate}><input type="date" className={inputClass} value={v.birthDate} onChange={(e) => set("birthDate", e.target.value)} /></Field>
+          <Field label="Date de naissance" error={errors.birthDate}><DateInput max={todayISO()} clearable value={v.birthDate} onValue={(d) => set("birthDate", d)} /></Field>
         </>
       )}
     </>

@@ -12,7 +12,7 @@ import { cn, formatDate } from "@/lib/utils";
 import { LoadError, loadFailed } from "@/components/load-error";
 import { PrintButton } from "@/components/print/view";
 import { Button, Spinner } from "@/components/ui/button";
-import { inputClass } from "@/components/ui/input";
+import { DateInput } from "@/components/ui/date-input";
 import { Card, EmptyState, PageHeader } from "@/components/ui/misc";
 import { KIND_SLUGS, kindFromSlug, payPerm, viewPerms, type PartySummary } from "./api";
 
@@ -95,8 +95,8 @@ export function StatementPage() {
             title="Mouvements"
             actions={
               <div className="flex items-center gap-2 text-[12px] text-fg-muted">
-                Du <input type="date" className={cn(inputClass, "h-7 w-[140px]")} value={from} onChange={(e) => setFrom(e.target.value)} />
-                au <input type="date" className={cn(inputClass, "h-7 w-[140px]")} value={to} onChange={(e) => setTo(e.target.value)} />
+                Du <DateInput className="h-7 w-[128px]" aria-label="Du" clearable value={from} onValue={(d) => setFrom(d)} />
+                au <DateInput className="h-7 w-[128px]" aria-label="Au" clearable after={from} value={to} onValue={(d) => setTo(d)} />
               </div>
             }
           >

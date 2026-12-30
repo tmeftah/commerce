@@ -10,7 +10,7 @@ import { formatDate, todayISO } from "@/lib/utils";
 import type { Column } from "@/components/data-table";
 import { ListPage, useServerList } from "@/components/list-page";
 import { Button } from "@/components/ui/button";
-import { Select } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { Badge, Tabs } from "@/components/ui/misc";
 import { kindFromSlug, KIND_SLUGS, usePaymentSettings, viewPerms } from "./api";
 

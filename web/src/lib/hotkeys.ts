@@ -25,7 +25,7 @@ const isInteractive = (e: KeyboardEvent) => {
 const isTyping = (e: KeyboardEvent) => {
   const t = e.target as HTMLElement | null;
   if (!t) return false;
-  return t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName);
+  return t.isContentEditable || ["INPUT", "TEXTAREA"].includes(t.tagName) || t.hasAttribute("data-select"); // letters go to a choice of the list
 };
 
 function matchesCombo(combo: string, e: KeyboardEvent) {

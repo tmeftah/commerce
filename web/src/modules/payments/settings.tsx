@@ -6,7 +6,8 @@ import { useForm, useSave } from "@/lib/form";
 import { useHotkey } from "@/lib/hotkeys";
 import { LoadError, loadFailed } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
-import { AmountInput, Checkbox, Field, Input, RateInput, Select } from "@/components/ui/input";
+import { AmountInput, Checkbox, Field, Input, RateInput } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { Card, PageHeader } from "@/components/ui/misc";
 import { usePaymentSettings, type PaymentSettings } from "./api";
 

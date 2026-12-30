@@ -21,7 +21,7 @@ export const START: Article[] = [
       { t: "p", x: "Tous les documents suivent la même règle. Un **brouillon** se modifie et se supprime librement : il ne touche ni au stock, ni aux soldes. En cliquant sur {{Valider}}, il reçoit son numéro définitif et produit ses effets. Ensuite, on ne le modifie plus : on l'annule, ou on fait un avoir." },
       { t: "tip", x: "Clic droit sur une ligne de liste : toutes les actions possibles sont là, sans ouvrir le document." },
     ],
-    related: ["filtrer-une-liste", "listes-colonnes-totaux", "raccourcis", "vendre-au-comptoir", "obtenir-de-l-aide"],
+    related: ["saisir-une-date", "filtrer-une-liste", "listes-colonnes-totaux", "raccourcis", "vendre-au-comptoir", "obtenir-de-l-aide"],
   },
   {
     id: "filtrer-une-liste",
@@ -126,6 +126,39 @@ export const START: Article[] = [
       { t: "p", x: "En bas de chaque page du manuel, {{Préparer un message pour le support}} rassemble ce dont le support a besoin : la version, l'écran, votre identifiant et les derniers messages d'erreur. Vous relisez le texte avant de l'envoyer." },
     ],
     related: ["premiers-pas"],
+  },
+  {
+    id: "saisir-une-date",
+    topic: "start",
+    title: "Saisir une date, choisir dans une liste",
+    summary: "Tapez `5/12` ou `+30`, ou cliquez pour ouvrir le calendrier. Dans une liste, tapez les premières lettres.",
+    keywords: "date calendrier jour mois année échéance format saisie champ liste déroulante choix sélection aujourd'hui demain hier clavier",
+    blocks: [
+      { t: "h", x: "Taper une date" },
+      { t: "p", x: "Écrivez-la comme vous voulez, puis passez au champ suivant : elle se complète toute seule." },
+      { t: "table", head: ["Vous tapez", "Vous obtenez"], rows: [
+        ["`5`", "Le 5 du mois affiché dans le champ"],
+        ["`5/12`, `0512`, `5 déc`", "Le 5 décembre"],
+        ["`051226`, `5/12/26`", "Le 05/12/2026"],
+        ["`auj`, `hier`, `demain`", "Le jour même, la veille, le lendemain"],
+        ["`+30`, `-7`, `+2 mois`", "Tant de jours ou de mois plus tard, ou plus tôt"],
+      ] },
+      { t: "p", x: "Dans une **échéance**, tout se compte depuis la date du document : `+30` donne 30 jours après, et `15/1` tapé dans une facture de décembre donne janvier de l'année suivante." },
+      { t: "h", x: "Le calendrier" },
+      { t: "list", items: [
+        "Un clic dans le champ l'ouvre. Au clavier : [[arrowdown]].",
+        "Un clic sur le nom du mois mène aux mois, puis aux années : pratique pour une date ancienne.",
+        "Sous l'échéance d'un document, {{30 j}}, {{60 j}}, {{90 j}} et {{Fin de mois}} la remplissent d'un clic.",
+        "Au clavier, les flèches changent de jour, [[pageup]] et [[pagedown]] de mois, [[enter]] choisit, [[escape]] referme.",
+      ] },
+      { t: "h", x: "Choisir dans une liste" },
+      { t: "list", items: [
+        "Tapez les premières lettres pour aller à un choix, ou utilisez [[arrowup]] et [[arrowdown]]. [[enter]] le prend, [[escape]] garde l'ancien.",
+        "Quand la liste est longue, un champ de recherche apparaît en haut.",
+      ] },
+      { t: "faq", items: [{ q: "« 31/02 » n'est pas une date : que faire ?", a: "Ce jour n'existe pas. L'ancienne valeur est restée dans le champ : tapez la bonne date." }] },
+    ],
+    related: ["raccourcis", "premiers-pas", "filtrer-une-liste"],
   },
   {
     id: "raccourcis",

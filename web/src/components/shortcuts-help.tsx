@@ -20,6 +20,7 @@ const GENERAL: [string, string][] = [
   ["shift+f10", "Menu des actions de la ligne (ou clic droit)"],
   ["x", "Sélectionner la ligne (regroupement)"],
   ["alt+1", "Aller à la section 1, 2, 3… (fiche produit)"],
+  ["arrowdown", "Dans une date : ouvrir le calendrier. Dans un choix : ouvrir la liste"],
   ["mod+enter", "Enregistrer / valider le formulaire"],
   ["mod+s", "Enregistrer"],
   ["escape", "Quitter le champ, puis la page"],

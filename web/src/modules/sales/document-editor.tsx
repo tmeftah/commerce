@@ -27,7 +27,9 @@ import { PrintButton } from "@/components/print/view";
 import { Button, Spinner } from "@/components/ui/button";
 import { Autocomplete } from "@/components/ui/combobox";
 import { useConfirm } from "@/components/ui/dialog";
-import { AmountInput, Field, Input, QtyInput, RateInput, Select, Textarea, inputClass } from "@/components/ui/input";
+import { DateInput } from "@/components/ui/date-input";
+import { AmountInput, Field, Input, QtyInput, RateInput, Textarea } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { Kbd } from "@/components/ui/kbd";
 import { Badge, Card, EmptyState, PageHeader } from "@/components/ui/misc";
 import { docPerm, TYPE_SLUGS, typeFromSlug, useSalesSettings, type CustomerRow, type DocLine, type SalesDocument } from "./api";
@@ -752,11 +754,11 @@ function Editor() {
             <Card title="Document">
               <div className="grid grid-cols-2 gap-3">
                 <Field label="Date" error={errors.date}>
-                  <input type="date" className={inputClass} disabled={correcting} value={v.date} onChange={(e) => set("date", e.target.value)} />
+                  <DateInput disabled={correcting} value={v.date} onValue={(d) => set("date", d)} />
                 </Field>
                 {flow?.hasDueDate ? (
                   <Field label={flow.dueDateLabel} error={errors.dueDate} hint={!v.dueDate ? "Calculée automatiquement" : undefined}>
-                    <input type="date" className={inputClass} value={v.dueDate ?? ""} onChange={(e) => set("dueDate", e.target.value || null)} />
+                    <DateInput after={v.date} terms value={v.dueDate} onValue={(d) => set("dueDate", d || null)} clearable />
                   </Field>
                 ) : <div />}
                 <Field label={freeCredit ? "N° de l'ancienne facture" : "Référence client"}>
@@ -879,9 +881,9 @@ function Editor() {
                       </td>
                       <td className="px-1 py-1.5">
                         {priceRo || exemptLine(l) ? <div className="px-1.5 text-right tnum text-fg-muted">{formatRate(taxOf(l))}{l.fodec ? <span className="ml-1 text-[10px] text-fg-subtle">+F</span> : null}</div> : (
-                          <select className={cn(inputClass, "h-7 px-1.5 text-right")} value={l.taxBp} onChange={(e) => patchLine(l.key, { taxBp: Number(e.target.value) })}>
+                          <Select aria-label="TVA" className="h-7 pl-1 pr-6 text-right" value={l.taxBp} onChange={(e) => patchLine(l.key, { taxBp: Number(e.target.value) })}>
                             {catalog.data.taxRates.map((tr) => <option key={tr.id} value={tr.rateBp}>{formatRate(tr.rateBp)}</option>)}
-                          </select>
+                          </Select>
                         )}
                       </td>
                       <td className={cn("px-2 py-1.5 text-right font-medium tnum", bc && "text-warn")}>{formatAmount(t?.net)}</td>

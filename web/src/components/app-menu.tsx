@@ -32,8 +32,9 @@ export const wantsTextMenu = (target: EventTarget, x: number, y: number, selecte
 
 /** What is written under the pointer: a whole table cell, or the element that holds the text. */
 function textAt(t: Element) {
+  const list = t.closest<HTMLElement>("[data-select]");
+  if (list) return list.innerText.trim() || null;
   if (t.closest("button, [role=button], [role=tab], th")) return null;
-  if (t instanceof HTMLSelectElement) return t.selectedOptions[0]?.text.trim() || null;
   const own = [...t.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim());
   const el = t.closest("td") ?? (own ? t : null);
   const text = el instanceof HTMLElement ? el.innerText.replace(/\s+/g, " ").trim() : "";

@@ -13,6 +13,14 @@ export const MESSAGES: MessageHelp[] = [
     fix: ["Ouvrez le modèle cité dans Paramètres → Modèles d'impression.", "Effacez la cellule de l'image, enregistrez, puis supprimez l'image."],
     article: "modeles-impression",
   },
+  {
+    id: "date-illisible",
+    title: "« 31/02 » n'est pas une date",
+    match: /n'est pas une date|date doit être au plus tard/i,
+    why: "Le jour n'existe pas, l'écriture n'a pas été comprise, ou ce champ refuse une date future. L'ancienne valeur est gardée.",
+    fix: ["Tapez par exemple `5/12`, `051226` ou `+30`.", "Ou cliquez dans le champ et choisissez le jour dans le calendrier."],
+    article: "saisir-une-date",
+  },
   /* ─────────── sales and purchases ─────────── */
   {
     id: "stock-insuffisant",

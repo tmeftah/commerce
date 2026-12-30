@@ -1,3 +1,4 @@
+import { MONTHS } from "./dates";
 import { amountToInput, formatAmount, parseAmount } from "./money";
 import { PAYMENT_METHOD_LABELS, PAYMENT_METHODS, SETTLEMENT_LABELS, type PaymentMethod, type SettlementState } from "./payments";
 import { normalizeSearch } from "./text";
@@ -30,7 +31,6 @@ const PERIODS: Record<string, { label: string; words?: string; future?: boolean 
   year: { label: "Cette année" },
   "last-year": { label: "Année dernière", words: "l' passee precedente" },
 };
-const MONTHS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const shift = (iso: string, days: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);

@@ -11,6 +11,7 @@ import { cn, formatDate, todayISO } from "@/lib/utils";
 import { LoadError, loadFailed } from "@/components/load-error";
 import { Button, Spinner } from "@/components/ui/button";
 import { Dialog, useConfirm } from "@/components/ui/dialog";
+import { DateInput } from "@/components/ui/date-input";
 import { AmountInput, Field, Input, Textarea } from "@/components/ui/input";
 import { Badge, Card, DescList, EmptyState, PageHeader } from "@/components/ui/misc";
 import { capital, DECLARATIONS, useDeclaration, useMayOpen, type DeclarationView, type TaxCheck } from "./api";
@@ -286,7 +287,7 @@ function FileDialog({ d, onClose, onStale }: { d: DeclarationView; onClose: () =
       footer={<><Button variant="ghost" onClick={onClose} shortcut="escape">Annuler</Button><Button variant="primary" type="submit" loading={file.isPending} shortcut="mod+enter">Confirmer et clôturer le mois</Button></>}
     >
       <div className="grid grid-cols-2 gap-3">
-        <Field label="Date de dépôt" required error={errors.filedOn}><Input type="date" autoFocus value={filedOn} max={todayISO()} onChange={(e) => setFiledOn(e.target.value)} /></Field>
+        <Field label="Date de dépôt" required error={errors.filedOn}><DateInput autoFocus value={filedOn} max={todayISO()} onValue={(d) => setFiledOn(d)} /></Field>
         <Field label="N° de dépôt ou de quittance" error={errors.reference}><Input className="font-mono" value={reference} onChange={(e) => setReference(e.target.value)} /></Field>
       </div>
       <DescList className="mt-4" items={[

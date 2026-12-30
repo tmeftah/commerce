@@ -3,7 +3,8 @@ import { ArrowLeftRight, Braces, ChevronRight, FileCog, PanelRightClose, Plus, R
 import { BANDS, contentWidth, fieldsOf, fitCols, FUNCTIONS, LIMITS, normalizeSearch, PAGE_RULES, PAPER, paperOf, PRINT_FONTS, setRows, sheetWidth, type Band, type PageRule, type PaperId, type PrintField, type PrintFont, type PrintKind, type PrintTemplate, type Range, type Sheet, type TemplateRow } from "@app/shared";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Checkbox, Field, Input, Select } from "@/components/ui/input";
+import { Checkbox, Field, Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { groupIcon } from "./icons";
 
 export type PanelTab = "fields" | "formulas" | "row" | "page";

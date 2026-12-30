@@ -25,7 +25,9 @@ import { Slot } from "@/modules/slots";
 import { PrintButton } from "@/components/print/view";
 import { Button, Spinner } from "@/components/ui/button";
 import { Autocomplete } from "@/components/ui/combobox";
-import { AmountInput, Checkbox, Field, Input, QtyInput, RateInput, Textarea, inputClass } from "@/components/ui/input";
+import { DateInput } from "@/components/ui/date-input";
+import { AmountInput, Checkbox, Field, Input, QtyInput, RateInput, Textarea } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { Kbd } from "@/components/ui/kbd";
 import { Card, EmptyState, PageHeader } from "@/components/ui/misc";
 import { StatusBadge } from "@/modules/sales/documents";
@@ -415,11 +417,11 @@ function Editor() {
             <Card title="Document">
               <div className="grid grid-cols-2 gap-3">
                 <Field label="Date" error={errors.date}>
-                  <input type="date" className={inputClass} value={v.date} onChange={(e) => set("date", e.target.value)} />
+                  <DateInput value={v.date} onValue={(d) => set("date", d)} />
                 </Field>
                 {flow?.hasDueDate ? (
                   <Field label={flow.dueDateLabel} error={errors.dueDate} hint={type === "invoice" && !v.dueDate ? "Calculée selon le fournisseur" : undefined}>
-                    <input type="date" className={inputClass} value={v.dueDate ?? ""} onChange={(e) => set("dueDate", e.target.value || null)} />
+                    <DateInput after={v.date} terms value={v.dueDate} onValue={(d) => set("dueDate", d || null)} clearable />
                   </Field>
                 ) : <div />}
                 <Field label={flow?.supplierRefLabel ?? "Référence"} error={errors.supplierReference}>
@@ -427,7 +429,7 @@ function Editor() {
                 </Field>
                 {type === "invoice" && (
                   <Field label="Date de réception" error={errors.receivedOn} hint={v.receivedOn ? "La TVA est déduite ce mois-là" : "Si elle est arrivée après sa date"}>
-                    <input type="date" className={inputClass} value={v.receivedOn ?? ""} onChange={(e) => set("receivedOn", e.target.value || null)} />
+                    <DateInput value={v.receivedOn} onValue={(d) => set("receivedOn", d || null)} clearable />
                   </Field>
                 )}
                 {flow?.stamped ? (
@@ -522,9 +524,9 @@ function Editor() {
                       </td>
                       <td className="px-1 py-1.5">
                         {ro ? <div className="px-1.5 text-right tnum text-fg-muted">{formatRate(l.taxBp)}{l.fodec ? <span className="ml-1 text-[10px] text-fg-subtle">+F</span> : null}</div> : (
-                          <select className={cn(inputClass, "h-7 px-1.5 text-right")} value={l.taxBp} onChange={(e) => patchLine(l.key, { taxBp: Number(e.target.value) })}>
+                          <Select aria-label="TVA" className="h-7 pl-1 pr-6 text-right" value={l.taxBp} onChange={(e) => patchLine(l.key, { taxBp: Number(e.target.value) })}>
                             {catalog.data.taxRates.map((tr) => <option key={tr.id} value={tr.rateBp}>{formatRate(tr.rateBp)}</option>)}
-                          </select>
+                          </Select>
                         )}
                       </td>
                       <td className="px-2 py-1.5 text-right font-medium tnum">{formatAmount(t?.net)}</td>

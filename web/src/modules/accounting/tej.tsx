@@ -12,6 +12,7 @@ import { DataTable, type Column } from "@/components/data-table";
 import { LoadError, loadFailed } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
 import { Dialog, useConfirm } from "@/components/ui/dialog";
+import { DateInput } from "@/components/ui/date-input";
 import { Field, Input } from "@/components/ui/input";
 import { Badge, Card, EmptyState, PageHeader } from "@/components/ui/misc";
 import { SupplierFiscalDialog } from "./supplier-fiscal";
@@ -213,7 +214,7 @@ function AcceptDialog({ file, onClose }: { file: TejFile; onClose: () => void })
       footer={<><Button variant="ghost" onClick={onClose}>Annuler</Button><Button variant="primary" type="submit" loading={save.isPending} shortcut="mod+enter">Enregistrer</Button></>}
     >
       <div className="grid grid-cols-2 gap-3">
-        <Field label="Date de dépôt" required error={errors.acceptedOn}><Input type="date" autoFocus value={acceptedOn} max={todayISO()} onChange={(e) => setAcceptedOn(e.target.value)} /></Field>
+        <Field label="Date de dépôt" required error={errors.acceptedOn}><DateInput autoFocus value={acceptedOn} max={todayISO()} onValue={(d) => setAcceptedOn(d)} /></Field>
         <Field label="N° de dépôt" error={errors.reference}><Input className="font-mono" value={reference} onChange={(e) => setReference(e.target.value)} /></Field>
       </div>
       <p className="mt-4 text-[12.5px] text-fg-muted">Ces certificats seront considérés comme connus de TEJ. Le prochain fichier du mois ne contiendra que les changements.</p>

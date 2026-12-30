@@ -5,7 +5,7 @@ import { formatDate } from "@/lib/utils";
 import { cn } from "@/lib/utils";
 import { ListPage, useServerList } from "@/components/list-page";
 import { Button } from "@/components/ui/button";
-import { Select } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { MOVEMENT_LABELS, useWarehouses, type MovementKind } from "./api";
 
 interface Movement {
