@@ -1,14 +1,15 @@
-// A year of business for a fictional hardware dealer (`make seed-demo`), ending today.
+// Business of a fictional hardware dealer, ending today: the two years before this one, then this one (`make seed-demo`).
 //
 // Everything goes through the real HTTP API, day by day and as the user who would do it, with the
 // clock set to that day. Numbers, stock, average costs, balances and the activity log are therefore
-// exactly what the application would have produced. The run is deterministic for a given day.
+// exactly what the application would have produced. Sales are drawn at random: the same `seed` on the
+// same day gives the same data.
 import { and, count, eq } from "drizzle-orm";
 import { shiftPeriod, tejOperation } from "@app/shared";
 import { createApp } from "../app";
 import { sessions, users } from "../core/schema";
 import { newToken, sha256 } from "../lib/password";
-import { attributeValues, attributes, brands, categories, priceLists, products, suppliers, taxRates, units, variants } from "../modules/products/schema";
+import { attributeValues, attributes, brands, categories, priceLists, productPrices, products, productSuppliers, suppliers, taxRates, units, variants } from "../modules/products/schema";
 import { seedProductsDemo } from "../modules/products/seed";
 import { supplierTerms } from "../modules/purchases/service";
 import { purchaseDocuments } from "../modules/purchases/schema";
@@ -48,6 +49,21 @@ const plus = (day: string, n: number) => {
   d.setDate(d.getDate() + n);
   return iso(d);
 };
+
+/** Tens of thousands of requests ask the same questions: compiling each query once saves a third of the time. */
+function reuseStatements() {
+  const known = new Map<string, ReturnType<typeof sqlite.prepare>>();
+  const prepare = sqlite.prepare;
+  sqlite.prepare = ((sql: string) => {
+    let statement = known.get(sql);
+    if (!statement) known.set(sql, (statement = prepare.call(sqlite, sql)));
+    else if (statement.reader) statement.raw(false); // drizzle may have asked for arrays
+    return statement;
+  }) as typeof sqlite.prepare;
+  return () => {
+    sqlite.prepare = prepare;
+  };
+}
 
 /* ───────────────────────────── reference data ───────────────────────────── */
 
@@ -130,6 +146,9 @@ const BASKETS: Record<string, [string, number, number][]> = {
   C0009: [["CIM-CPA", 20, 40], ["PEINT-GLY-BLA", 3, 8], ["GILET-HV-ROU-XL", 4, 8], ["TUBE-PVC-100", 5, 10], ["SRV-LIVR", 1, 1]],
   C0010: [["TUBE-PVC-100", 5, 12], ["ROB-15", 6, 15], ["MITIG-LAV", 2, 5], ["CHEV-8", 2, 5]],
 };
+/** Bought during the first year of a story of several years, then stopped. */
+const FORMER = "C0013";
+const FORMER_BASKET: [string, number, number][] = [["MART-500", 2, 5], ["VIS-BOIS-440", 5, 12], ["CHEV-8", 4, 8], ["GANT-CUIR", 4, 8], ["METRE-5M", 3, 8]];
 const COUNTER: [string, number, number][] = [
   ["PERC-GSB13", 1, 1], ["MART-500", 1, 1], ["TOURN-6", 1, 1], ["METRE-5M", 1, 2], ["LED-9W", 2, 8], ["VIS-BOIS-440", 1, 3], ["CHEV-8", 1, 2], ["DISQ-125", 2, 6],
   ["PEINT-ACR-BLA", 1, 2], ["ROUL-180", 1, 2], ["PRISE-MOS-BLA", 1, 5], ["PRISE-MOS-NOI", 1, 3], ["VISS-18V", 1, 1], ["CLOU-70", 1, 4], ["GANT-CUIR", 1, 2], ["MITIG-LAV", 1, 1], ["SAC-GRAVAT", 1, 3],
@@ -140,28 +159,39 @@ const BANKS = ["Banque A", "Banque B", "Banque C"];
 
 export interface DemoSummary { from: string; to: string; counts: Record<string, number> }
 
-/** `months`: how far back the story starts (at least five, for the oldest scenes). */
-export async function runDemo({ months = 11 } = {}): Promise<DemoSummary> {
+export interface DemoOptions {
+  /** How far back the story starts (at least five, for the oldest scenes). */
+  months?: number;
+  /** Whole years before this one, instead of `months`. */
+  years?: number;
+  /** What chance decides: another number, other sales. */
+  seed?: number;
+}
+
+export async function runDemo({ months = 11, years = 0, seed = 20_240_601 }: DemoOptions = {}): Promise<DemoSummary> {
   const today = iso(new RealDate());
   const now = RealDate.now();
   // first day of the month: eleven months back fills the dashboard's twelve months
   const first = new RealDate();
   first.setDate(1);
-  first.setMonth(first.getMonth() - months);
+  if (years) first.setFullYear(first.getFullYear() - years, 0);
+  else first.setMonth(first.getMonth() - months);
   const start = iso(first);
 
   const { log } = console;
   globalThis.Date = StoryDate as DateConstructor;
   console.log = () => {}; // the development server logs every request
+  const forget = reuseStatements();
   // one transaction: the demo is loaded completely or not at all
   sqlite.exec("BEGIN IMMEDIATE");
   try {
-    await play(start, today, now);
+    await play(start, today, now, seed);
     sqlite.exec("COMMIT");
   } catch (e) {
     sqlite.exec("ROLLBACK");
     throw e;
   } finally {
+    forget();
     globalThis.Date = RealDate;
     console.log = log;
   }
@@ -169,7 +199,7 @@ export async function runDemo({ months = 11 } = {}): Promise<DemoSummary> {
   return { from: start, to: today, counts: { produits: n(products), "documents de vente": n(salesDocuments), "documents d'achat": n(purchaseDocuments), règlements: n(payments), "mouvements de stock": n(stockMovements) } };
 }
 
-async function play(start: string, today: string, now: number) {
+async function play(start: string, today: string, now: number, seed: number) {
   let day = start;
   /** Opens at 8:00, then every action takes three minutes; never later than the real time. */
   const openDay = (d: string) => {
@@ -181,7 +211,6 @@ async function play(start: string, today: string, now: number) {
   };
   openDay(start);
 
-  let seed = 20_240_601;
   const random = () => {
     // mulberry32
     seed = (seed + 0x6d2b79f5) | 0;
@@ -195,6 +224,20 @@ async function play(start: string, today: string, now: number) {
   const some = <T>(list: T[], n: number) => {
     const rest = [...list];
     return Array.from({ length: Math.min(n, rest.length) }, () => rest.splice(Math.floor(random() * rest.length), 1)[0]);
+  };
+
+  /* what changes from one year to the next */
+  const yearOf = (d: string) => Number(d.slice(0, 4));
+  const long = yearOf(today) - yearOf(start) > 1;
+  /** Prices of each year, compared with today's: 2 to 6 % more every January. */
+  const levels = new Map([[yearOf(today), 1]]);
+  for (let y = yearOf(today) - 1; y >= yearOf(start); y--) levels.set(y, long ? levels.get(y + 1)! / (1 + between(20, 60) / 1000) : 1);
+  const levelOf = (d: string) => levels.get(yearOf(d))!;
+  /** The same draw for a whole period: a good or a bad month, an article in fashion for a year. */
+  const drawn = new Map<string, number>();
+  const factor = (key: string, min: number, max: number) => {
+    if (!drawn.has(key)) drawn.set(key, min + random() * (max - min));
+    return drawn.get(key)!;
   };
 
   /* people */
@@ -265,6 +308,18 @@ async function play(start: string, today: string, now: number) {
       prices: p.prices.map((t) => ({ priceListId: list(t.list), price: t.price, minQty: (t.minQty ?? 0) * 1000, validFrom: t.promo ? plus(today, -20) : null, validTo: t.promo ? plus(today, 20) : null })),
     });
   }
+  const catalogue = {
+    sale: db.select({ id: productPrices.id, price: productPrices.price }).from(productPrices).all(),
+    cost: db.select({ id: productSuppliers.id, price: productSuppliers.purchasePrice }).from(productSuppliers).all(),
+  };
+  const atLevel = (price: number, level: number) => Math.round((price * level) / 10) * 10;
+  const raisePrices = (level: number) => {
+    for (const p of catalogue.sale) db.update(productPrices).set({ price: atLevel(p.price, level) }).where(eq(productPrices.id, p.id)).run();
+  };
+  if (long) {
+    raisePrices(levelOf(start));
+    for (const p of catalogue.cost) db.update(productSuppliers).set({ purchasePrice: atLevel(p.price, levelOf(start)) }).where(eq(productSuppliers.id, p.id)).run();
+  }
   const old = await call("gerant", "POST", "/products/items", {
     sku: "PERC-OLD", name: "Perceuse 500 W (ancien modèle)", categoryId: ensure(categories, "Outillage électroportatif"), brandId: ensure(brands, "Bosch"), unitId: idOf(units, units.symbol, "pc"), taxRateId: idOf(taxRates, taxRates.rateBp, 1900),
     variants: [{ sku: "PERC-OLD", barcodes: [] }], notes: "Remplacée par PERC-GSB13.",
@@ -284,7 +339,7 @@ async function play(start: string, today: string, now: number) {
   /* customers */
   const customerId = new Map<string, number>([["C0000", (await call<{ items: { id: number }[] }>("gerant", "GET", "/sales/customers?q=C0000")).items[0].id]]);
   for (const { list: l, terms, limit, ...c } of CUSTOMERS) {
-    const r = await call("gerant", "POST", "/sales/customers", { ...c, priceListId: l ? list(l) : null, paymentTermsDays: terms ?? 0, creditLimit: limit ?? null });
+    const r = await call("gerant", "POST", "/sales/customers", { ...c, priceListId: l ? list(l) : null, paymentTermsDays: terms ?? 0, creditLimit: limit ?? null, ...(long && c.code === FORMER && { isActive: true }) });
     customerId.set(c.code, r.id);
   }
   const cust = (code: string) => customerId.get(code)!;
@@ -444,10 +499,11 @@ async function play(start: string, today: string, now: number) {
       done = [...done, draft.id];
     }
     if (!complete && attempt < 4) return at(plus(day, 7), () => deliver(code, orderId, done, attempt + 1));
+    if (!complete) await call("gerant", "POST", `/sales/documents/${orderId}/close`, { reason: "Solde annulé avec le client." });
     if (done.length) at(plus(day, between(1, 3)), () => invoice(code, done));
   };
 
-  const basketOf = (code: string): [string, number][] => some(BASKETS[code], between(2, 5)).map(([sku, min, max]) => [sku, between(min, max)]);
+  const basketOf = (code: string): [string, number][] => some(BASKETS[code] ?? FORMER_BASKET, between(2, 5)).map(([sku, min, max]) => [sku, Math.max(1, Math.round(between(min, max) * factor(`${sku} ${yearOf(day)}`, 0.6, 1.3)))]);
   /** Quote → order → delivery → invoice → payment, over a few weeks. */
   const project = async (code: string) => {
     const lines = basketOf(code).map(([sku, qty]) => saleLine(sku, qty));
@@ -532,7 +588,7 @@ async function play(start: string, today: string, now: number) {
   /** Orders what is running low, one order per supplier. */
   const restock = async () => {
     const bySupplier = new Map<number, ReturnType<typeof buyLine>[]>();
-    const raise = day > plus(start, 180) ? 1.03 : 1; // suppliers raise their prices mid-year
+    const raise = (levelOf(day) / levelOf(start)) * (day > plus(start, 180) ? 1.03 : 1); // suppliers raise their prices in January, and once mid-year
     for (const a of stocked) {
       const projected = free(a.id) + (onOrder.get(a.id) ?? 0);
       if (projected >= threshold(a.sku) * 1.3) continue;
@@ -692,40 +748,58 @@ async function play(start: string, today: string, now: number) {
     }
     const f3 = idOf(suppliers, suppliers.code, "F003")!;
     await buy("gerant", { type: "order", supplierId: f3, internalNotes: "À confirmer par téléphone.", lines: [buyLine(f3, "PEINT-ACR-BLA", 10_000), buyLine(f3, "PEINT-GLY-BLA", 12_000)] });
-    // every month is declared but the last one, left to file; declaring a month closes it
-    const last = shiftPeriod(today.slice(0, 7), -2);
-    for (let period = start.slice(0, 7), first = true; period <= last; period = shiftPeriod(period, 1), first = false) {
-      const url = `/accounting/declarations/${period}`;
-      const draft = await call("compta", "GET", url);
-      const saved = await call("compta", "PUT", url, {
-        updatedAt: draft.updatedAt,
-        inputs: { ...draft.inputs, openingCredit: first ? 0 : null, payrollGross: 7_850_000, salaryTax: 612_000, salaryCss: 31_000, otherLocal: { base: 1_450_000, vat: 275_500 } },
-      });
-      await call("compta", "POST", `${url}/file`, { filedOn: saved.deadline, reference: `Q${period.replace("-", "")}118`, total: saved.declaration.total, vatCredit: saved.declaration.vat.credit });
-    }
   });
   /** Like `on`, from inside a scene that is already playing. */
   function on2(n: number, fn: () => Promise<unknown>) {
     at(ago(n), fn);
   }
 
+  // every month is declared before its deadline but the last one, left to file; declaring a month closes it
+  const declare = async (period: string) => {
+    const url = `/accounting/declarations/${period}`;
+    const draft = await call("compta", "GET", url);
+    const payrollGross = Math.round(7_850 * levelOf(day) * factor(`payroll ${period}`, 0.96, 1.06)) * 1000;
+    const base = between(900, 2_000) * 1000;
+    const saved = await call("compta", "PUT", url, {
+      updatedAt: draft.updatedAt,
+      inputs: {
+        ...draft.inputs, openingCredit: period === start.slice(0, 7) ? 0 : null,
+        payrollGross, salaryTax: Math.round(payrollGross * 0.078), salaryCss: Math.round(payrollGross * 0.004), otherLocal: { base, vat: Math.round(base * 0.19) },
+      },
+    });
+    await call("compta", "POST", `${url}/file`, { filedOn: day, reference: `Q${period.replace("-", "")}118`, total: saved.declaration.total, vatCredit: saved.declaration.vat.credit });
+  };
+  for (let period = start.slice(0, 7); period <= shiftPeriod(today.slice(0, 7), -2); period = shiftPeriod(period, 1)) at(`${shiftPeriod(period, 1)}-${between(12, 19)}`, () => declare(period));
+
   /* ── day after day ── */
   await refillShop();
-  const regulars = Object.keys(BASKETS);
-  // more building work from spring to autumn, and a business that grows over the year
+  /** Regular customers, from the day they first bought. */
+  const regulars = new Map(Object.keys(BASKETS).map((code) => [code, start]));
+  if (long) {
+    for (const code of some([...regulars.keys()], 3)) regulars.set(code, plus(start, between(60, 500)));
+    regulars.set(FORMER, start);
+    at(`${yearOf(start) + 1}-01-02`, async () => regulars.delete(FORMER));
+    at(`${yearOf(start) + 1}-07-01`, async () => {
+      const c = await call("gerant", "GET", `/sales/customers/${cust(FORMER)}`);
+      await call("gerant", "PUT", `/sales/customers/${c.id}`, { ...c, isActive: false });
+    });
+  }
+  // more building work from spring to autumn, and a business that grows over the whole story
   const season = [0.7, 0.8, 1, 1.15, 1.25, 1.2, 1, 0.7, 1.15, 1.25, 1.1, 0.95];
-  const total = 365;
+  const total = Math.max(365, Math.round((new RealDate(today).getTime() - new RealDate(start).getTime()) / 86_400_000));
   let elapsed = 0;
+  let level = levelOf(start);
   for (; day <= today; openDay(plus(day, 1)), elapsed++) {
     const weekday = new RealDate(`${day}T12:00:00`).getDay();
     if (weekday === 0 && day !== today) continue;
-    const pace = season[Number(day.slice(5, 7)) - 1] * (0.75 + (0.5 * elapsed) / total);
+    const pace = season[Number(day.slice(5, 7)) - 1] * (0.75 + (0.5 * elapsed) / total) * factor(day.slice(0, 7), 0.8, 1.25);
+    if (long && levelOf(day) !== level) raisePrices((level = levelOf(day)));
     if (weekday === 1 && day < ago(8)) await restock();
     if (weekday === 2 || day === today) await refillShop();
     for (const fn of agenda.get(day) ?? []) await fn();
     for (const fn of story.get(day) ?? []) await fn();
     if (day === today) break;
-    if (chance(0.55 * pace)) await project(pick(regulars));
+    if (chance(0.55 * pace)) await project(pick([...regulars].filter(([, since]) => since <= day).map(([code]) => code)));
     if (chance(0.75 * pace)) await counterSale();
     if (weekday === 5) await bank();
     if (day.endsWith("-15")) await inventory();

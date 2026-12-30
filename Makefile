@@ -32,8 +32,8 @@ dev-shell: ## Shell in the dev API container
 db-generate: ## Generate a migration after changing a schema (NAME=add_stock)
 	$(DEV) exec api npm -w api run db:generate -- $(if $(NAME),--name $(NAME),)
 
-seed-demo: ## Load a year of demo business into an empty dev database
-	$(DEV) exec api npm -w api run db:seed
+seed-demo: ## Load three years of random demo business into an empty dev database (SEED=1234 to replay one)
+	$(DEV) exec $(if $(SEED),-e DEMO_SEED=$(SEED),) api npm -w api run db:seed
 
 dev-backup: ## Back up the dev database to ./backups/dev
 	$(DEV) exec api npx -w api tsx src/scripts/backup.ts

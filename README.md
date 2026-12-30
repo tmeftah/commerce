@@ -11,7 +11,7 @@ relevés) and accounting (déclaration mensuelle des impôts, journaux, échéan
 
 ```sh
 make dev          # dev stack in Docker: web http://localhost:5173, API on :3000
-make seed-demo    # optional, on an empty database: a year of sample business (about 20 s)
+make seed-demo    # optional, on an empty database: three years of sample business (one to two minutes)
 ```
 
 First login: `admin` / `admin1234` in dev (or `ADMIN_PASSWORD` when `.env` sets it). The first start
@@ -26,9 +26,11 @@ production's `data/commerce.db` and `backups`. Both stacks can run on one machin
 
 ## Demo data
 
-`make seed-demo` plays a year of a fictional hardware dealer, ending today: 32 products, 14 customers,
-6 suppliers, 2 warehouses, and about 800 sales documents, 240 purchase documents and 430 payments.
-It needs an empty database and every module, and is refused in production. All names, tax numbers and
+`make seed-demo` plays a fictional hardware dealer over the two years before this one and this one, ending today:
+32 products, 14 customers, 6 suppliers, 2 warehouses, and about 2,500 sales documents, 850 purchase documents and
+1,550 payments. Sales are drawn at random: every load is different, with good and bad months, articles in fashion for
+a year, customers who arrive or leave, and prices that rise every January. The load prints its number:
+`make seed-demo SEED=1234` plays the same one again on the same day. It needs an empty database and every module, and is refused in production. All names, tax numbers and
 banks are invented.
 
 | Account (password `demo1234`) | Role |
@@ -58,7 +60,8 @@ What to look at (search the customer code with `Ctrl K`):
 | Produits | Colours and sizes, barcodes, quantity prices, a promotion (`VISS-18V`), an archived article |
 | Déclarations | Every month filed but the last one: open it, enter the payroll, read the checks, *Marquer déposée* |
 | Société | A closed period: documents of the months declared can't be cancelled |
-| Journal d'activité | Who did what, on each day of the year |
+| Journal d'activité | Who did what, on each day |
+| C0013 Ancien Client | Bought during the first year, then stopped: archived, with its history |
 
 The story is in `api/src/db/demo.ts`. It calls the real API as each user, with the clock set to the
 day, so it obeys every business rule.
@@ -117,7 +120,7 @@ the host in `./data` (the SQLite DB) and `./backups`. Migrations run automatical
 | Target | |
 |---|---|
 | `dev`, `dev-up`, `dev-down`, `dev-logs`, `dev-shell` | Dev stack (foreground / background / stop / logs / shell) |
-| `seed-demo` | Load a year of demo business into an empty dev DB (see *Demo data*) |
+| `seed-demo SEED=…` | Load three years of random demo business into an empty dev DB (see *Demo data*); `SEED` is optional |
 | `db-generate NAME=…` | Generate a migration after changing a schema |
 | `dev-backup`, `dev-reset` | Back up / delete the dev DB |
 | `prod`, `prod-down`, `prod-logs`, `prod-restart`, `prod-shell` | Production stack |
