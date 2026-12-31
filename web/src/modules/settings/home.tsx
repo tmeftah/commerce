@@ -1,7 +1,6 @@
 import { useRef, useState, type KeyboardEvent } from "react";
 import { Link, useNavigate } from "react-router";
 import { AlertTriangle, ArrowRight, Search, ShieldOff } from "lucide-react";
-import { tejMatricule } from "@app/shared";
 import { Button } from "@/components/ui/button";
 import { EmptyState, PageHeader } from "@/components/ui/misc";
 import { Kbd } from "@/components/ui/kbd";
@@ -93,7 +92,7 @@ function Missing({ entries }: { entries: SettingsEntry[] }) {
   const c = me?.company ?? {};
   const list = [
     ...(!c.matriculeFiscal ? [{ id: "matriculeFiscal", text: hasModule("sales") ? "Le matricule fiscal manque : aucune facture ne peut être validée." : "Le matricule fiscal manque." }]
-      : !tejMatricule(c.matriculeFiscal) ? [{ id: "matriculeFiscal", text: "Le matricule fiscal a une forme inhabituelle : vérifiez-le." }] : []),
+      : []),
     ...(!c.address ? [{ id: "address", text: "L'adresse manque sur vos documents." }] : []),
   ];
   if (!list.length) return null;

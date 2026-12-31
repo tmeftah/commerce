@@ -30,7 +30,7 @@ const texts = (items: SettingItem[]) => function CompanyFields() {
       {({ v, set, errors, changed }) => items.map(({ id }) => {
         const odd = id === "matriculeFiscal" && !!v[id]?.trim() && !tejMatricule(v[id]);
         return (
-          <SettingRow key={id} id={id} hint={odd ? <span className="text-warn">Forme inhabituelle : l'application ne le reconnaît pas. Exemple attendu : 1234567/A/M/000.</span> : HINTS[id]} error={errors[id]} changed={changed(id)}>
+          <SettingRow key={id} id={id} hint={odd ? <span className="text-warn">Forme inhabituelle : vérifiez, sauf si c'est un ancien numéro. Il sera enregistré tel quel. Le fichier TEJ, lui, demande 7 chiffres et une lettre.</span> : HINTS[id]} error={errors[id]} changed={changed(id)}>
             <span className="block w-[min(300px,34vw)]"><Input maxLength={300} value={v[id] ?? ""} invalid={!!errors[id]} onChange={(e) => set(id, e.target.value)} /></span>
           </SettingRow>
         );
