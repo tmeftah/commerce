@@ -38,6 +38,7 @@ export const CHANGELOG: Release[] = [
       { kind: "better", topic: "start", text: "Une liste qui a un **filtre par défaut** s'ouvre directement filtrée, sans charger d'abord toute la liste.", article: "filtrer-une-liste" },
       { kind: "better", topic: "payments", text: "Dans les encaissements et les décaissements, un **remboursement** s'affiche avec le signe moins et se soustrait du total.", article: "listes-colonnes-totaux" },
       { kind: "fixed", topic: "payments", text: "Le nombre de bordereaux affiché tient compte de la recherche." },
+      { kind: "fixed", topic: "sales", text: "Fiche client : un **matricule fiscal** écrit comme 1234567/A/M/000 n'est plus signalé comme mal écrit.", article: "creer-client" },
     ],
   },
   {
