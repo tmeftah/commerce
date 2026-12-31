@@ -100,7 +100,7 @@ export function CustomerDialog({ id, onClose, readOnly, initialName = "", onSave
     success: "Client enregistré",
     onSuccess: (saved) => (onSaved ? onSaved(saved) : onClose()),
   });
-  const mfWarn = v.matriculeFiscal && !MATRICULE_FISCAL_RE.test(v.matriculeFiscal) ? "Format attendu : 1234567/A/M/000" : undefined;
+  const mfWarn = v.matriculeFiscal && !MATRICULE_FISCAL_RE.test(v.matriculeFiscal) ? "Forme inhabituelle : vérifiez, sauf si c'est un ancien numéro. Il sera enregistré tel quel." : undefined;
   const text = (k: keyof typeof empty, label: string, o: { required?: boolean; span?: boolean; mono?: boolean; autoFocus?: boolean; hint?: string } = {}) => (
     <Field label={label} error={errors[k]} hint={o.hint} required={o.required} className={o.span ? "col-span-2" : undefined}>
       <Input autoFocus={o.autoFocus} className={o.mono ? "font-mono" : undefined} value={String(v[k] ?? "")} onChange={(e) => set(k, (o.mono ? e.target.value.toUpperCase() : e.target.value) as never)} invalid={!!errors[k]} />

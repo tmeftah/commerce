@@ -763,6 +763,15 @@ describe("invoice rules", () => {
     await validated("invoice", [line(service)], { customerId: await newCustomer("PERSON", { matriculeFiscal: null, kind: "individual" }) });
   });
 
+  it("takes an old matricule as it is typed", async () => {
+    const old = await newCustomer("OLD-MF", { matriculeFiscal: "12345 X/ANCIEN" });
+    expect((await validated("invoice", [line(service)], { customerId: old })).customer.matriculeFiscal).toBe("12345 X/ANCIEN");
+    const own = (await admin.get("/core/settings/company")).data;
+    expect(ok(await admin.put("/core/settings/company", { ...own, matriculeFiscal: "998/T" })).matriculeFiscal).toBe("998/T");
+    await validated("invoice", [line(service)], { customerId: old });
+    ok(await admin.put("/core/settings/company", own));
+  });
+
   it("makes an avoir from its invoice only, except an old one with the right to", async () => {
     const free = async (reference: string | null) => ok(await sale("credit_note", [line(service)], { reference }));
     const role = ok(await admin.post("/core/roles", { name: "avoirs", permissions: ["sales.*"] }));

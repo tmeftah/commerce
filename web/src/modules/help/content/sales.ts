@@ -144,7 +144,7 @@ export const SALES: Article[] = [
     open: { to: "/customers/new", label: "Nouveau client" },
     blocks: [
       { t: "table", head: ["Champ", "Ce qu'il change"], rows: [
-        ["Type", "Pour une **société**, le matricule fiscal est obligatoire sur les factures. Pour une personne, choisissez Particulier."],
+        ["Type", "Pour une **société**, le matricule fiscal est obligatoire sur les factures. Pour une personne, choisissez Particulier. Un ancien numéro, d'une autre forme que 1234567/A/M/000, est accepté tel quel."],
         ["Liste de prix", "Les prix proposés dans ses documents."],
         ["Remise habituelle", "Appliquée à chaque ligne du catalogue."],
         ["Délai de paiement", "Calcule l'échéance de ses factures."],
