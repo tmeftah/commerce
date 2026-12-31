@@ -1,99 +1,136 @@
-import { useEffect } from "react";
-import { DOCUMENT_LABELS, DOCUMENT_TYPES } from "@app/shared";
-import { api } from "@/lib/api";
-import { useForm, useSave } from "@/lib/form";
-import { useHotkey } from "@/lib/hotkeys";
-import { LoadError, loadFailed } from "@/components/load-error";
-import { Button } from "@/components/ui/button";
-import { AmountInput, Checkbox, Field, Input, IntInput, RateInput, Textarea } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
-import { Card, PageHeader } from "@/components/ui/misc";
-import { useSalesSettings, type ControlMode, type SalesSettings } from "./api";
+import { Link } from "react-router";
+import { DOCUMENT_LABELS, DOCUMENT_TYPES, formatAmount, formatRate } from "@app/shared";
+import { useAuth } from "@/lib/auth";
+import { AmountInput, IntInput, RateInput, Textarea } from "@/components/ui/input";
+import { WithSettings, type SettingsSource } from "../settings/form";
+import { exampleNumber, NumberingSettings } from "../settings/numbering";
+import { MODE_FACT, ModeRow, SettingRow, Switch } from "../settings/ui";
+import type { SettingsSection } from "../types";
+import { useSalesSettings, type SalesSettings } from "./api";
 
-function preview(format: string, prefix: string) {
-  const y = String(new Date().getFullYear());
-  return format.replace("{PREFIX}", prefix).replace("{YYYY}", y).replace("{YY}", y.slice(2)).replace(/\{SEQ(\d)?\}/, (_, n) => "1".padStart(n ? Number(n) : 1, "0"));
-}
+export const SALES_SETTINGS: SettingsSource<SalesSettings> = { path: "/sales/settings" };
+const perm = "sales.settings.manage";
 
-export function SalesSettingsPage() {
-  const q = useSalesSettings();
-  const form = useForm<SalesSettings | null>(null);
-  useEffect(() => {
-    if (q.data) form.reset(q.data);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q.data]);
-  const save = useSave((b: SalesSettings) => api.put("/sales/settings", b), { form, invalidate: [["/sales/settings"]], success: "Paramètres enregistrés" });
-  useHotkey(["mod+s", "mod+enter"], () => form.values && save.mutate(form.values), { inInputs: true });
-  const v = form.values;
-  if (!v) return loadFailed(q) ? <LoadError query={q} /> : null;
-  const set = <K extends keyof SalesSettings>(k: K, x: SalesSettings[K]) => form.setValues((f) => ({ ...f!, [k]: x }));
-
+function Texts() {
   return (
-    <div className="flex h-full flex-col">
-      <PageHeader
-        title="Paramètres des ventes"
-        actions={<Button variant="primary" loading={save.isPending} disabled={!form.dirty} onClick={() => save.mutate(v)} shortcut="mod+s">Enregistrer</Button>}
-      />
-      <div className="min-h-0 flex-1 overflow-auto px-6 py-5">
-        <div className="mx-auto flex max-w-[760px] flex-col gap-4">
-          <Card title="Fiscalité">
-            <div className="grid grid-cols-3 gap-3.5">
-              <Field label="Timbre fiscal (factures)" error={form.errors.stampMillimes}>
-                <AmountInput value={v.stampMillimes} onValue={(n) => set("stampMillimes", n ?? 0)} suffix="DT" />
-              </Field>
-              <Field label="Taux FODEC" error={form.errors.fodecBp}>
-                <RateInput value={v.fodecBp} onValue={(n) => set("fodecBp", n ?? 0)} suffix="%" />
-              </Field>
-              <Field label="Validité des devis" error={form.errors.quoteValidityDays}>
-                <IntInput value={v.quoteValidityDays} onValue={(n) => set("quoteValidityDays", n ?? 0)} suffix="jours" />
-              </Field>
-            </div>
-            <div className="mt-4">
-              <Checkbox
-                checked={v.exactTtc}
-                onChange={(x) => set("exactTtc", x)}
-                label="Garder exacts les prix des listes TTC"
-                hint="100 articles à 10,000 TTC font 1 000,000 et non 999,957 : la TVA est la différence entre le TTC et le HT. Décoché : tout est calculé depuis le prix HT arrondi."
-              />
-            </div>
-          </Card>
-          <Card title="Contrôles à la validation">
-            <div className="grid grid-cols-2 gap-3.5">
-              {([["belowCostMode", "Vente sous le prix de revient", "CMP, sinon prix fournisseur. Dérogation : « Valider une vente sous le prix de revient »."], ["freeMode", "Prix à 0 ou remise de 100 %", "Dérogation : « Valider un article à prix 0 ou remisé à 100 % »."]] as const).map(([k, label, hint]) => (
-                <Field key={k} label={label} hint={hint}>
-                  <Select value={v[k]} onChange={(e) => set(k, e.target.value as ControlMode)}>
-                    <option value="off">Ne rien faire</option>
-                    <option value="warn">Avertir avant de valider</option>
-                    <option value="block">Bloquer</option>
-                  </Select>
-                </Field>
-              ))}
-            </div>
-          </Card>
-          <Card title="Numérotation">
-            <Field label="Format" error={form.errors.numberFormat} hint="Jetons : {PREFIX} {YYYY} {YY} {SEQ} {SEQ4} {SEQ5} {SEQ6} — l'année est obligatoire, le compteur repart à 1 en janvier, sans trou.">
-              <Input className="font-mono" value={v.numberFormat} onChange={(e) => set("numberFormat", e.target.value)} />
-            </Field>
-            <div className="mt-4 grid grid-cols-5 gap-3">
-              {DOCUMENT_TYPES.map((t) => (
-                <Field key={t} label={DOCUMENT_LABELS[t].one} hint={<span className="font-mono">{preview(v.numberFormat, v.prefixes[t] ?? "")}</span>}>
-                  <Input className="font-mono" value={v.prefixes[t] ?? ""} onChange={(e) => set("prefixes", { ...v.prefixes, [t]: e.target.value.toUpperCase() })} />
-                </Field>
-              ))}
-            </div>
-          </Card>
-          <Card title="Impression">
-            <div className="flex flex-col gap-3.5">
-              <Field label="Conditions (imprimées sur les factures)">
-                <Textarea rows={3} value={v.invoiceTerms} onChange={(e) => set("invoiceTerms", e.target.value)} placeholder="ex. Paiement à 30 jours fin de mois. Pénalités de retard…" />
-              </Field>
-              <Field label="Pied de page" hint="Vide = raison sociale, MF et RIB de la société">
-                <Textarea rows={2} value={v.footer} onChange={(e) => set("footer", e.target.value)} />
-              </Field>
-            </div>
-          </Card>
-        </div>
-      </div>
-    </div>
+    <WithSettings source={SALES_SETTINGS}>
+      {({ v, set, changed }) => (
+        <>
+          <SettingRow id="invoice-terms" hint="Imprimées sur les factures : délai de paiement, pénalités, retours…" changed={changed("invoiceTerms")} wide>
+            <Textarea rows={3} maxLength={2000} value={v.invoiceTerms} onChange={(e) => set("invoiceTerms", e.target.value)} placeholder="ex. Paiement à 30 jours fin de mois. Pénalités de retard…" />
+          </SettingRow>
+          <SettingRow id="footer" hint="En bas de tous les documents de vente. Laissé vide, il reprend votre raison sociale, votre matricule fiscal et votre RIB." changed={changed("footer")} wide>
+            <Textarea rows={2} maxLength={2000} value={v.footer} onChange={(e) => set("footer", e.target.value)} />
+          </SettingRow>
+        </>
+      )}
+    </WithSettings>
   );
 }
+
+function Taxes() {
+  const { can } = useAuth();
+  return (
+    <WithSettings source={SALES_SETTINGS}>
+      {({ v, set, errors, changed }) => (
+        <>
+          <SettingRow id="stamp" hint="Ajouté à chaque facture, sauf pour les clients exonérés. Montant habituel : 1,000 DT." error={errors.stampMillimes} changed={changed("stampMillimes")}>
+            <span className="block w-[140px]"><AmountInput value={v.stampMillimes} onValue={(n) => set("stampMillimes", n ?? 0)} suffix="DT" /></span>
+          </SettingRow>
+          <SettingRow id="fodec" hint="Calculé sur le HT, avant la TVA, pour les articles qui y sont soumis. Taux habituel : 1 %." error={errors.fodecBp} changed={changed("fodecBp")}>
+            <span className="block w-[140px]"><RateInput value={v.fodecBp} onValue={(n) => set("fodecBp", n ?? 0)} suffix="%" /></span>
+          </SettingRow>
+          <SettingRow id="exact-ttc" hint="100 articles à 10,000 TTC font 1 000,000 et non 999,957 : la TVA est la différence entre le TTC et le HT. Désactivé : tout est calculé depuis le prix HT arrondi." changed={changed("exactTtc")}>
+            <Switch checked={v.exactTtc} onChange={(x) => set("exactTtc", x)} />
+          </SettingRow>
+          {can("products.catalog.manage") && (
+            <p className="px-4 py-3 text-[12px] text-fg-muted">Les taux de TVA proposés sur les articles se règlent dans le <Link to="/catalog/taxes" className="font-medium text-fg underline underline-offset-2">Catalogue</Link>.</p>
+          )}
+        </>
+      )}
+    </WithSettings>
+  );
+}
+
+function Controls() {
+  return (
+    <WithSettings source={SALES_SETTINGS}>
+      {({ v, set, changed }) => (
+        <>
+          <ModeRow id="below-cost" hint="Le prix de revient est le coût moyen du stock, sinon le prix du fournisseur." mode={v.belowCostMode} onMode={(m) => set("belowCostMode", m)} right="Valider une vente sous le prix de revient" changed={changed("belowCostMode")} />
+          <ModeRow id="free" hint="Un cadeau voulu, ou un prix oublié." mode={v.freeMode} onMode={(m) => set("freeMode", m)} right="Valider un article à prix 0 ou remisé à 100 %" changed={changed("freeMode")} />
+        </>
+      )}
+    </WithSettings>
+  );
+}
+
+function Quotes() {
+  return (
+    <WithSettings source={SALES_SETTINGS}>
+      {({ v, set, errors, changed }) => (
+        <SettingRow id="quote-validity" hint="La date de fin de validité d'un nouveau devis se remplit avec ce délai. Elle reste modifiable sur le devis." error={errors.quoteValidityDays} changed={changed("quoteValidityDays")}>
+          <span className="block w-[140px]"><IntInput value={v.quoteValidityDays} onValue={(n) => set("quoteValidityDays", n ?? 0)} suffix="jours" /></span>
+        </SettingRow>
+      )}
+    </WithSettings>
+  );
+}
+
+const Numbering = () => <NumberingSettings source={SALES_SETTINGS} ids={["sales-format", "sales-prefixes"]} types={DOCUMENT_TYPES.map((t) => ({ key: t, label: DOCUMENT_LABELS[t].one }))} />;
+
+export const salesSections: SettingsSection[] = [
+  {
+    id: "sales-texts", page: "texts", title: "Documents de vente", perm, Component: Texts,
+    items: [
+      { id: "invoice-terms", label: "Conditions des factures", keywords: "conditions paiement pénalités retard mentions impression" },
+      { id: "footer", label: "Pied de page", keywords: "bas de page mentions impression rib" },
+    ],
+    useFacts: () => {
+      const s = useSalesSettings().data;
+      return s && [{ label: "Conditions", value: s.invoiceTerms || "Aucune" }, { label: "Pied de page", value: s.footer || "Automatique" }];
+    },
+  },
+  {
+    id: "sales-taxes", page: "taxes", title: "Sur vos factures", perm, Component: Taxes,
+    items: [
+      { id: "stamp", label: "Timbre fiscal", keywords: "taxe facture 1 dinar" },
+      { id: "fodec", label: "Taux FODEC", keywords: "taxe industrie 1 %" },
+      { id: "exact-ttc", label: "Garder exacts les prix des listes TTC", keywords: "arrondi millime prix ttc total" },
+    ],
+    useFacts: () => {
+      const s = useSalesSettings().data;
+      return s && [{ label: "Timbre", value: `${formatAmount(s.stampMillimes)} DT` }, { label: "FODEC", value: formatRate(s.fodecBp) }];
+    },
+  },
+  {
+    id: "sales-controls", page: "controls", title: "Prix de vente", perm, Component: Controls,
+    items: [
+      { id: "below-cost", label: "Vente sous le prix de revient", keywords: "perte marge coût bloquer avertir contrôle" },
+      { id: "free", label: "Prix à 0 ou remise de 100 %", keywords: "gratuit cadeau offert bloquer avertir contrôle" },
+    ],
+    useFacts: () => {
+      const s = useSalesSettings().data;
+      return s && [{ label: "Vente à perte", value: MODE_FACT[s.belowCostMode] }, { label: "Article gratuit", value: MODE_FACT[s.freeMode] }];
+    },
+  },
+  {
+    id: "sales-quotes", page: "automation", title: "Devis", perm, Component: Quotes, order: 3,
+    items: [{ id: "quote-validity", label: "Validité des devis", keywords: "durée jours expiration date" }],
+    useFacts: () => {
+      const s = useSalesSettings().data;
+      return s && [{ label: "Validité des devis", value: `${s.quoteValidityDays} jours` }];
+    },
+  },
+  {
+    id: "sales-numbering", page: "numbering", title: "Ventes", perm, Component: Numbering,
+    items: [
+      { id: "sales-format", label: "Forme des numéros de vente", keywords: "numérotation format numéro facture devis compteur année" },
+      { id: "sales-prefixes", label: "Préfixes des documents de vente", keywords: "numérotation préfixe facture devis FA DV BL" },
+    ],
+    useFacts: () => {
+      const s = useSalesSettings().data;
+      return s && [{ label: "Facture", value: exampleNumber(s.numberFormat, s.prefixes.invoice) }];
+    },
+  },
+];

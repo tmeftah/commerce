@@ -1,4 +1,4 @@
-import { ClipboardList, FileMinus, FilePlus2, PackageCheck, Receipt, ShoppingCart } from "lucide-react";
+import { ClipboardList, FileMinus, FilePlus2, PackageCheck, Receipt } from "lucide-react";
 import { PURCHASE_LABELS, type PurchaseType } from "@app/shared";
 import { PartyLink } from "@/components/party-link";
 import type { SlotProps } from "../slots";
@@ -7,7 +7,7 @@ import { PURCHASE_SLUGS, purchasePerm } from "./api";
 import { PurchaseEditor } from "./document-editor";
 import { PurchasesPage } from "./documents";
 import { PrintPurchase, purchasePrints } from "./print";
-import { PurchaseSettingsPage } from "./settings";
+import { purchaseSections } from "./settings";
 import { ReplenishButton } from "./slots";
 
 /** "Factures" next to a supplier. */
@@ -29,14 +29,13 @@ export const purchasesModule: WebModule = {
   label: "Achats",
   // short labels in the sidebar's "Achats" section; full names in the command palette
   nav: NAV.map((n) => ({ to: `/purchases/t/${PURCHASE_SLUGS[n.type]}`, label: n.navLabel, paletteLabel: PURCHASE_LABELS[n.type].many, icon: n.icon, shortcut: `g ${n.key}`, perm: purchasePerm(n.type, "view") })),
-  settings: [{ to: "/purchases/settings", label: "Achats", icon: ShoppingCart, perm: "purchases.settings.manage" }],
+  settingsSections: purchaseSections,
   prints: purchasePrints,
   routes: [
     { path: "/purchases/t/:type", element: <PurchasesPage /> },
     { path: "/purchases/new/:type", element: <PurchaseEditor /> },
     { path: "/purchases/:id", element: <PurchaseEditor /> },
     { path: "/purchases/:id/print", element: <PrintPurchase />, bare: true },
-    { path: "/purchases/settings", element: <PurchaseSettingsPage />, perm: "purchases.settings.manage" },
   ],
   commands: NAV.map<CommandDef>((n) => ({
     id: `new-purchase-${n.type}`,

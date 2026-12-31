@@ -22,7 +22,17 @@ export const productsModule: WebModule = {
     { to: "/products", label: "Produits", icon: Box, shortcut: "g p", perm: "products.items.view" },
     { to: "/suppliers", label: "Fournisseurs", icon: Truck, shortcut: "g o", perm: viewSuppliers },
   ],
-  settings: [{ to: "/catalog", label: "Catalogue", icon: Settings2, perm: "products.catalog.manage" }],
+  settings: [{
+    to: "/catalog", label: "Catalogue", icon: Settings2, perm: "products.catalog.manage", group: "lists", hint: "Catégories, marques, unités, attributs, taux de TVA et listes de prix proposés sur les articles.",
+    items: [
+      { id: "categories", label: "Catégories", keywords: "famille article", to: "/catalog/categories" },
+      { id: "brands", label: "Marques", to: "/catalog/brands" },
+      { id: "units", label: "Unités", keywords: "kg mètre pièce sac", to: "/catalog/units" },
+      { id: "attributes", label: "Attributs", keywords: "couleur taille variante", to: "/catalog/attributes" },
+      { id: "taxes", label: "Taux de TVA", keywords: "19 13 7 taxe", to: "/catalog/taxes" },
+      { id: "price-lists", label: "Listes de prix", keywords: "tarif gros détail ttc", to: "/catalog/price-lists" },
+    ],
+  }],
   routes: [
     { path: "/products", element: <ProductsPage />, perm: "products.items.view" },
     { path: "/products/new", element: <ProductEditor />, perm: "products.items.create" },

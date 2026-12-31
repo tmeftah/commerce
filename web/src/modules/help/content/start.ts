@@ -210,10 +210,10 @@ export const START: Article[] = [
     summary: "La société d'abord, puis les utilisateurs, les articles, les clients et le stock de départ.",
     keywords: "installation démarrage configuration paramétrage première fois initial",
     right: "core.settings.manage",
-    open: { to: "/admin/company", label: "Ouvrir la fiche société" },
+    open: { to: "/settings/company", label: "Ouvrir la fiche société" },
     blocks: [
       { t: "steps", items: [
-        "Remplissez la [fiche de votre société](fiche-societe). Sans matricule fiscal, aucune facture ne peut être validée.",
+        "Remplissez la [fiche de votre société](fiche-societe). Sans matricule fiscal, aucune facture ne peut être validée. La {{Configuration guidée}} des [paramètres](regler-l-application) enchaîne avec les taxes, les contrôles et les numéros.",
         "Créez un [compte par personne](creer-utilisateur), avec le rôle qui correspond à son travail.",
         "Vérifiez les taux de TVA, les unités et les [listes de prix](listes-de-prix).",
         "[Importez vos articles](importer-articles) depuis Excel, ou créez-les un par un.",

@@ -3,12 +3,13 @@ import type { ModuleMenuEntry, WebModule } from "../types";
 import { MovementsPage } from "./movements";
 import { OperationEditor } from "./operation-editor";
 import { OperationsPage } from "./operations";
-import { StockSettingsPage } from "./settings";
+import { stockSections } from "./settings";
 import { ProductStockCard, PurchaseDocumentStock, SalesDocumentStock } from "./slots";
 import { StockPage } from "./levels";
+import { useWarehouses } from "./api";
+import { WarehousesPage } from "./warehouses";
 
 const viewOps = ["stock.movements.view", "stock.adjustments.manage", "stock.counts.manage", "stock.operations.validate"];
-const settingsPerm = ["stock.warehouses.manage", "stock.settings.manage"];
 
 export const stockModule: WebModule = {
   id: "stock",
@@ -18,15 +19,22 @@ export const stockModule: WebModule = {
     { to: "/stock/movements", label: "Mouvements", icon: ArrowLeftRight, shortcut: "g m", perm: "stock.movements.view" },
     { to: "/stock/operations", label: "Opérations", icon: ClipboardList, shortcut: "g i", perm: viewOps },
   ],
-  settings: [{ to: "/stock/settings", label: "Stock", icon: Warehouse, perm: settingsPerm }],
+  settings: [{
+    to: "/stock/warehouses", label: "Dépôts", icon: Warehouse, perm: "stock.warehouses.manage", group: "lists", hint: "Les endroits où vous gardez du stock.",
+    items: [{ id: "default-warehouse", label: "Dépôt par défaut", keywords: "magasin entrepôt", to: "/stock/warehouses" }],
+    useFacts: () => {
+      const list = useWarehouses().data;
+      return list && [{ label: `${list.length} actif${list.length > 1 ? "s" : ""}`, value: list.map((w) => w.name).join(", ") }];
+    },
+  }],
+  settingsSections: stockSections,
   routes: [
     { path: "/stock", element: <StockPage />, perm: "stock.levels.view" },
     { path: "/stock/movements", element: <MovementsPage />, perm: "stock.movements.view" },
     { path: "/stock/operations", element: <OperationsPage />, perm: viewOps },
     { path: "/stock/operations/new/:type", element: <OperationEditor />, perm: ["stock.adjustments.manage", "stock.counts.manage"] },
     { path: "/stock/operations/:id", element: <OperationEditor />, perm: viewOps },
-    { path: "/stock/settings", element: <StockSettingsPage />, perm: settingsPerm },
-    { path: "/stock/settings/:tab", element: <StockSettingsPage />, perm: settingsPerm },
+    { path: "/stock/warehouses", element: <WarehousesPage />, perm: "stock.warehouses.manage" },
   ],
   commands: [
     { id: "new-adjustment", label: "Nouvel ajustement de stock", group: "Créer", icon: SlidersHorizontal, perm: "stock.adjustments.manage", to: "/stock/operations/new/adjustment", keywords: "correction casse perte stock initial" },

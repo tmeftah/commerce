@@ -3,6 +3,7 @@ import { useAuth } from "@/lib/auth";
 import { BACK_KEYS, FORWARD_KEYS } from "@/lib/history";
 import { useHotkey } from "@/lib/hotkeys";
 import { activeModules } from "@/modules/registry";
+import { SETTINGS_KEYS, useSettingsMenu } from "@/modules/settings/menu";
 import { Dialog } from "./ui/dialog";
 import { Kbd } from "./ui/kbd";
 
@@ -50,8 +51,11 @@ export function ShortcutsHelp() {
   useHotkey(["shift+?", "?"], () => setOpen(true));
   const mods = activeModules(me);
   const allowed = (x: { shortcut?: string; perm?: string | string[] }) => !!x.shortcut && (!x.perm || can(x.perm));
-  const nav = mods.flatMap((m) => [...m.nav, ...(m.settings ?? [])]).filter(allowed);
-  const create = mods.flatMap((m) => m.commands ?? []).filter(allowed);
+  const commands = mods.flatMap((m) => m.commands ?? []).filter(allowed);
+  const goTo = commands.filter((c) => c.shortcut!.startsWith("g "));
+  const create = commands.filter((c) => !goTo.includes(c));
+  const nav: [string, string][] = [...mods.flatMap((m) => [...m.nav, ...(m.settings ?? [])]).filter(allowed).map((n): [string, string] => [n.shortcut!, n.paletteLabel ?? n.label]), ...goTo.map((c): [string, string] => [c.shortcut!, c.label])];
+  if (useSettingsMenu().length) nav.push([SETTINGS_KEYS, "Paramètres"]);
 
   const Section = ({ title, rows }: { title: string; rows: [string, string][] }) => (
     <div>
@@ -71,7 +75,7 @@ export function ShortcutsHelp() {
     <Dialog open={open} onOpenChange={setOpen} title="Raccourcis clavier" className="w-[min(1040px,calc(100vw-32px))]">
       <div className="grid gap-6 md:grid-cols-3">
         <Section title="Général" rows={GENERAL} />
-        <Section title="Aller à (g puis…)" rows={nav.map((n) => [n.shortcut!, n.paletteLabel ?? n.label])} />
+        <Section title="Aller à (g puis…)" rows={nav} />
         <div className="flex flex-col gap-6">
           <Section title="Créer (c puis…)" rows={create.map((c) => [c.shortcut!, c.label])} />
           <Section title="Documents" rows={DOCUMENT} />

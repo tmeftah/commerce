@@ -68,17 +68,20 @@ export const TOURS: Tour[] = [
   {
     id: "societe", title: "Vos premiers réglages", right: "core.settings.manage",
     steps: [
-      { say: "Commencez par la fiche de votre société.", target: { nav: "/admin/company" }, until: /^\/admin\/company/ },
+      { say: "Tous les réglages sont ici.", target: { nav: "/settings" }, until: /^\/settings/ },
+      { say: "Commencez par la fiche de votre société.", target: { nav: "/settings/company" }, until: /^\/settings\/company/ },
       { say: "Sans matricule fiscal, aucune facture ne peut être validée.", target: { field: "Matricule fiscal" } },
       { say: "Enregistrez.", target: { button: "Enregistrer" } },
-      { say: "Vérifiez ensuite le timbre, la numérotation et les conditions imprimées.", target: { nav: "/sales/settings" }, until: /^\/sales\/settings/ },
-      { say: "Et enfin les dépôts, et ce qui se passe quand le stock manque.", target: { nav: "/stock/settings" }, until: /^\/stock\/settings/ },
+      { say: "Vérifiez ensuite le timbre et les retenues.", target: { nav: "/settings/taxes" }, until: /^\/settings\/taxes/ },
+      { say: "Ce qui se passe quand le stock manque ou qu'une vente est à perte.", target: { nav: "/settings/controls" }, until: /^\/settings\/controls/ },
+      { say: "Et enfin la forme de vos numéros.", target: { nav: "/settings/numbering" }, until: /^\/settings\/numbering/ },
     ],
   },
   {
     id: "modele", title: "Votre premier modèle d'impression", right: "printing.templates.manage",
     steps: [
-      { say: "Ouvrez les modèles d'impression.", target: { nav: "/printing" }, until: /^\/printing/ },
+      { say: "Ouvrez les paramètres.", target: { nav: "/settings" }, until: /^\/(settings|printing)/ },
+      { say: "Puis les modèles d'impression.", target: { nav: "/printing" }, until: /^\/printing/ },
       { say: "Choisissez un document à gauche, puis un point de départ ici. La page s'affiche en grand : cliquez alors sur « Créer un modèle ».", target: { css: "[data-print-starts]" }, until: /^\/printing\/.+/ },
       { say: "Voici la feuille. Cliquez sur une cellule et tapez : comme dans Excel.", target: { css: "[data-print-grid]" } },
       { say: "Les informations de vos documents sont ici, par groupe. Un clic sur l'une d'elles la met dans la cellule choisie.", target: { button: "Champs" } },

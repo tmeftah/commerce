@@ -129,7 +129,7 @@ the host in `./data` (the SQLite DB) and `./backups`. Migrations run automatical
 | `reset-password LOGIN=… PASS=…` | Reset a user's password |
 | `install`, `test`, `typecheck`, `build`, `clean` | Local tooling |
 
-Admins can also download a backup from *Paramètres → Société*.
+Admins can also download a backup from *Paramètres → Clôture et sauvegarde*.
 
 ## Architecture
 
@@ -163,7 +163,7 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
   permission gets a warning and can confirm.
 - **Check before validation.** `GET /api/sales|purchases/documents/:id/check` runs the validation and
   rolls it back. The confirmation dialog lists what it found.
-- **Dates.** Posting dates can't be in the future. *Paramètres → Société → Clôture de période*
+- **Dates.** Posting dates can't be in the future. *Paramètres → Clôture et sauvegarde*
   closes everything up to a date: no document, payment or stock movement of that period can be
   validated or cancelled.
 - **Date fields and lists of choices.** `DateInput` and `Select` (`web/src/components/ui/`), never `<input type="date">` or
@@ -201,6 +201,21 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
 - **New client from a document.** When the search finds nobody, « Créer le client » opens the card
   with the name filled in and the next free code; saving selects it and the document keeps its
   lines. Suppliers work the same way on purchases. It needs the permission to manage them.
+
+### Settings
+
+`web/src/modules/settings/`. Grouped by what the user wants to settle (controls, numbers, taxes…), not by module.
+
+- **Shared pages** are listed in `pages.ts`; those with a `question` are the steps of the guided setup, in that order. Modules bring
+  their sections with `WebModule.settingsSections`: a page shows the ones the user may change, and is gone when there are none.
+  Screens of their own (users, warehouses, catalogue) stay in `WebModule.settings`.
+- **`items`** names each setting once: `SettingRow` takes its label there, the search and `Ctrl K` find it by its label and
+  `keywords`, and `/settings/taxes#stamp` leads to it.
+- **One form per page** (`SettingsForm`), whatever the modules. It keeps only what was changed and puts it over the record read
+  just before saving, so that two pages of the same module don't undo each other. Pages with several modules save one after the other: a
+  refusal leaves the rest to be saved.
+- **`useFacts`** gives the present state of a section to the overview.
+- **The menu** of the settings takes the place of the main one while they are open.
 
 ### Print templates
 
@@ -405,7 +420,7 @@ Rules:
   (`computeDocument` in `shared/src/sales.ts`). It follows devis → BL → facture → avoir.
   - The TVA can differ by a few millimes from base × rate.
   - A price typed by hand, another TVA rate or an exempt customer puts the line back to HT prices.
-  - *Paramètres → Ventes* can turn it off for new lines. Validated documents never change.
+  - *Paramètres → Taxes et retenues* can turn it off for new lines. Validated documents never change.
 - **Choosing another price list, or typing the price of a free-text line, needs no special right.**
 - **Changing the quantity applies the quantity breaks** of the list. A price typed by hand is kept.
 - **Changing the customer applies their terms** to the catalogue lines already entered: their price
@@ -426,7 +441,7 @@ Rules:
 - **Sales documents move stock when validated:**
   - a delivery note (BL) takes the goods out
   - an invoice takes them out only for what nothing upstream already took out (counter sale),
-    and only if *Paramètres → Stock* allows it
+    and only if *Paramètres → Contrôles* allows it
   - a credit note (avoir) brings them back, unless "Retour en stock" is unticked; made from an
     invoice, it never brings back more than what had left
   - each unit of a line leaves the stock once, whichever of BL or invoice comes first, across the
@@ -445,12 +460,12 @@ Rules:
     includes them (BL typed in after the goods left). A *full* count also sets every uncounted
     article of the warehouse to zero, except what came in since the count started.
 - Negative stock is blocked by default: validations that would go below zero are refused, except for
-  `stock.negative.override`. *Paramètres → Stock* can change this to a warning or allow it.
+  `stock.negative.override`. *Paramètres → Contrôles* can change this to a warning or allow it.
 - Reorder thresholds per article and warehouse, with a "Sous le seuil" view.
 - **Purchase documents move stock when validated** (with the Purchases module):
   - a receipt (bon de réception) brings the goods in
   - a supplier invoice brings in only what no receipt of its chain brought in, if
-    *Paramètres → Stock* allows it
+    *Paramètres → Contrôles* allows it
   - receipts and supplier invoices follow the same rules as BL and invoices (once per unit, cancellation)
   - a supplier credit note sends goods back, unless "Retour de marchandise" is unticked, never more
     than what came in
@@ -487,7 +502,7 @@ The screens use plain names (`ABC_GROUPS`), the letter is only a mark. Articles 
   date is required, and the goods the invoice brings in are recorded on that day.
 - **Supplier prices.** A validated receipt or invoice writes its price and discount back to the
   article's supplier record, and adds the supplier to the article if it wasn't one yet.
-  *Paramètres → Achats* can turn this off.
+  *Paramètres → Automatismes* can turn this off.
   Cancelling the document puts the previous price back, unless a later one replaced it.
 - **Supplier invoices:**
   - need the supplier's invoice number before validation; the same number can't be used twice for
@@ -525,7 +540,7 @@ The screens use plain names (`ABC_GROUPS`), the letter is only a mark. Articles 
 - **Retenue à la source.** On supplier payments from the threshold (1 000 DT TTC by default) the
   form proposes the first configured rate. The settled amount is net paid + retenue, and the
   payment prints the *certificat de retenue*. A retenue made by a customer is recorded with its
-  certificate number. Rates are editable in *Paramètres → Règlements*.
+  certificate number. Rates are editable in *Paramètres → Taxes et retenues*.
   - *Inclure le timbre fiscal dans la base* (same page, on by default): when off, the timbre of each
     invoice is taken out of the base, once per invoice, and out of the threshold
   - on a customer payment the base can be corrected to match the customer's certificate
@@ -542,7 +557,7 @@ The screens use plain names (`ABC_GROUPS`), the letter is only a mark. Articles 
   - overdue amounts by age (1–30, 31–60, 61–90, > 90 days)
   - *relevé de compte* with opening balance, running balance and print
 - **Credit limit.** The customer's limit (customer form) is compared with their exposure (balance +
-  effects not cashed + goods delivered but not invoiced + the document). *Paramètres → Règlements* chooses: nothing, a warning in the
+  effects not cashed + goods delivered but not invoiced + the document). *Paramètres → Contrôles* chooses: nothing, a warning in the
   sales document, or blocking validation of orders, deliveries and invoices
   (`payments.credit.override` lets someone through).
 - **In other screens** (without importing sales or purchases code): payment state next to invoice
@@ -654,7 +669,7 @@ support is only copied, nothing is sent.
 2. Register it in `api/src/modules/registry.ts` and export its schema from
    `api/src/db/schema.ts`. Then run `make db-generate NAME=<id>_init`.
 3. **Web.** Create `web/src/modules/<id>/index.tsx` exporting a `WebModule` with the
-   same id: nav items (with `g` shortcuts: a letter opens one screen only, a test checks it), routes, ⌘K commands and settings entries.
+   same id: nav items (with `g` shortcuts: a letter opens one screen only, a test checks it), routes, ⌘K commands and settings (see *Settings*).
    Register it in `web/src/modules/registry.ts`.
 4. **Handbook.** Add its topic to `TOPICS` and its articles in `web/src/modules/help/` (see above).
 
@@ -692,6 +707,7 @@ Press `?` in the app for the full list.
 | `F1` | Help of the current screen |
 | `Ctrl/⌘ K` | Command palette and global search |
 | `Alt ← →` (`⌘ ← →` on a Mac) | Previous / next page visited, also with the arrows at the top of the menu |
+| `g` then `,` | Open the settings |
 | `g` then `h p o c u` | Go to dashboard, products, suppliers, clients, users |
 | `g` then `d k l f v` | Go to devis, commandes, livraisons, factures, avoirs |
 | `g` then `s m i` | Go to stock, movements, stock operations |

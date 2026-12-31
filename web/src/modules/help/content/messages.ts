@@ -411,7 +411,7 @@ export const MESSAGES: MessageHelp[] = [
     title: "Aucun dépôt actif",
     match: /aucun dépôt actif|dépôt est désactivé|dépôt par défaut doit rester|autre dépôt que/i,
     why: "Le stock a toujours besoin d'un dépôt actif par défaut, et un transfert de deux dépôts différents.",
-    fix: ["Vérifiez les dépôts dans Paramètres → Stock."],
+    fix: ["Vérifiez les dépôts dans Paramètres → Dépôts."],
     article: "depots",
   },
   {

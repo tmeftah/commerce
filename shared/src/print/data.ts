@@ -13,6 +13,10 @@ export function companyFields(c: Company): Record<string, RawValue> {
   };
 }
 
+/** Bottom of the documents when the user wrote none. */
+export const defaultFooter = (c: Company) =>
+  [c.legalName || c.name, c.matriculeFiscal && `MF ${c.matriculeFiscal}`, c.bank && c.rib && `${c.bank} — RIB ${c.rib}`].filter(Boolean).join(" · ");
+
 /**
  * The counter in the number of a document: "FA26-00042" → "00042". Nothing for a draft, which has none.
  * The format of the settings says where it is; a document numbered with another one is read without its year.
@@ -129,7 +133,7 @@ function commercial(d: CommercialDocument, company: Company, s: Settings, totalL
     "Document.Notes": d.notes, "Document.CreePar": d.createdByName, "Document.ValidePar": d.validatedByName,
     "Totaux.BrutHT": d.gross, "Totaux.Remise": d.discount, "Totaux.HT": d.net, "Totaux.FODEC": d.fodec, "Totaux.TauxFODEC": s.fodecBp, "Totaux.TVA": d.tax, "Totaux.Timbre": d.stamp, "Totaux.TTC": d.total,
     "Totaux.TTCLibelle": totalLabel, "Totaux.Lignes": d.lines.length, "Textes.Conditions": s.conditions,
-    "Textes.PiedDePage": s.footer || [company.legalName || company.name, company.matriculeFiscal && `MF ${company.matriculeFiscal}`, company.bank && company.rib && `${company.bank} — RIB ${company.rib}`].filter(Boolean).join(" · "),
+    "Textes.PiedDePage": s.footer || defaultFooter(company),
   };
   // one per line, each number in one piece
   const rates = (one: (g: TaxGroup) => string) => d.taxGroups.map((g) => one(g).replace(/ /g, "\u00a0")).join("\n");
