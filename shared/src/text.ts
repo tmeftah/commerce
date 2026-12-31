@@ -8,5 +8,5 @@ export function normalizeSearch(s: string | null | undefined): string {
     .trim();
 }
 
-/** Tunisian matricule fiscal, e.g. 1234567/A/M/000 or 1234567AAM000 */
-export const MATRICULE_FISCAL_RE = /^\d{7}\s*\/?\s*[A-Z]\s*\/?\s*[ABDNP]\s*\/?\s*[MCPNE]\s*\/?\s*\d{3}$/i;
+/** Tunisian matricule fiscal: 7 digits, key, TVA code (often left out), category, establishment. E.g. 1234567/A/M/000 or 1234567AAM000 */
+export const MATRICULE_FISCAL_RE = /^\d{7}\s*\/?\s*[A-Z]\s*\/?\s*(?:[ABDNP]\s*\/?\s*)?[MCPNE]\s*\/?\s*\d{3}$/i;
