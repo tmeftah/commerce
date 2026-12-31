@@ -5,11 +5,12 @@ import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useSave } from "@/lib/form";
 import { useHotkey } from "@/lib/hotkeys";
+import { useMayOpen } from "@/lib/may-open";
 import { cn, formatDate, todayISO } from "@/lib/utils";
 import { LoadError, loadFailed } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
 import { Badge, Card, Dot, PageHeader } from "@/components/ui/misc";
-import { capital, DOSSIER, useDossier, useMayOpen } from "./api";
+import { capital, DOSSIER, useDossier } from "./api";
 
 const SPANS = { month: { label: "Mois", months: 1 }, quarter: { label: "Trimestre", months: 3 }, year: { label: "Année", months: 12 } };
 type Span = keyof typeof SPANS;

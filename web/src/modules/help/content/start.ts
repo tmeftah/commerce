@@ -9,7 +9,7 @@ export const START: Article[] = [
     keywords: "débuter commencer découvrir utiliser navigation menu recherche accueil palette",
     routes: ["/"],
     blocks: [
-      { t: "p", x: "Le menu de gauche regroupe les écrans par métier : **Ventes**, **Achats**, **Règlements**, **Comptabilité**, **Catalogue**, **Stock**. Vous n'y voyez que ce que votre rôle permet. L'écran où vous êtes y est mis en évidence, même quand un document ou un règlement est ouvert." },
+      { t: "p", x: "Le menu de gauche regroupe les écrans par métier : **Ventes**, **Achats**, **Règlements**, **Comptabilité**, **Impôts**, **Catalogue**, **Stock**. Vous n'y voyez que ce que votre rôle permet. L'écran où vous êtes y est mis en évidence, même quand un document ou un règlement est ouvert." },
       { t: "h", x: "Trois gestes à retenir" },
       { t: "steps", items: [
         "[[mod+k]] ouvre la recherche : tapez un client, un article, un numéro de document ou une action, puis [[enter]].",

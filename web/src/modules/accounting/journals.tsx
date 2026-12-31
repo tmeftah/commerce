@@ -4,12 +4,13 @@ import { ChevronLeft, ChevronRight, Download } from "lucide-react";
 import { amountToInput, formatAmount, formatRate, periodLabel, rateToInput, shiftPeriod } from "@app/shared";
 import { download, toCsv } from "@/lib/csv";
 import { useHotkey } from "@/lib/hotkeys";
+import { useMayOpen } from "@/lib/may-open";
 import { formatDate, todayISO } from "@/lib/utils";
 import { DataTable, type Column } from "@/components/data-table";
 import { LoadError, loadFailed } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
 import { Badge, EmptyState, PageHeader, Tabs } from "@/components/ui/misc";
-import { capital, useJournal, useMayOpen, type JournalKind, type JournalRow, type WithholdingRow } from "./api";
+import { capital, useJournal, type JournalKind, type JournalRow, type WithholdingRow } from "./api";
 
 const KINDS: { value: JournalKind; label: string }[] = [
   { value: "sales", label: "Ventes" },
@@ -116,7 +117,7 @@ function Journal<T extends { id: number }>({ q, rows, cols, extra, name, empty, 
   };
   return (
     <div className="flex h-full flex-col">
-      <PageHeader title="Journaux" subtitle="Le détail des montants déclarés, avoirs en négatif" actions={<>{months}<Button icon={<Download size={14} />} disabled={!rows.length} onClick={exportCsv}>Exporter</Button></>}>
+      <PageHeader title="Journaux fiscaux" subtitle="Le détail des montants déclarés, avoirs en négatif" actions={<>{months}<Button icon={<Download size={14} />} disabled={!rows.length} onClick={exportCsv}>Exporter</Button></>}>
         {tabs}
       </PageHeader>
       <div className="min-h-0 flex-1 overflow-auto">

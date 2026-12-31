@@ -18,6 +18,8 @@ export interface Obligation {
   filers?: Filer[];
   /** Page of the application that helps. */
   url?: string;
+  /** Module that brings it: without it, the obligation is prepared elsewhere. */
+  needs?: string;
   next: (today: string, filer: Filer) => string;
 }
 
@@ -57,10 +59,10 @@ export const OBLIGATIONS: Obligation[] = [
   {
     id: "is", title: "Impôt sur les sociétés et liasse fiscale", to: "DGI et TEJ", frequency: "Annuelle", rule: "25 mars (exercice clos le 31 décembre)", filers: COMPANIES,
     content: "Résultat fiscal, IS (20 % en général) ou minimum de 0,2 % du chiffre d'affaires, contribution sociale de solidarité, états financiers.",
-    coverage: "none", coverageNote: "Demande une comptabilité générale", next: yearly("03-25"),
+    coverage: "partial", coverageNote: "Bilan, résultat et estimation de l'impôt en comptabilité ; tableaux fiscaux et notes à faire ailleurs", url: "/ledger/statements", needs: "ledger", next: yearly("03-25"),
   },
   {
-    id: "irpp", title: "Impôt sur le revenu du commerçant", to: "DGI", frequency: "Annuelle", rule: "25 avril", filers: ["individual"], content: "Bénéfice de l'activité et autres revenus, contribution sociale de solidarité.", coverage: "none", coverageNote: "Demande une comptabilité générale", next: yearly("04-25"),
+    id: "irpp", title: "Impôt sur le revenu du commerçant", to: "DGI", frequency: "Annuelle", rule: "25 avril", filers: ["individual"], content: "Bénéfice de l'activité et autres revenus, contribution sociale de solidarité.", coverage: "partial", coverageNote: "Bilan, résultat et estimation de l'impôt en comptabilité ; tableaux fiscaux et notes à faire ailleurs", url: "/ledger/statements", needs: "ledger", next: yearly("04-25"),
   },
   {
     id: "employer", title: "Déclaration de l'employeur", to: "Plateforme TEJ", frequency: "Annuelle", rule: "30 avril",
@@ -76,7 +78,7 @@ export const OBLIGATIONS: Obligation[] = [
     content: "30 % de l'impôt de l'année précédente, moins les retenues subies.", coverage: "partial", coverageNote: "Retenues subies connues", url: "/accounting/journals?kind=suffered", next: yearly("06-25", "09-25", "12-25"),
   },
   {
-    id: "rne", title: "Dépôt des états financiers", to: "RNE", frequency: "Annuelle", rule: "31 juillet", filers: COMPANIES, content: "États financiers approuvés par l'assemblée.", coverage: "none", coverageNote: "Demande une comptabilité générale", toConfirm: true, next: yearly("07-31"),
+    id: "rne", title: "Dépôt des états financiers", to: "RNE", frequency: "Annuelle", rule: "31 juillet", filers: COMPANIES, content: "États financiers approuvés par l'assemblée.", coverage: "partial", coverageNote: "Bilan, résultat et estimation de l'impôt en comptabilité ; tableaux fiscaux et notes à faire ailleurs", url: "/ledger/statements", needs: "ledger", toConfirm: true, next: yearly("07-31"),
   },
 ];
 

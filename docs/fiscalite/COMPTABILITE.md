@@ -1,0 +1,67 @@
+# Comptabilité : règles suivies et points à confirmer
+
+Pour l'expert-comptable de l'entreprise et pour qui modifie l'application. Rédigé le 31/12/2026.
+
+**Le choix des comptes et des lignes des états est le nôtre, d'après la norme NC 01. Aucun expert-comptable ne l'a encore validé.**
+
+## À confirmer par l'expert-comptable
+
+1. La ligne du bilan et de l'état de résultat donnée à chaque compte (`shared/src/ledger/statements.ts`).
+2. Les comptes du timbre : 4371 pour le timbre facturé (subdivision courante, absente de NC 01), 6654 pour le timbre payé.
+3. Le FODEC payé aux fournisseurs, compté dans le coût d'achat.
+4. Le prorata d'amortissement de la première année : en jours sur 365.
+5. Les taux de CNSS proposés : 9,68 % pour le salarié ; 17,07 % plus 0,4 % d'accident du travail pour l'employeur. Le taux d'accident dépend de l'activité (0,4 % à 4 %).
+6. La contribution sociale de solidarité des sociétés pour 2026 : 1 %, 200 DT au moins.
+7. La valeur du stock : quantités de fin d'année au coût moyen **d'aujourd'hui**, à remplacer par l'inventaire.
+8. L'import du fichier CSV dans un vrai Ciel Compta. Nous ne l'avons pas essayé. Le format XIMPORT de Ciel ne décrit que 2 décimales : vérifiez les millimes.
+
+## Obligation de dépôt du programme
+
+L'article 62 du code de l'IRPP et de l'IS demande à l'entreprise qui tient sa comptabilité sur ordinateur de déposer un exemplaire du programme au bureau de contrôle des impôts. Voyez avec l'expert-comptable comment le faire avant d'utiliser ces livres comme comptabilité officielle.
+
+La loi 96-112 demande aussi un journal général et un livre d'inventaire cotés et paraphés, et la conservation pendant dix ans.
+
+## Écritures automatiques
+
+| Événement | Débit | Crédit |
+|---|---|---|
+| Facture de vente | 411 | 707 ou 705, 43671 TVA, 43678 FODEC, 4371 timbre |
+| Facture d'achat | 607, 604, 6068 ou le compte choisi, 43666 TVA, 6654 timbre | 401 |
+| Achat d'immobilisation | 2x, 43662 TVA | 401 |
+| Encaissement en espèces ou virement | 541 ou 532x, 4341 retenue subie | 411 |
+| Chèque reçu, puis encaissé | 5312, puis 532x | 411, puis 5312 |
+| Traite reçue, puis encaissée | 413, puis 532x | 411, puis 413 |
+| Règlement d'un fournisseur | 401 | 532x ou 541, 432 retenue faite |
+| Traite ou chèque postdaté émis, puis débité | 401, puis 403 | 403, puis 532x |
+| Déclaration déposée | 43671, 6651 TCL, 6611 TFP, 6612 FOPROLOS | 43666, 43651 TVA à payer, 437 |
+
+Un avoir fait l'écriture contraire. Chaque compte se change dans Paramètres → Automatismes.
+
+Une facture fournisseur reçue en retard est inscrite au mois de sa réception, comme dans la déclaration.
+
+## Validation et corrections
+
+- Les écritures d'un mois validé reçoivent un numéro par journal et par année, et ne changent plus (NC 01, § 61).
+- Si leur document change ensuite, l'application inscrit une écriture inverse et la nouvelle écriture au premier jour ouvert. Le libellé porte la date réelle.
+- Seul un administrateur rouvre un mois, avec un motif gardé dans le journal d'activité.
+
+## Fin d'exercice
+
+- **Stock** : la variation passe par 37 et 6037.
+- **Amortissements** : linéaires, aux taux du décret 2008-492 (5, 10, 15, 20 et 33,33 %). En dessous de 500 DT hors taxes, l'achat peut passer en charge.
+- **Impôt** : estimation à 20 % du bénéfice comptable, 0,2 % du chiffre d'affaires TTC au moins et 500 DT au moins, plus la contribution sociale. Les retenues subies (4341) puis les acomptes (4342) en sont déduits ; le reste va en 4343. Les réintégrations fiscales ne sont pas calculées.
+- **À nouveaux** : les soldes des classes 1 à 5 sont repris au 1er janvier, clients et fournisseurs un par un ; le résultat va en 131 ou 135.
+
+## Non fait
+
+Tableau des flux de trésorerie, notes aux états financiers, liasse fiscale, bulletins de paie, devises.
+
+## Sources
+
+- NC 01, norme comptable générale : http://www.procomptable.com/normes/NC01.pdf
+- Décret 2008-492, taux d'amortissement : https://www.jurisitetunisie.com/tunisie/codes/cirppis/08-0492.htm
+- Loi 96-112, système comptable des entreprises : https://www.cmf.tn/sites/default/files/pdfs/reglementation/textes-reference/loi_96-112_301296_fr.pdf
+- Loi de finances 2025, taux de l'IS : https://www.jurisitetunisie.com/tunisie/codes/lf2025/loifinances2025-37_fr.html
+- Contribution sociale de solidarité, note commune 1/2026 : https://jibaya.tn/ar/docs/note-commune-n01-2026/
+- Bien de faible valeur : https://taxsummaries.pwc.com/tunisia/corporate/deductions
+- Import dans Ciel : https://fr-kb.sage.com/portal/app/portlets/results/viewsolution.jsp?solutionid=211010160107108

@@ -1,14 +1,15 @@
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { formatAmount, periodLabel } from "@app/shared";
+import { formatAmount, periodLabel, type DeclarationStatus } from "@app/shared";
 import { formatDate, todayISO } from "@/lib/utils";
 import { DataTable } from "@/components/data-table";
 import { LoadError, loadFailed } from "@/components/load-error";
 import { Select } from "@/components/ui/select";
 import { Badge, PageHeader } from "@/components/ui/misc";
-import { capital, DECLARATIONS, useYear, type MonthState } from "./api";
+import { Slot } from "../slots";
+import { capital, DECLARATIONS, useYear, type MonthRow } from "./api";
 
-const STATES: Record<MonthState, { label: string; tone: "ok" | "danger" | "warn" | "neutral" }> = {
+const STATES: Record<DeclarationStatus, { label: string; tone: "ok" | "danger" | "warn" | "neutral" }> = {
   filed: { label: "Déposée", tone: "ok" },
   running: { label: "En cours", tone: "neutral" },
   due: { label: "À déposer", tone: "warn" },
@@ -47,7 +48,7 @@ export function DeclarationsPage() {
           onOpen={(r) => navigate(`${DECLARATIONS}/${r.period}`)}
           empty={loadFailed(q) ? <LoadError query={q} /> : undefined}
           columns={[
-            { key: "period", header: "Mois", cell: (r) => <span className="font-medium">{capital(periodLabel(r.period))}</span> },
+            { key: "period", header: "Mois", cell: (r) => <span className="whitespace-nowrap font-medium">{capital(periodLabel(r.period))}</span> },
             { key: "state", header: "État", width: "130px", cell: (r) => <Badge tone={STATES[r.state].tone}>{STATES[r.state].label}</Badge> },
             { key: "deadline", header: "À déposer avant le", width: "150px", cell: (r) => <span className="tnum text-fg-muted">{formatDate(r.deadline)}</span> },
             { key: "filed", header: "Déposée le", width: "120px", cell: (r) => <span className="tnum text-fg-muted">{r.filedOn ? formatDate(r.filedOn) : "—"}</span> },
@@ -56,6 +57,8 @@ export function DeclarationsPage() {
             // no total: the credit of a month is carried into the next one
             { key: "credit", header: "Crédit de TVA", width: "130px", align: "right", cell: (r) => <span className="text-fg-muted">{r.vatCredit ? formatAmount(r.vatCredit) : "—"}</span> },
             { key: "total", header: "Total à payer", width: "140px", align: "right", sum: (r) => r.total, cell: (r) => <span className="font-medium">{formatAmount(r.total)}</span> },
+            // only when the accounts are kept here
+            ...(q.data?.items.some((r) => r.books) ? [{ key: "payment", header: "Paiement", width: "200px", cell: (r: MonthRow) => (r.books ? <Slot name="declaration.payment" period={r.period} books={r.books} compact /> : <span className="text-fg-subtle">—</span>) }] : []),
           ]}
         />
       </div>

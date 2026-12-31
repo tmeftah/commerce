@@ -14,9 +14,9 @@
 | Ventes et achats en suspension de TVA | DGI | 28 jours après chaque trimestre ✅ | Ventes repérées, fichier à faire |
 | Salaires | CNSS | Le 15 du mois qui suit le trimestre 🟡 | Non géré |
 | Acomptes provisionnels (3 × 30 %) | DGI | 28 juin, 28 septembre, 28 décembre ✅ | Retenues subies connues |
-| Impôt sur les sociétés, liasse fiscale, CSS | DGI, TEJ | 25 mars ✅ | Demande une comptabilité générale |
+| Impôt sur les sociétés, liasse fiscale, CSS | DGI, TEJ | 25 mars ✅ | Bilan, résultat et estimation dans *Comptabilité* ; liasse à faire ailleurs |
 | Déclaration de l'employeur | TEJ | 30 avril ✅ | Retenues connues, annexes à faire |
-| États financiers | RNE | 31 juillet 🟡 | Demande une comptabilité générale |
+| États financiers | RNE | 31 juillet 🟡 | Bilan et résultat dans *Comptabilité* ; notes et flux de trésorerie à faire ailleurs |
 
 Une date qui tombe un week-end ou un jour férié passe au jour ouvrable suivant (calendrier de la DGI) ✅.
 
@@ -57,7 +57,7 @@ Il est dû par les fabricants et à l'importation. **Un simple revendeur ne le f
 
 ## Le dossier pour l'expert-comptable
 
-*Comptabilité → Dossier fiscal* réunit dans un fichier Excel tout ce que l'application sait d'un mois, d'un trimestre ou d'une année. Votre expert-comptable s'en sert pour préparer ou contrôler les déclarations.
+*Impôts → Dossier fiscal* réunit dans un fichier Excel tout ce que l'application sait d'un mois, d'un trimestre ou d'une année. Votre expert-comptable s'en sert pour préparer ou contrôler les déclarations.
 
 - **Synthèse** : les déclarations des mois, côte à côte. Un mois non déposé y est marqué « Provisoire ».
 - **Points à vérifier** : les mêmes contrôles que dans la déclaration, avec les documents concernés.
@@ -84,7 +84,7 @@ Il est dû par les fabricants et à l'importation. **Un simple revendeur ne le f
 
 ### Le fichier TEJ
 
-*Comptabilité → Certificats TEJ* prépare un fichier XML par mois, avec un certificat par règlement.
+*Impôts → Certificats TEJ* prépare un fichier XML par mois, avec un certificat par règlement.
 
 1. **Complétez les fiches des fournisseurs** : TEJ exige le matricule fiscal (ou la CIN et la date de naissance), l'adresse, l'e-mail et le téléphone ✅. Un certificat incomplet reste hors du fichier.
 2. **Précisez la retenue habituelle** du fournisseur : elle fixe le taux et la nature déclarée (achat, honoraires, loyer…).

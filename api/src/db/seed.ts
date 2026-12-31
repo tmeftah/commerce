@@ -10,7 +10,7 @@ const DEFAULT_ROLES: { name: string; description: string; permissions: string[] 
   {
     name: "Gérant",
     description: "Accès complet aux modules métier (hors administration des utilisateurs).",
-    permissions: ["products.*", "sales.*", "stock.*", "purchases.*", "payments.*", "accounting.*", "printing.*", "core.radar.view", "core.radar.manage", "core.settings.manage", "core.audit.view"],
+    permissions: ["products.*", "sales.*", "stock.*", "purchases.*", "payments.*", "ledger.*", "accounting.*", "printing.*", "core.radar.view", "core.radar.manage", "core.settings.manage", "core.audit.view"],
   },
   {
     name: "Commercial",
@@ -34,7 +34,7 @@ const DEFAULT_ROLES: { name: string; description: string; permissions: string[] 
     name: "Comptable",
     description: "Encaissements, règlements fournisseurs, portefeuille d'effets, soldes et relevés. Consultation des factures.",
     permissions: [
-      "payments.*", "accounting.*", "sales.customers.view", "sales.invoice.view", "sales.credit_note.view", "purchases.invoice.view", "purchases.credit_note.view", "core.radar.view", "core.audit.view",
+      "payments.*", "ledger.*", "accounting.*", "sales.customers.view", "sales.invoice.view", "sales.credit_note.view", "purchases.invoice.view", "purchases.credit_note.view", "core.radar.view", "core.audit.view",
     ],
   },
 ];

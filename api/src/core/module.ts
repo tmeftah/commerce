@@ -240,8 +240,12 @@ const rolesRoutes = new Hono<AppEnv>()
   .put("/:id", requirePerm(P.roles), async (c) => {
     const id = idParam(c);
     const input = await body(c, roleInput);
-    const perms = cleanPerms(input.permissions);
-    assertMayGrant(c.get("user"), perms, roleWithPerms(id).permissions);
+    const before = roleWithPerms(id).permissions;
+    const granted = cleanPerms(input.permissions);
+    assertMayGrant(c.get("user"), granted, before);
+    // rights of a module that is off are not on the screen: they wait for it to come back
+    const modules = new Set(enabledModules().map((m) => m.id));
+    const perms = [...new Set([...granted, ...before.filter((p) => p.includes(".") && !modules.has(p.split(".")[0]))])];
     unique(() => db.transaction((tx) => {
       const r = tx.update(roles).set({ name: input.name, description: input.description }).where(eq(roles.id, id)).run();
       if (!r.changes) throw notFound();

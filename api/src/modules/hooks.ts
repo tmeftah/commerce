@@ -1,7 +1,7 @@
 // Cross-module extension points. A module emits a hook; any enabled module may handle it,
 // so modules never import each other's internals (e.g. sales doesn't know about stock).
 import type { SQL } from "drizzle-orm";
-import type { DocumentType, PayTag, PurchaseType, RadarPart, RadarRange, RadarSettings } from "@app/shared";
+import type { DeclarationInBooks, DeclarationMonth, DocumentType, PayTag, PurchaseType, RadarPart, RadarRange, RadarSettings, TypedInBooks } from "@app/shared";
 import type { Tx } from "../db/client";
 import type { Issue } from "./issues";
 import { enabledModules } from "./state";
@@ -71,6 +71,15 @@ export interface HookMap {
   "products.costs": (tx: Tx, variantIds: number[]) => Map<number, number>;
   /** How many documents / operations use any of these variants (they can then only be archived). */
   "products.usage": (tx: Tx, variantIds: number[]) => number;
+  /**
+   * Taxes and books don't know each other: each shows what the other says, and does without it when it is off.
+   * What was typed in the accounts for this month and belongs in its declaration. Null: no accounts kept for it.
+   */
+  "declaration.typedInBooks": (tx: Tx, period: string) => TypedInBooks | null;
+  /** Filed declarations among these months: what is owed, and whether the payment is in the accounts. */
+  "declaration.inBooks": (tx: Tx, periods: string[]) => Map<string, DeclarationInBooks>;
+  /** Where the declarations of these months stand. Empty when `user` may not see them. */
+  "declaration.months": (tx: Tx, periods: string[], user: AuthUser) => DeclarationMonth[];
   /**
    * What the module reports on the dashboard. It must keep to what `user` may see: the dashboard does
    * not open anything else. Report a check that finds nothing too, as "ok". `range` is for the figures

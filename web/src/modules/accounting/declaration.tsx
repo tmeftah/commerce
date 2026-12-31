@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { ArrowLeft, ChevronLeft, ChevronRight, Info, Lock, Plus, Printer, TriangleAlert, X } from "lucide-react";
-import { computeDeclaration, formatAmount, periodLabel, shiftPeriod, type BaseAndVat, type DeclarationInputs } from "@app/shared";
+import { ArrowLeft, Check, ChevronLeft, ChevronRight, Info, Lock, Plus, Printer, TriangleAlert, X } from "lucide-react";
+import { computeDeclaration, formatAmount, periodLabel, shiftPeriod, type BaseAndVat, type DeclarationInputs, type TypedInBooks } from "@app/shared";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useForm, useSave } from "@/lib/form";
 import { useBack } from "@/lib/history";
 import { useHotkey } from "@/lib/hotkeys";
+import { useMayOpen } from "@/lib/may-open";
 import { cn, formatDate, todayISO } from "@/lib/utils";
 import { LoadError, loadFailed } from "@/components/load-error";
 import { Button, Spinner } from "@/components/ui/button";
@@ -14,7 +15,8 @@ import { Dialog, useConfirm } from "@/components/ui/dialog";
 import { DateInput } from "@/components/ui/date-input";
 import { AmountInput, Field, Input, Textarea } from "@/components/ui/input";
 import { Badge, Card, DescList, EmptyState, PageHeader } from "@/components/ui/misc";
-import { capital, DECLARATIONS, useDeclaration, useMayOpen, type DeclarationView, type TaxCheck } from "./api";
+import { capital, DECLARATIONS, useDeclaration, type DeclarationView, type TaxCheck } from "./api";
+import { Slot } from "../slots";
 import { DeclarationSheet, Information } from "./sheet";
 
 const isPeriod = (p: string) => /^20\d{2}-(0[1-9]|1[0-2])$/.test(p);
@@ -149,9 +151,10 @@ function Editor({ period }: { period: string }) {
                 { label: "Pénalité estimée", value: <span className="tnum text-danger">{formatAmount(d.penalty)}</span>, hidden: !d.penalty },
               ]} />
               {d.penalty > 0 && <p className="mt-2 text-[11.5px] text-fg-subtle">1,25 % par mois de retard, plus 3 % après 60 jours. En sus du total ; l'administration fixe le montant.</p>}
+              {d.books && <Slot name="declaration.payment" period={period} books={d.books} />}
             </Card>
             {!filed && <Checks checks={d.checks} />}
-            <Inputs v={v} previousCredit={d.previousCredit} editable={editable} errors={form.errors} set={set} />
+            <Inputs v={v} previousCredit={d.previousCredit} typed={filed ? null : d.typedInBooks} editable={editable} errors={form.errors} set={set} />
           </div>
         </div>
       </div>
@@ -197,7 +200,7 @@ function Drift({ d }: { d: DeclarationView }) {
 
 type SetInput = <K extends keyof DeclarationInputs>(k: K, x: DeclarationInputs[K]) => void;
 
-function Inputs({ v, previousCredit, editable, errors, set }: { v: DeclarationInputs; previousCredit: number; editable: boolean; errors: Record<string, string>; set: SetInput }) {
+function Inputs({ v, previousCredit, typed, editable, errors, set }: { v: DeclarationInputs; previousCredit: number; typed: TypedInBooks | null; editable: boolean; errors: Record<string, string>; set: SetInput }) {
   const amount = (k: "exports" | "vatWithheld" | "vatDeductionOther" | "vatRepayOther" | "payrollGross" | "salaryTax" | "salaryCss", label: string, hint?: string) => (
     <Field label={label} hint={hint} error={errors[`inputs.${k}`]}><AmountInput value={v[k]} onValue={(n) => set(k, n ?? 0)} /></Field>
   );
@@ -219,6 +222,11 @@ function Inputs({ v, previousCredit, editable, errors, set }: { v: DeclarationIn
           {amount("salaryTax", "Impôt retenu (IRPP)")}
           {amount("salaryCss", "CSS retenue")}
         </div>
+        {typed && typed.salaries.gross > 0 && (
+          <FromBooks text={`${formatAmount(typed.salaries.gross)} de salaires bruts`} editable={editable}
+            state={typed.salaries.gross === v.payrollGross && typed.salaries.tax === v.salaryTax && typed.salaries.css === v.salaryCss ? "same" : "differs"}
+            take={() => { set("payrollGross", typed.salaries.gross); set("salaryTax", typed.salaries.tax); set("salaryCss", typed.salaries.css); }} />
+        )}
       </Card>
       <Card title="TVA sur les achats hors application">
         <div className="flex flex-col gap-2">
@@ -229,6 +237,14 @@ function Inputs({ v, previousCredit, editable, errors, set }: { v: DeclarationIn
           {pair("equipmentImport", "Équipements importés")}
           {pair("realEstate", "Immeubles")}
         </div>
+        {typed && typed.expenses.vat > 0 && (
+          <FromBooks text={`${formatAmount(typed.expenses.vat)} de TVA sur des dépenses`} editable={editable} state={compare(typed.expenses.vat, v.otherLocal.vat + v.otherImport.vat)}
+            take={() => set("otherLocal", rest(typed.expenses, v.otherImport))} />
+        )}
+        {typed && typed.assets.vat > 0 && (
+          <FromBooks text={`${formatAmount(typed.assets.vat)} de TVA sur des immobilisations`} editable={editable} state={compare(typed.assets.vat, v.equipmentLocal.vat + v.equipmentImport.vat + v.realEstate.vat)}
+            take={() => set("equipmentLocal", rest(typed.assets, v.equipmentImport, v.realEstate))} />
+        )}
         <p className="mt-3 text-[11.5px] text-fg-subtle">Loyer, téléphone, douane… Pas les factures déjà saisies dans Achats : elles sont comptées.</p>
       </Card>
       <Card title="Autres éléments">
@@ -248,6 +264,24 @@ function Inputs({ v, previousCredit, editable, errors, set }: { v: DeclarationIn
         </div>
       </Card>
     </fieldset>
+  );
+}
+
+type Compared = "same" | "differs" | "more";
+/** More in the declaration than in the accounts is no mistake: not everything has to be typed there. */
+const compare = (books: number, declared: number): Compared => (books === declared ? "same" : declared > books ? "more" : "differs");
+/** What is left for the usual row, once the others typed by hand are counted. */
+const rest = (books: BaseAndVat, ...others: BaseAndVat[]): BaseAndVat => ({
+  base: Math.max(0, books.base - others.reduce((n, x) => n + x.base, 0)), vat: Math.max(0, books.vat - others.reduce((n, x) => n + x.vat, 0)),
+});
+
+/** What the accounts already have for these fields: one click takes it over, nothing to look up on another screen. */
+function FromBooks({ text, state, editable, take }: { text: string; state: Compared; editable: boolean; take: () => void }) {
+  return (
+    <div className="mt-3 flex items-center justify-between gap-3 rounded-md bg-subtle px-3 py-2 text-[12px]">
+      <span className="min-w-0 text-fg-muted">En comptabilité : <span className="tnum text-fg">{text}</span></span>
+      {state === "same" ? <span className="flex shrink-0 items-center gap-1 text-ok"><Check size={13} />Repris</span> : state === "differs" && editable && <Button size="sm" onClick={take}>Reprendre</Button>}
+    </div>
   );
 }
 

@@ -102,7 +102,7 @@ export function HelpPanel() {
             <h2 className="text-[16px] font-semibold leading-snug tracking-[-0.02em]">{a.title}</h2>
             <p className="mb-4 mt-1 text-[13px] leading-relaxed text-fg-muted"><RichText onArticle={openArticle}>{a.summary}</RichText></p>
             <Blocks narrow blocks={a.blocks} onArticle={openArticle} />
-            {!!a.related?.length && <Links title="Voir aussi" ids={a.related} onPick={openArticle} />}
+            {!!a.related?.length && <Links title="Voir aussi" ids={a.related.filter((id) => { const x = article(id); return !!x && inScope(x); })} onPick={openArticle} />}
           </article>
         ) : m ? (
           <article>

@@ -1,0 +1,108 @@
+import { chartLabel, computeStatements, shiftDate, type AccountBalance, type JournalCode, type Statements } from "@app/shared";
+import { raw } from "../../db/raw";
+import { db, type Tx } from "../../db/client";
+import { ledgerSettings } from "./settings";
+import { accountLabels } from "./accounts";
+
+/**
+ * Every report reads the entries themselves. The opening balance of a year comes from its opening entry
+ * (journal AN) when the year before is closed; until then, from the entries before it, the result of the
+ * unclosed years being shown on the account of the result.
+ */
+export interface TrialRow extends AccountBalance {
+  partyKind: "customer" | "supplier" | null;
+  partyId: number | null;
+  partyName: string | null;
+  /** Signed, debit above zero. */
+  opening: number;
+  debit: number;
+  credit: number;
+  closing: number;
+}
+
+const yearStart = (date: string) => `${date.slice(0, 4)}-01-01`;
+
+/** First day to add up from: the latest opening entry made by a closing, on or before the start of the year. */
+function baseDate(start: string): string | null {
+  return raw().get<{ d: string | null }>("select max(date) as d from ledger_entries where source_key like 'carry:%' and date <= ?", start)?.d ?? null;
+}
+
+interface Sum { account: string; partyKind: "customer" | "supplier" | null; partyId: number | null; debit: number; credit: number }
+const sums = (from: string | null, to: string, more = "", byParty = true) => raw().all<Sum>(
+  `select l.account, ${byParty ? "l.party_kind" : "null"} as partyKind, ${byParty ? "l.party_id" : "null"} as partyId, sum(l.debit) as debit, sum(l.credit) as credit
+   from ledger_lines l join ledger_entries e on e.id = l.entry_id where e.date between ? and ? ${more} group by 1, 2, 3`, from ?? "0000", to);
+
+const parties = () => {
+  const names = new Map<string, string>();
+  for (const k of ["customer", "supplier"] as const) for (const p of raw().all<{ id: number; name: string }>(`select id, name from ${k}s`)) names.set(`${k}:${p.id}`, p.name);
+  return names;
+};
+
+/** Balance générale between two days of one year. `byParty`: customers and suppliers one by one (balance auxiliaire). */
+export function trialBalance(from: string, to: string, byParty = false, tx: Tx = db): TrialRow[] {
+  const s = ledgerSettings(tx);
+  const start = yearStart(from);
+  const base = baseDate(start);
+  const rows = new Map<string, TrialRow>();
+  const labels = accountLabels(tx);
+  const names = byParty ? parties() : new Map<string, string>();
+  const row = (account: string, partyKind: TrialRow["partyKind"], partyId: number | null) => {
+    const k = `${account}|${partyKind ?? ""}|${partyId ?? ""}`;
+    return rows.get(k) ?? rows.set(k, { account, label: labels.get(account) ?? chartLabel(account), partyKind, partyId, partyName: partyId ? names.get(`${partyKind}:${partyId}`) ?? null : null, opening: 0, debit: 0, credit: 0, closing: 0 }).get(k)!;
+  };
+  // before the year: the balance sheet accounts go on, the others are the result of those years
+  let result = 0;
+  if (base !== start) {
+    for (const x of sums(base, shiftDate(start, -1), "", byParty)) {
+      const n = x.debit - x.credit;
+      if (/^[67]/.test(x.account)) result += n;
+      else row(x.account, x.partyKind, x.partyId).opening += n;
+    }
+    if (result) row(result < 0 ? s.accounts.resultProfit : s.accounts.resultLoss, null, null).opening += result;
+  }
+  // opening entries, and what happened in the year before `from`
+  const opening = "and e.journal = 'AN'";
+  for (const x of sums(start, to, opening, byParty)) row(x.account, x.partyKind, x.partyId).opening += x.debit - x.credit;
+  if (from > start) for (const x of sums(start, shiftDate(from, -1), "and e.journal <> 'AN'", byParty)) row(x.account, x.partyKind, x.partyId).opening += x.debit - x.credit;
+  for (const x of sums(from, to, "and e.journal <> 'AN'", byParty)) {
+    const r = row(x.account, x.partyKind, x.partyId);
+    r.debit += x.debit;
+    r.credit += x.credit;
+  }
+  const out = [...rows.values()];
+  for (const r of out) r.closing = r.opening + r.debit - r.credit;
+  return out.filter((r) => r.opening || r.debit || r.credit).sort((a, b) => a.account.localeCompare(b.account) || (a.partyName ?? "").localeCompare(b.partyName ?? ""));
+}
+
+export interface LedgerLine {
+  id: number; entryId: number; date: string; journal: JournalCode; number: string | null; piece: string | null; label: string; url: string | null; partyName: string | null;
+  debit: number; credit: number; letter: string | null; balance: number; counterpart: string | null;
+}
+
+/** Grand livre of one account, or of one customer or supplier on it. */
+export function accountLedger(account: string, from: string, to: string, party?: { kind: "customer" | "supplier"; id: number } | null, tx: Tx = db) {
+  const opening = trialBalance(from, to, !!party, tx).find((r) => r.account === account && (!party || (r.partyKind === party.kind && r.partyId === party.id)))?.opening ?? 0;
+  const names = parties();
+  const rows = raw().all<Omit<LedgerLine, "balance" | "partyName"> & { partyKind: string | null; partyId: number | null }>(
+    `select l.id, e.id as entryId, e.date, e.journal, e.number, e.piece, coalesce(e.label, '') as label, e.url, l.debit, l.credit, l.letter, l.party_kind as partyKind, l.party_id as partyId,
+       (select group_concat(distinct x.account) from ledger_lines x where x.entry_id = e.id and x.account <> l.account) as counterpart
+     from ledger_lines l join ledger_entries e on e.id = l.entry_id
+     where l.account = ? and e.date between ? and ? and e.journal <> 'AN' ${party ? "and l.party_kind = ? and l.party_id = ?" : ""} order by e.date, e.id, l.position`,
+    account, from, to, ...(party ? [party.kind, party.id] : []));
+  let balance = opening;
+  const lines: LedgerLine[] = rows.map(({ partyKind, partyId, ...r }) => ({ ...r, partyName: partyId ? names.get(`${partyKind}:${partyId}`) ?? null : null, balance: (balance += r.debit - r.credit) }));
+  return { opening, lines, closing: balance };
+}
+
+/** Bilan and état de résultat at a day, beside the same ones a year before when the accounts go that far. */
+export function statements(to: string, tx: Tx = db): Statements & { previousYear: string | null } {
+  const at = (day: string) => trialBalance(`${day.slice(0, 4)}-01-01`, day, true, tx);
+  const before = `${Number(to.slice(0, 4)) - 1}-12-31`;
+  const s = ledgerSettings(tx);
+  const known = !!s.startedOn && before >= s.startedOn;
+  return { ...computeStatements(at(to), known ? at(before) : null), previousYear: known ? before.slice(0, 4) : null };
+}
+
+/** Balance of accounts starting with a prefix, at a day of its year. */
+export const balanceOf = (prefix: string, to: string, tx: Tx = db) =>
+  trialBalance(`${to.slice(0, 4)}-01-01`, to, false, tx).filter((r) => r.account.startsWith(prefix)).reduce((n, r) => n + r.closing, 0);

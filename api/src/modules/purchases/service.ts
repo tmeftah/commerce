@@ -44,6 +44,12 @@ function supplierSnapshot(supplierId: number, tx: Tx): SupplierSnapshot {
   return { code: s.code, name: s.name, matriculeFiscal: s.matriculeFiscal, address: s.address, city: s.city, phone: s.phone, email: s.email };
 }
 
+/**
+ * Day that decides the month of a purchase. An invoice is needed to deduct its TVA (art. 9-I-2 of the code):
+ * one that came late counts from the day it arrived.
+ */
+export const DEDUCTED_ON = "coalesce(d.received_on, d.date)";
+
 /* ───────────────────────────── supplier prices ───────────────────────────── */
 
 /** The supplier's terms for an article: variant-specific record first, then the product-wide one. */

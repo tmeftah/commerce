@@ -298,3 +298,31 @@ export function latePenalty(tax: number, deadline: string, paidOn: string): numb
 export const MONTH_NAMES = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
 /** "2026-12" → "décembre 2026" */
 export const periodLabel = (period: string) => `${MONTH_NAMES[Number(period.slice(5)) - 1]} ${period.slice(0, 4)}`;
+
+/* ───────────────────────────── taxes and books ───────────────────────────── */
+
+/** What was typed in the accounts for a month and belongs in its declaration too: no document of the application has it. */
+export interface TypedInBooks {
+  expenses: BaseAndVat;
+  assets: BaseAndVat;
+  salaries: { gross: number; tax: number; css: number };
+  /** Where these entries are listed. */
+  url: string;
+}
+/** A filed declaration as the accounts see it: what is owed, and its payment. */
+export interface DeclarationInBooks {
+  amount: number;
+  payment: { date: string; amount: number; account: string } | null;
+}
+export type DeclarationStatus = "filed" | "running" | "late" | "due";
+/** A month and its declaration, for the screens that follow several of them. */
+export interface DeclarationMonth {
+  period: string;
+  deadline: string;
+  state: DeclarationStatus;
+  vatDue: number;
+  vatCredit: number;
+  total: number;
+  filedOn: string | null;
+  reference: string | null;
+}
