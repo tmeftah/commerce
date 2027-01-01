@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { askTerms, nextReminder, normalizeAsk, parseQuestion, SAME_WORDS } from "./ask";
+import { askTerms, followUp, nextReminder, normalizeAsk, parseQuestion, SAME_WORDS } from "./ask";
 
 const ask = (s: string) => parseQuestion(s, "2027-01-15");
 
@@ -53,4 +53,18 @@ it("puts the next reminder on the same day", () => {
   expect(nextReminder("2026-11-15", "quarterly")).toBe("2027-02-15");
   expect(nextReminder("2026-03-05", "yearly")).toBe("2027-03-05");
   expect(nextReminder("2026-03-05", "none")).toBeNull();
+});
+
+describe("a question that goes on with the one before", () => {
+  const then = (before: string, text: string) => followUp(before, text, "2027-01-15");
+  it.each([
+    ["facture STEG 240 DT", "et avec 500 DT ?", "facture STEG avec 500 DT"],
+    ["facture STEG de 1 240,500 DT", "500 dt", "facture STEG 500 dt"],
+    ["ventes de décembre", "et en novembre ?", "ventes en novembre"],
+    ["ventes du mois dernier", "et l'année dernière ?", "ventes l'année dernière"],
+    ["retenue de 3 % sur un loyer", "et à 10 % ?", "retenue sur un loyer à 10 %"],
+    ["facture STEG", "et si c'était 90 dinars", "facture STEG 90 dinars"],
+  ])("« %s », then « %s »", (a, b, whole) => expect(then(a, b)).toBe(whole));
+  it.each(["facture de téléphone 80 dt", "et les fournisseurs ?", "FA26-00012", "chèque impayé", "bonjour"])("« %s » stands on its own", (b) => expect(then("ventes de décembre", b)).toBeNull());
+  it("needs a question before", () => expect(then("", "500 dt")).toBeNull());
 });

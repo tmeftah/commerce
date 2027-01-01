@@ -1,35 +1,31 @@
 import type { ReactNode } from "react";
-import { useLocation, useNavigate } from "react-router";
-import { PageHeader, Tabs } from "@/components/ui/misc";
+import { Link, useLocation, useNavigate } from "react-router";
+import { Megaphone, MessageCirclePlus, StickyNote } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { PageHeader } from "@/components/ui/misc";
 import { useHotkey } from "@/lib/hotkeys";
-import { APP_VERSION } from "./content/changelog";
+import { cn } from "@/lib/utils";
 import { useHelpState } from "./state";
 
-type Tab = "" | "cas" | "memoire" | "exemples" | "messages" | "nouveautes";
-
-/** Frame of the handbook pages. */
-export function HelpShell({ children, wide }: { children: ReactNode; wide?: boolean }) {
+/** Frame of the help: no section to choose, only the question, and what the team wrote down. `foot` stays in reach under the page. */
+export function HelpShell({ children, foot, width = "max-w-[860px]" }: { children: ReactNode; foot?: ReactNode; width?: string }) {
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const { hasNews } = useHelpState();
-  const part = pathname.split("/")[2] ?? "";
-  const tab: Tab = part === "cas" || part === "memoire" || part === "exemples" || part === "messages" || part === "nouveautes" ? part : "";
-  useHotkey("escape", () => navigate("/help"), { enabled: pathname !== "/help" });
+  const home = pathname === "/help" && !search;
+  useHotkey("escape", () => navigate("/help"), { enabled: !home });
+  const quiet = (on: boolean) => cn("flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] hover:bg-hover hover:text-fg", on ? "font-medium text-fg" : "text-fg-muted");
   return (
     <div className="flex h-full flex-col">
-      <PageHeader help={false} title="Aide et manuel" subtitle="Posez une question : sur l'application, sur vos chiffres, sur ce qui vous arrive" actions={<span className="text-[12px] text-fg-subtle">Version {APP_VERSION}</span>}>
-        <Tabs<Tab> value={tab} onChange={(v) => navigate(v ? `/help/${v}` : "/help")} tabs={[
-          { value: "", label: "Demander" },
-          { value: "cas", label: "Situations" },
-          { value: "memoire", label: "Mémoire" },
-          { value: "exemples", label: "S'entraîner" },
-          { value: "messages", label: "Messages expliqués" },
-          { value: "nouveautes", label: <>Nouveautés{hasNews && <span className="size-1.5 rounded-full bg-promo" aria-label="non lues" />}</> },
-        ]} />
-      </PageHeader>
-      <div key={pathname.startsWith("/help/messages") ? "messages" : pathname} className="min-h-0 flex-1 overflow-y-auto" data-help-scroll>
-        <div className={wide ? "mx-auto max-w-[1080px] px-8 py-8" : "mx-auto max-w-[780px] px-8 py-8"}>{children}</div>
+      <PageHeader help={false} title="Aide" actions={<>
+        {!home && <Button size="sm" icon={<MessageCirclePlus size={13} />} onClick={() => navigate("/help")}>Nouvelle question</Button>}
+        <Link to="/help/memoire" className={quiet(pathname === "/help/memoire")}><StickyNote size={14} />Mémoire</Link>
+        <Link to="/help/nouveautes" className={quiet(pathname === "/help/nouveautes")}><Megaphone size={14} />Nouveautés{hasNews && <span className="size-1.5 rounded-full bg-promo" aria-label="non lues" />}</Link>
+      </>} />
+      <div key={`${pathname}${search}`} className="min-h-0 flex-1 overflow-y-auto" data-help-scroll>
+        <div className={cn("mx-auto px-8 py-8", width)}>{children}</div>
       </div>
+      {foot && <div className="border-t border-border bg-bg py-3"><div className={cn("mx-auto px-8", width)}>{foot}</div></div>}
     </div>
   );
 }

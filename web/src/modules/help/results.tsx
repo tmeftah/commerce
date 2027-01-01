@@ -1,33 +1,41 @@
-import { FileText, Footprints, GitBranch, MessageSquareWarning } from "lucide-react";
+import type { ReactNode } from "react";
+import { ArrowUpRight, FileText, Footprints, GitBranch, MessageSquareWarning } from "lucide-react";
+
 import { cn } from "@/lib/utils";
-import { RichText } from "./rich";
-import { plain, type HelpHit } from "./search";
+import { caseOf } from "./cases/content";
+import { article } from "./content";
+import { assistant } from "./content/assistants";
+import { MESSAGES } from "./content/messages";
+import type { HelpHit } from "./search";
 
-export const hitKey = (h: HelpHit) => (h.type === "case" ? `c:${h.case.id}` : h.type === "article" ? `a:${h.article.id}` : h.type === "message" ? `m:${h.message.id}` : `q:${h.assistant.id}`);
-export const hitUrl = (h: HelpHit) => (h.type === "case" ? `/help/cas/${h.case.id}` : h.type === "article" ? `/help/a/${h.article.id}` : h.type === "message" ? `/help/messages/${h.message.id}` : `/help/q/${h.assistant.id}`);
-export const hitTitle = (h: HelpHit) => (h.type === "case" ? h.case.title : h.type === "article" ? h.article.title : h.type === "message" ? h.message.title : h.assistant.title);
-export const hitText = (h: HelpHit) => plain(h.type === "case" ? h.case.story : h.type === "article" ? h.article.summary : h.type === "message" ? h.message.why : h.assistant.summary);
+/** One thing the help can show. What kind it is only matters to the code: the reader sees an answer. */
+export type View = { type: "article" | "message" | "assistant" | "case"; id: string };
+export const toView = (h: HelpHit): View => (h.type === "case" ? { type: "case", id: h.case.id } : h.type === "article" ? { type: "article", id: h.article.id } : h.type === "message" ? { type: "message", id: h.message.id } : { type: "assistant", id: h.assistant.id });
+export const viewUrl = (v: View) => `/help/${{ case: "cas", article: "a", message: "messages", assistant: "q" }[v.type]}/${v.id}`;
+export const viewTitle = (v: View) => (v.type === "case" ? caseOf(v.id)?.title : v.type === "article" ? article(v.id)?.title : v.type === "assistant" ? assistant(v.id)?.title : MESSAGES.find((m) => m.id === v.id)?.title) ?? "";
+const same = (a: View, b: View) => a.type === b.type && a.id === b.id;
+/** Without what is already shown, nor twice the same. */
+export const distinct = (views: View[], shown?: View) => views.filter((v, i) => viewTitle(v) && !(shown && same(v, shown)) && views.findIndex((x) => same(x, v)) === i);
+
+export const hitKey = (h: HelpHit) => viewUrl(toView(h));
+export const hitUrl = hitKey;
+export const hitTitle = (h: HelpHit) => viewTitle(toView(h));
 export const HIT_ICON = { case: Footprints, article: FileText, message: MessageSquareWarning, assistant: GitBranch };
-export const HIT_KIND = { case: "Situation", article: "Article", message: "Message expliqué", assistant: "Assistant" };
 
-export function HitList({ hits, active, onPick, onHover, narrow }: { hits: HelpHit[]; active?: number; onPick: (h: HelpHit) => void; onHover?: (i: number) => void; narrow?: boolean }) {
+/** What one may ask next, as things one would say. */
+export function Next({ views, open, title = "Vous voudrez peut-être savoir", narrow }: { views: View[]; open: (v: View) => void; title?: string; narrow?: boolean }) {
+  if (!views.length) return null;
   return (
-    <ul className="flex flex-col gap-0.5">
-      {hits.map((h, i) => {
-        const Icon = HIT_ICON[h.type];
-        return (
-          <li key={hitKey(h)}>
-            <button type="button" onClick={() => onPick(h)} onMouseMove={() => onHover?.(i)} className={cn("flex w-full gap-3 rounded-lg px-3 py-2.5 text-left", i === active ? "bg-hover" : "hover:bg-hover")}>
-              <Icon size={15} className="mt-[3px] shrink-0 text-fg-subtle" />
-              <span className="min-w-0 flex-1">
-                <span className="block text-[13.5px] font-medium">{hitTitle(h)}</span>
-                <span className={cn("block text-[12.5px] text-fg-muted", narrow && "line-clamp-2")}><RichText>{hitText(h)}</RichText></span>
-              </span>
-              {!narrow && <span className="shrink-0 pt-0.5 text-[11.5px] text-fg-subtle">{HIT_KIND[h.type]}</span>}
-            </button>
-          </li>
-        );
-      })}
-    </ul>
+    <nav aria-label={title}>
+      <p className="mb-2 text-[12.5px] text-fg-muted">{title}</p>
+      <div className="flex flex-wrap gap-2">{views.map((v) => <Chip key={viewUrl(v)} narrow={narrow} onClick={() => open(v)}>{viewTitle(v)}</Chip>)}</div>
+    </nav>
+  );
+}
+export function Chip({ children, onClick, on, go, narrow }: { children: ReactNode; onClick: () => void; on?: boolean; go?: boolean; narrow?: boolean }) {
+  return (
+    <button type="button" aria-pressed={on} onClick={onClick} className={cn("inline-flex items-center gap-1.5 rounded-2xl border px-3.5 py-1.5 text-left font-medium leading-snug transition-colors", narrow ? "text-[12.5px]" : "text-[13px]", on ? "border-accent bg-accent text-accent-fg" : "border-border bg-panel shadow-soft hover:border-border-strong hover:bg-hover")}>
+      {children}{go && <ArrowUpRight size={13} className="shrink-0 opacity-60" />}
+    </button>
   );
 }

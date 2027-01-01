@@ -53,7 +53,7 @@ function HelpEntry() {
   return (
     <NavLink to="/help" className={({ isActive }) => cn("mb-1 flex h-[30px] items-center gap-2.5 rounded-md px-2 text-[13px] transition-colors", isActive ? "bg-panel font-medium text-fg shadow-soft ring-1 ring-border" : "text-fg-muted hover:bg-hover hover:text-fg")}>
       <BookOpen size={15} strokeWidth={1.75} className="shrink-0" />
-      Aide et manuel
+      Aide
       {hasNews && <span className="size-1.5 rounded-full bg-promo" title="Nouveautés à découvrir" aria-label="Nouveautés à découvrir" />}
       <Kbd className="ml-auto">f1</Kbd>
     </NavLink>

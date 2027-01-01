@@ -152,6 +152,27 @@ export function askTerms(plain: string): string[][] {
   });
 }
 
+const PERIOD_WORDS = new Set([...MONTHS, ..."mois dernier derniere derniers dernieres passe passee precedent precedente annee annees semaine trimestre hier aujourd hui avant prochain prochaine depuis".split(" ")]);
+const SAID_AMOUNT = /(?<![\w-])(?:(?:de|à|a|avec|pour) )?\d[\d \u00a0\u202f.,]*(?: ?(?:dt|tnd|dinars?|milles?|millions?|millimes?))?(?![\w%-])(?! ?%)/gi;
+const SAID_RATE = /(?:(?:de|à|a|avec) )?\d{1,2}(?:[.,]\d{1,2})? ?%/gi;
+const SAID_PERIOD = /(?:\b(?:en|de|du|depuis|pour|ce|cette|le|au|sur) |\bd'|\bl')*(?:\b(?:mois|année|annee|semaine|trimestre)(?: (?:derni[eè]re?|pass[ée]e?|pr[ée]c[ée]dente?|en cours))?|\b(?:janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[uû]t|septembre|octobre|novembre|d[ée]cembre)|hier|aujourd'hui)(?: \d{4})?(?![\wéèû])/gi;
+
+/**
+ * "et avec 500 DT ?", "et en novembre ?": only a figure or a period, so it goes on with the question before.
+ * Gives the whole question to ask, or null when it stands on its own.
+ */
+export function followUp(before: string, text: string, today: string): string | null {
+  const said = text.trim().replace(/^et (?:si (?:c'est|c'était|c'etait) )?/i, "").replace(/[ ?!.]+$/, "");
+  const q = parseQuestion(said, today);
+  if (!before.trim() || q.documents.length || (!q.amounts.length && q.rateBp == null && !q.period)) return null;
+  if (q.words.some((w) => !COMMON_WORDS.has(w) && !(q.period && PERIOD_WORDS.has(w)))) return null;
+  let kept = before;
+  if (q.period) kept = kept.replace(SAID_PERIOD, " ");
+  if (q.rateBp != null) kept = kept.replace(SAID_RATE, " ");
+  if (q.amounts.length) kept = kept.replace(SAID_AMOUNT, " ");
+  return `${kept.replace(/[ ?!.]+$/, "")} ${said}`.replace(/\s+/g, " ").trim();
+}
+
 /* ───────────────────────────── answers from the company's own data ───────────────────────────── */
 
 /** An answer read in the data of the company, by one module. */

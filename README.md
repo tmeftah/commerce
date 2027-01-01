@@ -718,10 +718,15 @@ It can't see that a *calculation* or a *rule* changed, nor that an example (`dem
 check those by hand. Reading progress is kept in the browser of each user, not in the database. The message for the
 support is only copied, nothing is sent.
 
+**No sections.** The help has one field and shows one whole answer at a time (`thread.tsx`, `views.tsx`): what kind of content it is
+(article, situation, message, assistant) matters to the code, never to the reader. Don't add tabs, filters or lists by category: what is
+close to an answer is offered under it (`Next`), and the start page mixes everything, first what concerns this user. Every answer has an
+address, and the conversation is the list of the addresses visited (`sessionStorage`). `F1` shows the same answers in a panel.
+
 **Asking.** One field answers from four places. No AI service and no request outside the server: it matches words, it does not reason.
 
 - **The question** (`shared/src/ask.ts`): `parseQuestion` takes out amounts, rate, period and document numbers; `askTerms` widens
-  the other words with their synonyms. `help/search.ts` ranks articles, messages and situations with them.
+  the other words with their synonyms. `followUp` joins "et avec 500 DT ?" to the question before. `help/search.ts` ranks articles, messages and situations with them.
 - **Situations** (`cases/`): a `Case` is a function of its figures (`play(values)`), so that everything shown follows from them.
   The entries come from `cases/book.ts`, never typed by hand. `api/src/cases.test.ts` plays them with many figures, and compares
   the entries of `book.ts` with those the real application writes. **When it fails after a change in the books, fix `book.ts`.**

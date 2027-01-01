@@ -6,9 +6,8 @@ import { APP_VERSION } from "./content/changelog";
 interface HelpState {
   done: string[];
   seenVersion: string | null;
-  path: string | null;
 }
-const EMPTY: HelpState = { done: [], seenVersion: null, path: null };
+const EMPTY: HelpState = { done: [], seenVersion: null };
 const cache = new Map<string, HelpState>();
 const listeners = new Set<() => void>();
 
@@ -41,6 +40,5 @@ export function useHelpState() {
     isDone: (id: string) => state.done.includes(id),
     setDone: (id: string, done = true) => write(key, { done: done ? [...new Set([...read(key).done, id])] : read(key).done.filter((x) => x !== id) }),
     markSeen: () => read(key).seenVersion !== APP_VERSION && write(key, { seenVersion: APP_VERSION }),
-    setPath: (path: string) => write(key, { path }),
   };
 }

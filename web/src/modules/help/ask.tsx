@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, BookmarkPlus, Check, Clock, Search, TriangleAlert } from "lucide-react";
-import { formatAmount, parseQuestion, understood, type AskFact, type Story, type StorySubject } from "@app/shared";
+import { formatAmount, parseQuestion, type AskFact, type Story, type StorySubject } from "@app/shared";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/misc";
 import { api } from "@/lib/api";
@@ -10,25 +10,31 @@ import { useSave } from "@/lib/form";
 import { useMayOpen } from "@/lib/may-open";
 import { cn, formatDate, todayISO } from "@/lib/utils";
 import { caseOf } from "./cases/content";
-import { CaseView } from "./cases/view";
 import { article } from "./content";
 import { NoteCard, notesFor, QUESTIONS, useNotes } from "./notes";
-import { HitList, hitUrl } from "./results";
+import { Next, toView, type View } from "./results";
 import { useHelpScope } from "./scope";
-import { searchHelp, valuesFrom, type HelpHit } from "./search";
+import { searchHelp, valuesFrom } from "./search";
 import { StillStuck } from "./support";
+import { Shown } from "./views";
 
 export const ASK = "/core/ask";
 /** What the company's own data answers. Nothing for a question about how to do something. */
 export function useFacts(q: string) {
-  return useQuery({ queryKey: [ASK, q], queryFn: () => api.get<{ facts: AskFact[] }>(ASK, { q: q.slice(0, 300) }), enabled: q.trim().split(/\s+/).length > 1, staleTime: 30_000 }).data?.facts ?? [];
+  return useFactsQuery(q).data?.facts ?? NO_FACTS;
+}
+const NO_FACTS: AskFact[] = [];
+function useFactsQuery(q: string) {
+  return useQuery({ queryKey: [ASK, q], queryFn: () => api.get<{ facts: AskFact[] }>(ASK, { q: q.slice(0, 300) }), enabled: q.trim().split(/\s+/).length > 1, staleTime: 30_000, retry: false });
 }
 /** Everything that answers a question: the data, the notes of the team, then the handbook. */
 export function useAnswer(q: string) {
   const { hitInScope } = useHelpScope();
   const notes = useNotes().data;
+  const asked = useFactsQuery(q);
   return {
-    facts: useFacts(q),
+    facts: asked.data?.facts ?? NO_FACTS,
+    loading: asked.isLoading,
     notes: useMemo(() => notesFor(notes, q), [notes, q]),
     hits: useMemo(() => searchHelp(q, 30).filter(hitInScope), [q, hitInScope]),
   };
@@ -60,37 +66,28 @@ export function FactCard({ fact: f, narrow, onCase }: { fact: AskFact; narrow?: 
   );
 }
 
-/** The answer itself, not a list of pages: figures of the company, its notes, and the situation played with the amounts of the question. */
-export function Answer({ q, narrow, onHit, onCase, onArticle }: { q: string; narrow?: boolean; onHit: (h: HelpHit) => void; onCase: (id: string) => void; onArticle: (id: string) => void }) {
-  const { facts, notes, hits } = useAnswer(q);
+/** The answer itself, not a list of pages: figures of the company, its notes, and the best of the handbook shown whole. */
+export function Answer({ q, narrow, open }: { q: string; narrow?: boolean; open: (v: View) => void }) {
+  const { facts, loading, notes, hits } = useAnswer(q);
   const question = useMemo(() => parseQuestion(q, todayISO()), [q]);
   const first = hits[0];
-  // figures answer first: then the situations are only suggested
-  const played = !facts.length && first?.type === "case" && first.sure ? first.case : null;
-  const from = useMemo(() => (played ? valuesFrom(played, question) : undefined), [played, question]);
-  const others = (played ? hits.slice(1) : hits).slice(0, narrow ? 8 : played ? 6 : 12);
-  const heard = understood(question);
+  // what is much further from the question is not about it
+  const views = useMemo(() => hits.filter((h) => h.score >= hits[0].score * 0.6).map(toView), [hits]);
+  const from = useMemo(() => (first?.type === "case" ? valuesFrom(first.case, question) : undefined), [first, question]);
+  // the figures first: what the handbook says would push them away while they are read
+  if (loading) return <p className="text-[13px] text-fg-subtle" role="status">Je regarde…</p>;
   if (!facts.length && !notes.length && !hits.length) return <Nothing q={q} narrow={narrow} />;
+  // several answers are as good: say so at once rather than after a long page
+  const doubt = !facts.length && hits.length > 1 && hits[1].score > first.score * 0.9 && !(first.type === "case" && first.sure);
   return (
-    <div className={cn("flex flex-col", narrow ? "gap-4" : "gap-6")}>
-      {facts.map((f) => <FactCard key={f.id} fact={f} narrow={narrow} onCase={onCase} />)}
-      {notes.length > 0 && (
-        <section><h2 className="mb-1.5 text-[12px] font-medium text-fg-muted">Dans votre mémoire</h2><div className={cn("grid items-start gap-2", !narrow && "sm:grid-cols-2")}>{notes.map((n) => <NoteCard key={n.id} note={n} />)}</div></section>
-      )}
-      {played && (
-        <section aria-label={played.title}>
-          <div className={cn("flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1", narrow ? "mb-2" : "mb-3")}>
-            <h2 className={cn("font-semibold tracking-[-0.025em]", narrow ? "text-[16px]" : "text-[22px]")}>{played.title}</h2>
-            {heard.length > 0 && <span className="text-[12.5px] text-fg-muted">Joué avec {heard.join(" et ")}</span>}
-          </div>
-          <CaseView case={played} from={from} narrow={narrow} onCase={onCase} onArticle={onArticle} />
-        </section>
-      )}
-      {others.length > 0 && (
-        <section className={cn(played && "border-t border-border pt-4")}>
-          <h2 className="mb-1 text-[12px] font-medium text-fg-muted">{played || facts.length ? "À voir aussi" : "Dans le manuel"}</h2>
-          <div className="-mx-3"><HitList narrow={narrow} active={-1} hits={others} onPick={onHit} /></div>
-        </section>
+    <div className={cn("flex flex-col", narrow ? "gap-5" : "gap-8")}>
+      {facts.map((f) => <FactCard key={f.id} fact={f} narrow={narrow} onCase={(id) => open({ type: "case", id })} />)}
+      {notes.length > 0 && <section aria-label="Dans votre mémoire" className={cn("grid items-start gap-2", !narrow && "sm:grid-cols-2")}>{notes.map((n) => <NoteCard key={n.id} note={n} />)}</section>}
+      {facts.length ? <Next narrow={narrow} views={views.slice(0, 3)} open={open} /> : first && (
+        <>
+          {doubt && <Next narrow={narrow} title="Vous parliez peut-être d'autre chose" views={views.slice(1, 4)} open={open} />}
+          <Shown view={views[0]} from={from} narrow={narrow} open={open} more={doubt ? [] : views.slice(1, 6)} />
+        </>
       )}
       <KeepQuestion q={q} />
     </div>
