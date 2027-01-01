@@ -3,7 +3,8 @@ import { formatAmount, periodEnd, periodLabel, shiftDate, shiftPeriod, upcomingO
 import { db } from "../../db/client";
 import { raw } from "../../db/raw";
 import { taxDeclarations } from "./schema";
-import { DEDUCTED_ON, loadDeclaration, taxSettings } from "./service";
+import { DEDUCTED_ON } from "../purchases/service";
+import { loadDeclaration, taxSettings } from "./service";
 import { tejMonth } from "./tej";
 
 /** Reported from the declaration and the TEJ file themselves. */

@@ -1,6 +1,8 @@
 import { Fragment, type ReactNode } from "react";
 import { Link } from "react-router";
 import { Kbd } from "@/components/ui/kbd";
+import { article } from "./content";
+import { useHelpScope } from "./scope";
 import type { Rich } from "./types";
 
 const MARKS = /(\*\*.+?\*\*|\[\[.+?\]\]|\{\{.+?\}\}|\[[^\]]+\]\([a-z0-9-]+\)|`[^`]+`)/g;
@@ -18,12 +20,18 @@ function mark(p: string, onArticle?: (id: string) => void): ReactNode {
   if (p.startsWith("{{")) return <UiName>{p.slice(2, -2)}</UiName>;
   if (p.startsWith("`")) return <code className="rounded bg-muted px-1 py-px font-mono text-[0.92em] text-fg">{p.slice(1, -1)}</code>;
   const link = /^\[([^\]]+)\]\(([a-z0-9-]+)\)$/.exec(p);
-  if (link) {
-    return onArticle
-      ? <button type="button" className={linkClass} onClick={() => onArticle(link[2])}>{link[1]}</button>
-      : <Link className={linkClass} to={`/help/a/${link[2]}`}>{link[1]}</Link>;
-  }
+  if (link) return <ArticleLink id={link[2]} onArticle={onArticle}>{link[1]}</ArticleLink>;
   return p;
+}
+
+/** Plain words when the article is about a module that is off. */
+function ArticleLink({ id, onArticle, children }: { id: string; onArticle?: (id: string) => void; children: string }) {
+  const { inScope } = useHelpScope();
+  const a = article(id);
+  if (!a || !inScope(a)) return children;
+  return onArticle
+    ? <button type="button" className={linkClass} onClick={() => onArticle(id)}>{children}</button>
+    : <Link className={linkClass} to={`/help/a/${id}`}>{children}</Link>;
 }
 
 /** The name of a button, tab or field of the application. */

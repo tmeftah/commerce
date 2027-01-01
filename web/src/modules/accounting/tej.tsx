@@ -7,6 +7,7 @@ import { useAuth } from "@/lib/auth";
 import { download } from "@/lib/csv";
 import { useSave } from "@/lib/form";
 import { useHotkey } from "@/lib/hotkeys";
+import { useMayOpen } from "@/lib/may-open";
 import { cn, formatDate, formatDateTime, todayISO } from "@/lib/utils";
 import { DataTable, type Column } from "@/components/data-table";
 import { LoadError, loadFailed } from "@/components/load-error";
@@ -16,7 +17,7 @@ import { DateInput } from "@/components/ui/date-input";
 import { Field, Input } from "@/components/ui/input";
 import { Badge, Card, EmptyState, PageHeader } from "@/components/ui/misc";
 import { SupplierFiscalDialog } from "./supplier-fiscal";
-import { capital, TEJ, useMayOpen, useTejMonth, type TejFile, type TejMonth, type TejRow } from "./api";
+import { capital, TEJ, useTejMonth, type TejFile, type TejMonth, type TejRow } from "./api";
 
 const STATES: Record<TejRow["state"], { label: string; tone: "neutral" | "ok" | "warn" | "danger" }> = {
   incomplete: { label: "Incomplet", tone: "danger" },

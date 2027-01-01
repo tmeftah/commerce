@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import {
   computeDeclaration, declarationDrift, DEFAULT_TAX_SETTINGS, emptyInputs, formatAmount, latePenalty, monthlyDeadline, NO_WITHHOLDING, periodEnd, periodLabel, roundHalfUp, shiftPeriod,
-  type Declaration, type DeclarationInputs, type MonthFigures, type TaxGroup, type TaxSettings, type VatLine,
+  type Declaration, type DeclarationInputs, type DeclarationMonth, type MonthFigures, type TaxGroup, type TaxSettings, type VatLine,
 } from "@app/shared";
 import { getSetting } from "../../core/services";
 import { users } from "../../core/schema";
@@ -9,19 +9,15 @@ import { db, type Tx } from "../../db/client";
 import { raw } from "../../db/raw";
 import { ChainQuota } from "../../lib/chain";
 import { frDate, localToday } from "../../lib/http";
+import { runHook } from "../hooks";
 import { listSome } from "../issues";
 import { paymentSettings } from "../payments/service";
+import { DEDUCTED_ON } from "../purchases/service";
 import { taxDeclarations } from "./schema";
 
 export const taxSettings = (tx: Tx = db) => getSetting<TaxSettings>("accounting", DEFAULT_TAX_SETTINGS, tx);
 
 /* ───────────────────────────── journals ───────────────────────────── */
-
-/**
- * Day that decides the month of a purchase. An invoice is needed to deduct its TVA (art. 9-I-2 of the code):
- * one that came late counts from the day it arrived.
- */
-export const DEDUCTED_ON = "coalesce(d.received_on, d.date)";
 
 /** One validated invoice or credit note, as in the sales and purchase journals. Amounts are positive. */
 export interface JournalRow {
@@ -303,6 +299,16 @@ export function taxChecks(period: string, f: MonthFigures, inputs: DeclarationIn
   if (f.suffered.missing) add("info", plural(f.suffered.missing, "retenue subie sans certificat", "retenues subies sans certificat"), "Sans certificat, elle ne pourra pas être déduite de votre impôt annuel.", [{ label: "Voir les certificats manquants", url: "/payments/withholdings?kind=clients&missing=1" }]);
   if (!inputs.payrollGross) add("info", "Aucun salaire saisi", "L'application ne gère pas la paie. S'il y a des salariés, saisissez les salaires bruts et l'impôt retenu.");
 
+  // expenses and salaries typed in the accounts, when they are kept here: the declaration does not know them
+  const [books] = runHook("declaration.typedInBooks", tx, period);
+  if (books) {
+    const link = [{ label: "Voir les écritures saisies", url: books.url }];
+    if (books.expenses.vat > inputs.otherLocal.vat + inputs.otherImport.vat) add("warn", `Comptabilité : ${formatAmount(books.expenses.vat)} DT de TVA sur des dépenses`, "Ces dépenses n'ont pas de facture dans « Achats ». Cliquez sur « Reprendre » dans « TVA sur les achats hors application », sinon vous ne la récupérez pas.", link);
+    if (books.income.vat > inputs.vatRepayOther) add("warn", `Comptabilité : ${formatAmount(books.income.vat)} DT de TVA sur d'autres recettes`, "Ces recettes n'ont pas de facture dans « Ventes » : leur TVA est à déclarer. Cliquez sur « Reprendre » dans « Autres éléments ».", link);
+    if (books.assets.vat > inputs.realEstate.vat + inputs.equipmentLocal.vat + inputs.equipmentImport.vat) add("warn", `Comptabilité : ${formatAmount(books.assets.vat)} DT de TVA sur des immobilisations`, "Cliquez sur « Reprendre » dans « TVA sur les achats hors application », sinon vous ne la récupérez pas.", link);
+    if (books.salaries.gross && books.salaries.gross !== inputs.payrollGross) add("warn", `Comptabilité : ${formatAmount(books.salaries.gross)} DT de salaires bruts`, "Le montant saisi dans la déclaration est différent. La TFP, le FOPROLOS et l'impôt retenu en dépendent. « Reprendre », dans « Salaires », met les mêmes montants.", link);
+  }
+
   const before = shiftPeriod(period, -1);
   if (inputs.openingCredit == null && declarationRow(before, tx)?.status !== "filed") {
     add("warn", `La déclaration de ${periodLabel(before)} n'est pas déposée dans l'application`, "Le crédit de TVA à reporter n'est pas connu : il est pris à 0. Déposez-la d'abord, ou saisissez le crédit du mois précédent.", [{ label: `Ouvrir ${periodLabel(before)}`, url: `/accounting/declarations/${before}` }]);
@@ -353,12 +359,11 @@ export function loadDeclaration(period: string, tx: Tx = db, { checks = true }: 
   };
 }
 
-/** The months of a year up to the current one, latest first. */
-export function yearOverview(year: string, tx: Tx = db) {
+/** Where the declaration of each month stands. */
+export function declarationMonths(periods: string[], tx: Tx = db): DeclarationMonth[] {
   const today = localToday();
   const settings = taxSettings(tx);
-  const months = Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, "0")}`).filter((p) => p <= today.slice(0, 7));
-  return months.reverse().map((period) => {
+  return periods.map((period) => {
     const row = declarationRow(period, tx);
     const declaration: Declaration = row?.status === "filed"
       ? row.snapshot!.declaration
@@ -372,5 +377,23 @@ export function yearOverview(year: string, tx: Tx = db) {
     };
   });
 }
+
+/** The months of a year up to the current one, latest first. `books`: once filed, what the accounts say of its payment. */
+export function yearOverview(year: string, tx: Tx = db) {
+  const now = localToday().slice(0, 7);
+  const months = declarationMonths(Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, "0")}`).filter((p) => p <= now).reverse(), tx);
+  const books = inBooks(months.map((m) => m.period), tx);
+  return months.map((m) => ({ ...m, books: books?.get(m.period) ?? null }));
+}
+
+/** Null when the accounts are not kept here. */
+export const inBooks = (periods: string[], tx: Tx = db) => runHook("declaration.inBooks", tx, periods)[0] ?? null;
+
+/** The declaration with what the accounts know of it, for its screen. */
+export const declarationView = (period: string) => ({
+  ...loadDeclaration(period),
+  books: inBooks([period])?.get(period) ?? null,
+  typedInBooks: runHook("declaration.typedInBooks", db, period)[0] ?? null,
+});
 
 export const blockers = (checks: TaxCheck[]) => listSome(checks.filter((c) => c.level === "block").map((c) => c.title));

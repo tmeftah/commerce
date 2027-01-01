@@ -5,7 +5,7 @@ price lists, variants), sales documents (devis → bon de commande → bon de li
 facture → avoir), stock (warehouses, movements, transfers, inventories) and purchases
 (commande fournisseur → réception → facture fournisseur → avoir, replenishment) and payments
 (encaissements, règlements fournisseurs, chèques et traites, retenue à la source, soldes et
-relevés) and accounting (déclaration mensuelle des impôts, journaux, échéances fiscales). French UI, keyboard-first, REST API, SQLite, Docker.
+relevés), the books (écritures, banque, immobilisations, bilan et résultat) and taxes (déclaration mensuelle, journaux fiscaux, TEJ, échéances). French UI, keyboard-first, REST API, SQLite, Docker.
 
 ## Quick start
 
@@ -106,7 +106,7 @@ the host in `./data` (the SQLite DB) and `./backups`. Migrations run automatical
 |---|---|---|
 | `APP_PORT` | 8080 | Host port; not used when `DOMAIN` is set |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | admin / change-me-now | Superadmin, created on first start only |
-| `MODULES` | all | Comma-separated module ids to enable, e.g. `core,products` |
+| `MODULES` | all | Comma-separated module ids to enable, e.g. `core,products`. A `-` leaves one out: `all,-ledger` (no books), `all,-accounting` (no taxes) |
 | `DOMAIN` | | Domain served through Traefik; empty = no Traefik |
 | `TRAEFIK_NETWORK` / `TRAEFIK_ENTRYPOINT` / `TRAEFIK_CERTRESOLVER` | traefik / websecure / letsencrypt | Names used by your Traefik |
 | `COOKIE_SECURE` | false | `true` behind HTTPS; always `true` when `DOMAIN` is set |
@@ -568,7 +568,7 @@ The screens use plain names (`ABC_GROUPS`), the letter is only a mark. Articles 
   `payments.settings.manage`. New databases get a *Comptable* role; the migration grants
   `payments.*` to an existing *Gérant* role.
 
-### Accounting
+### Taxes (« Impôts », module `accounting`)
 
 What has to be declared, when, and the official sources are in `docs/fiscalite/OBLIGATIONS.md` (in French).
 
@@ -597,15 +597,72 @@ What has to be declared, when, and the official sources are in `docs/fiscalite/O
   cancellations. Certificates with missing supplier data stay out of the file. The user uploads it on TEJ.
 - **Dossier fiscal** (`g z`): one Excel file for a month, a quarter or a year (`api/src/modules/accounting/dossier.ts`):
   the declarations side by side, points to check, sales, purchases, withholdings, payments. It is meant for the
-  accountant who prepares or checks the taxes; the app does not make accounting entries. `api/src/lib/xlsx.ts` writes it.
+  accountant who prepares or checks the taxes; the books have their own exports (see below). `api/src/lib/xlsx.ts` writes it.
 - **Rights**, one per task: `accounting.declaration.view|edit|file|reopen`, `accounting.tej.file`,
   `accounting.dossier.export`, `accounting.suppliers.fiscal`, `accounting.settings.manage`.
   `accounting.suppliers.fiscal` completes what TEJ asks of a supplier (from the TEJ screen) without the right to
   manage suppliers. Names stay readable, but links to screens the user may not open are not shown.
 - **Échéances fiscales:** every obligation with its next date (`shared/src/obligations.ts`). Religious holidays
   are not known: check the DGI calendar around them.
-- **Limits:** TVA counts at the invoice date, also for services and public customers; no payroll, no general
-  ledger.
+- **Limits:** TVA counts at the invoice date, also for services and public customers; no payroll.
+
+### Books (« Comptabilité », module `ledger`)
+
+Rules, choice of the accounts, sources and what the expert-comptable has to confirm: `docs/fiscalite/COMPTABILITE.md`
+(in French). Code: `api/src/modules/ledger/`, `shared/src/ledger/`, `web/src/modules/ledger/`.
+
+- **Nothing happens until it is started** (« Accueil comptable », right `ledger.books.close`), on a 1 January.
+- **Entries follow their document.** `syncLedger` (`sync.ts`) derives them from invoices, credit notes, payments, cheques,
+  traites and filed declarations when a screen reads the books. `fingerprint` makes it cheap when nothing moved: a new
+  source of entries has to be added there too. No other module calls the ledger.
+  - Open month: the entry is rewritten or removed with its document. Validated month: it stays, and a reversal plus a
+    new entry go to the first open day.
+  - `source_key` says where an entry comes from (`sales:12`, `payment:7`, `declaration:2026-03`, `stock:2026`…). Null:
+    typed by a user. `#` in it: history.
+- **TVA by rate** (option, off by default; `shared/src/ledger/vat.ts`, `saveVatSplit` in `ledger/settings.ts`): one account
+  per rate under the account of its type (4367119 = collected, 19 %). `vatPeriods` keeps from when to when it applied, and a
+  document takes its account by its own date: validated months never change, and a late correction goes back where it came
+  from. A filed declaration empties each account of its month, TVA typed by hand included. Report: `/ledger/vat`.
+- **Changes after validation**: `settings.moves` remembers a replaced account (`currentAccount`), and `followAccounts` carries
+  over what the validated months left on it. Reopening (`reopenFrom`) drops the corrections still open and puts the documents
+  back at their own date. Each case has its test in `api/src/ledger-corrections.test.ts`.
+- **Own journals** (`settings.journals`, `journalFor` in shared): a journal tied to a bank takes its entries, automatic and
+  typed, while they are not numbered. One that has entries cannot be removed.
+- **Models** (`ledger_models`): typed entries kept to start from; a monthly one with no entry (`model_id`) is a to-do.
+- **Year-end cut-off**: `cutoffLines` (`closing.ts`) finds goods delivered or received and not invoiced, and invoices of the
+  year booked after it. Booked as `cutoff:Y`, with its opposite `uncutoff:Y` on 1 January. Typed ones (`CUTOFFS`) have
+  their opposite as `mirror:<id>`, which follows them. HT only. Tests: `api/src/ledger-flexible.test.ts`.
+- **Cash flow** (`shared/src/ledger/cashflow.ts`): each account outside the cash is on one line, so the total equals the
+  movement of the cash; a difference shows in `gap` of the statements. What balances don't tell (assets bought or sold,
+  loans) is read from the entries by `cashYear` (`reports.ts`).
+- **Taxable result** (`shared/src/ledger/taxresult.ts`, `ledger/tax.ts`, table `ledger_tax`): an amount typed wins over the
+  one the books propose; losses are worked out again from the year before, never stored. The tax of the closing comes from
+  it. Tests: `api/src/ledger-tax.test.ts`.
+- **Guided operations** (`shared/src/ledger/operations.ts`): the screen and the API build the entry with the same function.
+- **It learns** (`ledger_rules`): the account of a supplier, the account of a kind of bank line. A guessed account is
+  marked « À confirmer ».
+- **Bank**: statements in CSV or Excel, columns found by their titles (`shared/src/ledger/files.ts`). Only what is certain
+  is matched alone.
+- **Closing**: months in order, numbered per journal and year (`VT26-00001`), then stock, depreciation, tax and the
+  opening entry of the next year. `ledger.books.reopen` is not included in `ledger.*`.
+- **Exports**: one generic CSV of the entries, for the configurable import of Ciel, Sage…, and an Excel workbook
+  (journal, grand livre, balances, bilan, résultat, immobilisations). No format specific to one program.
+- **Assets from supplier invoices** (`ledger/asset-lines.ts`): an asset keeps its invoice line and its quantity, and the entry
+  of the invoice is worked out from them (`splitLines` in `sync.ts`): the part kept goes to the account of the asset with its
+  TVA, the rest stays where it was. No rule is stored, so deleting the asset puts everything back. Picked on the assets page or
+  on the validated invoice (web slot `documents.editor.footer`). `recheckPurchases` has validated entries compared again.
+- **Rights**: `ledger.books.view|close|export|reopen`, `ledger.entries.edit`, `ledger.bank.manage`,
+  `ledger.assets.manage`, `ledger.accounts.manage`.
+- **Taxes and books stand alone** (`api/src/modules.test.ts`). Neither imports the other's code; each shows the other's side in place,
+  and leaves it out when that module is off:
+  - on a declaration: salaries and TVA typed in the books (`declaration.typedInBooks`), taken over by « Reprendre »; its payment
+    (`declaration.inBooks`, web slot `declaration.payment`)
+  - in the books: the state of each month's declaration (`declaration.months`)
+  - the books read the table of the filed declarations themselves (`ledger/declarations.ts`). With the taxes off, their entries
+    stay as they are and what was filed can still be paid.
+  - books off, then on again: the entries catch up with the documents at the first reading
+- **Limits:** one currency; no payroll slips, no cash flow statement, no notes, no tax return forms; the sale of an
+  asset can't be undone from its screen.
 
 ### Dashboard
 
@@ -684,6 +741,7 @@ Modules never import each other's internals. They meet through two extension poi
   - `products.usage`: tells which articles are in use, so they can't be deleted
   - `sales.documents.list` and `purchases.documents.list`: add fields to document list rows
   - `sales.documents.payState` and `purchases.documents.payState`: filter those lists by payment state
+  - `declaration.typedInBooks`, `declaration.inBooks` and `declaration.months`: what the taxes and the books say of each other
   Stock handles the document hooks, adds stock to lookups and gives the CMP; purchases adds supplier terms to lookups;
   payments imputes credit notes, guards cancellations, checks credit limits and adds payment state to lists.
 - **Web slots** (`web/src/modules/slots.tsx`). A screen renders `<Slot name="…" />`, and modules
@@ -693,10 +751,12 @@ Modules never import each other's internals. They meet through two extension poi
   - `stock.levels.actions`: purchases adds "Réapprovisionner"
   - `documents.list.status`, `documents.editor.footer`, `sales.document.customer`: payments adds the
     payment badge, the *Règlements* card and the customer's balance
+  - `declaration.payment`: the books add the payment of a filed declaration
 - Per-module data on a sales or purchase document goes in its `ext` JSON, keyed by module id.
 
 A module whose id is not listed in `MODULES` is not mounted, and its nav, routes, permissions,
-hooks and slots disappear. Its tables remain in the database.
+hooks and slots disappear. Its tables remain in the database, and roles keep its rights for the day it comes back.
+The change takes effect when the server restarts.
 
 ## Keyboard
 
@@ -766,6 +826,10 @@ default passwords, rights given by managers, login limits, hidden costs and back
 
 `api/src/accounting.test.ts` covers the tax declaration: calculation, deadlines and penalties, journals, filing,
 closing, reopening, the TEJ file, the Excel file and rights. `api/src/radar.test.ts` covers the dashboard, and that it shows nobody more than their rights.
+
+`api/src/ledger.test.ts` covers the books: automatic entries, corrections after validation, bank, assets, year end, rights.
+`api/src/ledger-assets.test.ts` covers the assets picked in supplier invoices. `api/src/vat-rates.test.ts` covers the TVA accounts by rate. `shared/src/ledger/files.test.ts` covers the files read. `api/src/modules.test.ts` switches the books, then the
+taxes off on the same data: the rest keeps working, and nothing is lost when they come back. The demo test compares the books with the payments and the declarations.
 
 `api/src/handbook.test.ts` keeps the handbook true to the app (see [Handbook](#handbook-le-manuel-intégré)).
 

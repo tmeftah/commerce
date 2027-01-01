@@ -134,6 +134,48 @@
       "when": 1798587746054,
       "tag": "0018_versions_modeles",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1798705529771,
+      "tag": "0019_comptabilite_generale",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1798707362786,
+      "tag": "0020_droits_comptabilite",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1798797291364,
+      "tag": "0021_corrections_comptabilite",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "6",
+      "when": 1798798311830,
+      "tag": "0022_journaux_et_modeles",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1798799111892,
+      "tag": "0023_resultat_fiscal",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1798803372078,
+      "tag": "0024_ledger_asset_lines",
+      "breakpoints": true
     }
   ]
 }

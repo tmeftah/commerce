@@ -14,7 +14,7 @@ export const config = {
   migrationsDir: path.resolve(env.MIGRATIONS_DIR ?? "./drizzle"),
   /** Static web build served by the API in production. */
   webDir: env.WEB_DIR ? path.resolve(env.WEB_DIR) : null,
-  /** Comma separated module ids, or "all". */
+  /** Comma separated module ids, or "all"; "-<id>" leaves one out ("all,-ledger"). */
   modules: (env.MODULES ?? "all").split(",").map((s) => s.trim()).filter(Boolean),
   sessionDays: Number(env.SESSION_DAYS ?? 14),
   cookieSecure: env.COOKIE_SECURE === "true",

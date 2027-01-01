@@ -1,6 +1,7 @@
 import type { Article, Path } from "../types";
 import { ACCOUNTING } from "./accounting";
 import { CORE } from "./core";
+import { LEDGER } from "./ledger";
 import { PAYMENTS } from "./payments";
 import { PRODUCTS } from "./products";
 import { PURCHASES } from "./purchases";
@@ -8,7 +9,7 @@ import { SALES } from "./sales";
 import { START } from "./start";
 import { STOCK } from "./stock";
 
-export const ARTICLES: Article[] = [...START, ...SALES, ...PURCHASES, ...PAYMENTS, ...ACCOUNTING, ...PRODUCTS, ...STOCK, ...CORE];
+export const ARTICLES: Article[] = [...START, ...SALES, ...PURCHASES, ...PAYMENTS, ...LEDGER, ...ACCOUNTING, ...PRODUCTS, ...STOCK, ...CORE];
 const byId = new Map(ARTICLES.map((a) => [a.id, a]));
 export const article = (id: string | undefined) => (id ? byId.get(id) : undefined);
 
@@ -16,7 +17,7 @@ export const article = (id: string | undefined) => (id ? byId.get(id) : undefine
 export const PATHS: Path[] = [
   { id: "vente", label: "Vendeur", summary: "Devis, factures, clients", articles: ["premiers-pas", "vendre-au-comptoir", "devis-commande-livraison", "faire-avoir", "creer-client", "prix-et-remises"] },
   { id: "magasin", label: "Magasinier", summary: "Réceptions, stock, inventaires", articles: ["premiers-pas", "receptionner", "comprendre-stock", "faire-inventaire", "ajuster-transferer", "stock-faux"] },
-  { id: "compta", label: "Comptable", summary: "Règlements, chèques, déclarations", articles: ["premiers-pas", "encaisser", "cheques-et-traites", "payer-fournisseur", "retenue-source", "suivre-les-impayes", "declaration-mensuelle", "fichier-tej"] },
+  { id: "compta", label: "Comptable", summary: "Règlements, déclarations, comptabilité", articles: ["premiers-pas", "encaisser", "cheques-et-traites", "payer-fournisseur", "retenue-source", "suivre-les-impayes", "declaration-mensuelle", "fichier-tej", "comptabilite-demarrer", "saisir-operation", "rapprocher-banque", "valider-et-cloturer"] },
   { id: "gerant", label: "Gérant", summary: "Pilotage, prix, contrôles", articles: ["premiers-pas", "radar", "vendre-au-comptoir", "corriger-facture", "suivre-les-impayes", "reapprovisionner", "controles", "declaration-mensuelle"] },
   { id: "admin", label: "Administrateur", summary: "Mise en route, comptes, sauvegardes", articles: ["mettre-en-route", "fiche-societe", "creer-utilisateur", "roles-et-droits", "importer-articles", "listes-de-prix", "sauvegardes"] },
 ];

@@ -91,4 +91,46 @@ describe("demo data", () => {
     expect((await clerk.get("/payments/payments")).status).toBe(403);
     expect((await clerk.get("/sales/documents?type=quote")).status).toBe(200);
   });
+
+  it("gives accounts that say the same as the payments, the declarations and the stock", async () => {
+    const L = "/ledger";
+    const get = async (url: string) => { const r = await gerant.get(url); expect(r.status, `${url} ${JSON.stringify(r.data).slice(0, 300)}`).toBe(200); return r.data as any; };
+    const { raw } = await import("./db/raw");
+    const first = raw().get<{ y: string }>("select min(substr(date, 1, 4)) as y from (select date from sales_documents union all select date from payments union all select date from purchase_documents)")!.y;
+    const today = new Date().toLocaleDateString("sv-SE");
+    const started = performance.now();
+    expect((await gerant.post(`${L}/start`, { year: first })).status).toBe(200);
+    expect(performance.now() - started).toBeLessThan(4_000);
+    const rows = (await get(`${L}/balance`)).items as any[];
+    const of = (test: RegExp) => rows.filter((r) => test.test(r.account)).reduce((n, r) => n + r.closing, 0);
+    expect(rows.reduce((n, r) => n + r.closing, 0)).toBe(0);
+    // customers and suppliers: invoices − credit notes − payments that stand, as the statements of account
+    const owed = (kind: "customer" | "supplier", table: string, normal: string) => raw().get<{ n: number }>(
+      `select (select sum(case when type = 'invoice' then total else -total end) from ${table} where type in ('invoice', 'credit_note') and status = 'validated')
+        - (select coalesce(sum(case when direction = ? then amount + withholding else -amount - withholding end), 0) from payments where party_kind = ? and status = 'validated' and instrument_status <> 'rejected') as n`, normal, kind)!.n;
+    expect(of(/^411/)).toBe(owed("customer", "sales_documents", "in"));
+    expect(-of(/^401/)).toBe(owed("supplier", "purchase_documents", "out"));
+    const paper = (method: string) => raw().get<{ n: number }>("select coalesce(sum(amount), 0) as n from payments where direction = 'in' and method = ? and status = 'validated' and instrument_status in ('pending', 'deposited')", method)!.n;
+    expect([of(/^5312/), of(/^413/)]).toEqual([paper("check"), paper("draft")]);
+    // what a customer has settled is lettered, what is owed is not
+    const open = raw().get<{ n: number }>("select sum(debit - credit) as n from ledger_lines where account = '411' and letter is not null")!.n;
+    expect(open).toBe(0);
+    // the TVA of a month: the accounts and the declaration
+    const month = today.slice(0, 7);
+    // on the first days of a month there may be nothing yet: zero on both sides
+    const d = (await get(`/accounting/declarations/${month}`)).figures;
+    const vat = (list: any[]) => list.reduce((n, x) => n + x.vat, 0);
+    const moved = raw().get<{ out: number; back: number }>("select coalesce(sum(case when l.account = '43671' then l.credit - l.debit else 0 end), 0) as out, coalesce(sum(case when l.account in ('43666', '43662') then l.debit - l.credit else 0 end), 0) as back from ledger_lines l join ledger_entries e on e.id = l.entry_id where e.journal in ('VT', 'AC') and e.date like ?", `${month}%`)!;
+    expect([moved.out, moved.back]).toEqual([vat(d.sales.invoiced) - vat(d.sales.credited), vat(d.purchases.invoiced) - vat(d.purchases.credited)]);
+    const st = await get(`${L}/statements`);
+    expect(st.gap).toBe(0);
+    expect(st.result + of(/^[67]/)).toBe(0);
+    // every screen opens
+    for (const url of ["/overview", "/bank", "/assets", "/closing/months", "/closing/opening", `/closing/years/${today.slice(0, 4)}`]) await get(L + url);
+    // reading twice writes nothing
+    const count = () => raw().get<{ n: number; id: number }>("select count(*) as n, max(id) as id from ledger_lines")!;
+    const before = count();
+    await get(`${L}/overview`);
+    expect(count()).toEqual(before);
+  });
 });

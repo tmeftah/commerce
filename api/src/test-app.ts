@@ -30,6 +30,16 @@ export async function startApp({ demo = "short" }: { demo?: "short" | "full" } =
   closeDb = () => sqlite.close();
 }
 
+/** The same data, started again with other modules (`MODULES`). */
+export async function restartApp(modules: string) {
+  const { config } = await import("./config");
+  const { runSeed } = await import("./db/seed");
+  const { createApp } = await import("./app");
+  config.modules = modules.split(",");
+  await runSeed();
+  app = createApp();
+}
+
 export function stopApp() {
   closeDb?.();
   fs.rmSync(dir, { recursive: true, force: true });

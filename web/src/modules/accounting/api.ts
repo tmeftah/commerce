@@ -1,7 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import type { Declaration, DeclarationInputs, MonthFigures, TaxGroup, TaxSettings } from "@app/shared";
+import type { Declaration, DeclarationInBooks, DeclarationInputs, DeclarationMonth, MonthFigures, TaxGroup, TaxSettings, TypedInBooks } from "@app/shared";
 import { api } from "@/lib/api";
-import { useAuth } from "@/lib/auth";
 
 export const DECLARATIONS = "/accounting/declarations";
 
@@ -29,19 +28,13 @@ export interface DeclarationView {
   reference: string | null;
   reopened: number;
   updatedAt: string | null;
+  books: DeclarationInBooks | null;
+  /** What the accounts have for this month and no document of the application has. */
+  typedInBooks: TypedInBooks | null;
 }
 
-export type MonthState = "filed" | "running" | "late" | "due";
-export interface MonthRow {
-  period: string;
-  deadline: string;
-  state: MonthState;
-  vatDue: number;
-  vatCredit: number;
-  total: number;
-  filedOn: string | null;
-  reference: string | null;
-}
+/** `books`: once filed, its payment in the accounts, when they are kept here. */
+export type MonthRow = DeclarationMonth & { books: DeclarationInBooks | null };
 
 export type JournalKind = "sales" | "purchases" | "withheld" | "suffered";
 export interface JournalRow {
@@ -131,18 +124,5 @@ export interface DossierPreview {
 }
 export const DOSSIER = "/accounting/dossier";
 export const useDossier = (from: string, to: string) => useQuery({ queryKey: [DOSSIER, from, to], queryFn: () => api.get<DossierPreview>(DOSSIER, { from, to }), staleTime: 0 });
-
-const OPENED_BY: [string, string[]][] = [
-  ["/sales/", ["sales.invoice.view", "sales.credit_note.view", "sales.delivery.view"]],
-  ["/purchases/", ["purchases.invoice.view", "purchases.credit_note.view"]],
-  ["/payments/", ["payments.customer.view", "payments.customer.edit", "payments.supplier.view", "payments.supplier.edit"]],
-  ["/suppliers/", ["products.suppliers.view", "products.suppliers.manage"]],
-  ["/accounting/", ["accounting.declaration.view"]],
-];
-/** Whether the user may open this screen: someone who only follows the taxes sees names, not dead links. */
-export function useMayOpen() {
-  const { can } = useAuth();
-  return (url: string) => can(OPENED_BY.find(([start]) => url.startsWith(start))?.[1] ?? []);
-}
 
 export const capital = (s: string) => s[0].toUpperCase() + s.slice(1);

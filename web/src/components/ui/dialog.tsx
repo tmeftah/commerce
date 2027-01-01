@@ -14,6 +14,7 @@ export function Dialog({
   footer,
   className,
   onSubmit,
+  dirty,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
@@ -24,10 +25,17 @@ export function Dialog({
   className?: string;
   /** When set, the body is a form: Enter in a field and Ctrl/⌘+Enter submit. */
   onSubmit?: () => void;
+  /** Something was typed: a click outside does nothing, Esc and × ask before losing it. */
+  dirty?: boolean;
 }) {
+  const confirm = useConfirm();
+  const change = async (v: boolean) => {
+    if (!v && dirty && (await confirm({ title: "Abandonner la saisie ?", message: "Ce que vous avez tapé sera perdu.", confirmLabel: "Abandonner" })) === false) return;
+    onOpenChange(v);
+  };
   const Body = onSubmit ? "form" : "div";
   return (
-    <D.Root open={open} onOpenChange={onOpenChange}>
+    <D.Root open={open} onOpenChange={(v) => void change(v)}>
       <D.Portal>
         <D.Overlay className="fixed inset-0 z-40 bg-black/25 animate-in backdrop-blur-[1px] dark:bg-black/50" />
         <D.Content
@@ -35,6 +43,15 @@ export function Dialog({
             "fixed left-1/2 top-[12vh] z-50 flex max-h-[80vh] w-[min(560px,calc(100vw-32px))] -translate-x-1/2 flex-col rounded-lg border border-border bg-panel shadow-pop outline-none animate-pop",
             className,
           )}
+          onInteractOutside={dirty ? (e) => e.preventDefault() : undefined}
+          onOpenAutoFocus={(e) => {
+            // the first field rather than the × that closes
+            const field = onSubmit && (e.currentTarget as HTMLElement).querySelector<HTMLElement>("input:not([type=hidden]):not(:disabled), select:not(:disabled), textarea:not(:disabled)");
+            if (field) {
+              e.preventDefault();
+              field.focus();
+            }
+          }}
           onKeyDown={(e) => {
             // not with Shift: the Ctrl+Shift+Enter that asked to validate must not also answer
             if (onSubmit && e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.shiftKey) {

@@ -404,13 +404,13 @@ export function instrumentAction(tx: Tx, ids: number[], action: InstrumentAction
     tx.update(payments).set({ instrumentStatus: "paid", paidAt: opts.date }).where(inArray(payments.id, ids)).run();
   } else if (action === "rejected") {
     if (!opts.reason) throw validationError({ reason: "Motif requis." });
-    tx.update(payments).set({ instrumentStatus: "rejected", rejectedAt: opts.date, rejectReason: opts.reason, paidAt: null }).where(inArray(payments.id, ids)).run();
+    tx.update(payments).set({ instrumentStatus: "rejected", rejectedAt: opts.date, rejectReason: opts.reason }).where(inArray(payments.id, ids)).run();
   } else {
     // back to the portfolio: out of its deposit slip, or a rejected effect presented again
     // one by one, so that each effect sees what the previous one settles again
     for (const p of rows) {
       if (p.instrumentStatus === "rejected") assertAllocationsStillFit(tx, p.id, p.partyKind);
-      tx.update(payments).set({ instrumentStatus: "pending", depositId: null, rejectedAt: null, rejectReason: null }).where(eq(payments.id, p.id)).run();
+      tx.update(payments).set({ instrumentStatus: "pending", depositId: null, paidAt: null, rejectedAt: null, rejectReason: null }).where(eq(payments.id, p.id)).run();
     }
   }
   return depositId;

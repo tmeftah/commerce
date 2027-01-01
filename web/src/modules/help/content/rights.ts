@@ -44,4 +44,12 @@ export const RIGHTS: Record<string, string> = {
   "accounting.tej.file": "Préparer et suivre le fichier TEJ des retenues",
   "accounting.dossier.export": "Télécharger le dossier fiscal (Excel) pour l'expert-comptable",
   "accounting.settings.manage": "Paramètres fiscaux (échéance, taux)",
+  "ledger.books.view": "Voir la comptabilité (écritures, comptes, états financiers)",
+  "ledger.entries.edit": "Saisir des opérations et des écritures",
+  "ledger.bank.manage": "Importer et rapprocher les relevés de banque",
+  "ledger.assets.manage": "Gérer les immobilisations",
+  "ledger.accounts.manage": "Gérer le plan comptable et les comptes automatiques",
+  "ledger.books.close": "Démarrer, valider les mois et clôturer l'exercice",
+  "ledger.books.export": "Télécharger les livres comptables (Excel, fichier d'écritures)",
+  "ledger.books.reopen": "Rouvrir un mois validé ou un exercice clôturé",
 };

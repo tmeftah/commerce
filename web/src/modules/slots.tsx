@@ -1,7 +1,7 @@
 // Places where a module can render UI inside another module's screens, without either
 // importing the other (e.g. the stock module adds a warehouse picker to sales documents).
 import type { ComponentType } from "react";
-import type { DocumentType, PartyKind, PurchaseType } from "@app/shared";
+import type { DeclarationInBooks, DocumentType, PartyKind, PurchaseType } from "@app/shared";
 import { useAuth } from "@/lib/auth";
 import { activeModules } from "./registry";
 
@@ -33,6 +33,8 @@ export interface SlotProps {
    * `from` is the screen showing them; `hotkeys` enables their shortcuts there.
    */
   "party.links": { kind: PartyKind; id: number; from: "document" | "card" | "statement" | "payment"; hotkeys?: boolean };
+  /** Payment of a filed tax declaration in the accounts: under what there is to pay, or in a row of the list (`compact`). */
+  "declaration.payment": { period: string; books: DeclarationInBooks; compact?: boolean };
   /** Toolbar of the stock levels page (null = all warehouses). */
   "stock.levels.actions": { warehouseId: number | null };
   /** Right column of the product page, for an existing product. */

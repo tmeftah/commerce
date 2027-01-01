@@ -14,7 +14,7 @@ import type { ApiModule, AppEnv } from "../types";
 import { buildDossier, dossierLabel, dossierName, dossierPreview, periodsBetween } from "./dossier";
 import { accountingRadar } from "./radar";
 import { taxDeclarations, tejFiles } from "./schema";
-import { blockers, declarationRow, journal, loadDeclaration, taxSettings, withholdings, yearOverview } from "./service";
+import { blockers, declarationMonths, declarationRow, declarationView, journal, loadDeclaration, taxSettings, withholdings, yearOverview } from "./service";
 import { tejFile, tejFilesOf, tejMonth } from "./tej";
 
 const AC = {
@@ -73,7 +73,7 @@ const declarations = new Hono<AppEnv>()
     if (!/^20\d{2}$/.test(year)) throw notFound("Année introuvable.");
     return c.json({ year, items: yearOverview(year) });
   })
-  .get("/:period", requirePerm(AC.view), (c) => c.json(loadDeclaration(periodParam(c.req.param("period")))))
+  .get("/:period", requirePerm(AC.view), (c) => c.json(declarationView(periodParam(c.req.param("period")))))
   .put("/:period", requirePerm(AC.edit), async (c) => {
     const period = periodParam(c.req.param("period"));
     const { inputs, updatedAt } = await body(c, z.object({ inputs: inputsSchema, updatedAt: version }));
@@ -89,7 +89,7 @@ const declarations = new Hono<AppEnv>()
       } else id = tx.insert(taxDeclarations).values({ period, inputs }).returning({ id: taxDeclarations.id }).get().id;
       audit(c.get("user"), "update", ENTITY, id!, `Déclaration ${periodLabel(period)}`, { before: row?.inputs ?? null, after: inputs }, tx);
     });
-    return c.json(loadDeclaration(period));
+    return c.json(declarationView(period));
   })
   /** Freezes the figures and closes the month: its documents can't change any more. */
   .post("/:period/file", requirePerm(AC.file), async (c) => {
@@ -119,7 +119,7 @@ const declarations = new Hono<AppEnv>()
       if (!closedUntil || closedUntil < end) setSetting("closing", { closedUntil: end }, tx);
       audit(user, "file", ENTITY, id, `Déclaration ${periodLabel(period)} déposée : ${formatAmount(d.declaration.total)} DT`, { reference: input.reference, filedOn: input.filedOn, declaration: d.declaration }, tx);
     });
-    return c.json(loadDeclaration(period));
+    return c.json(declarationView(period));
   })
   .put("/:period/reference", requirePerm(AC.file), async (c) => {
     const period = periodParam(c.req.param("period"));
@@ -130,7 +130,7 @@ const declarations = new Hono<AppEnv>()
       tx.update(taxDeclarations).set({ reference }).where(eq(taxDeclarations.id, row.id)).run();
       audit(c.get("user"), "update", ENTITY, row.id, `Déclaration ${periodLabel(period)} : n° de dépôt`, { before: row.reference, after: reference }, tx);
     });
-    return c.json(loadDeclaration(period));
+    return c.json(declarationView(period));
   })
   /** For a corrective declaration. The log keeps what had been filed. */
   .post("/:period/reopen", requirePerm(AC.reopen), async (c) => {
@@ -148,7 +148,7 @@ const declarations = new Hono<AppEnv>()
         .where(eq(taxDeclarations.id, row.id)).run();
       audit(c.get("user"), "reopen", ENTITY, row.id, `Déclaration ${periodLabel(period)} rouverte : ${reason}`, { reason, filedOn: row.filedOn, reference: row.reference, snapshot: row.snapshot }, tx);
     });
-    return c.json(loadDeclaration(period));
+    return c.json(declarationView(period));
   });
 
 /** Certificates of the retenues à la source, for the TEJ platform. The user uploads the files there. */
@@ -250,7 +250,7 @@ const dossier = new Hono<AppEnv>()
 
 export const accountingModule: ApiModule = {
   id: "accounting",
-  name: "Comptabilité",
+  name: "Impôts",
   description: "Déclaration mensuelle des impôts, journaux de TVA et de retenues, contrôles avant dépôt.",
   dependsOn: ["products", "sales", "purchases", "payments"],
   permissions: [
@@ -287,5 +287,6 @@ export const accountingModule: ApiModule = {
       }),
   hooks: {
     "radar.report": ({ user, today, settings }) => (can(user, AC.view) ? accountingRadar(today, settings) : { signals: [] }),
+    "declaration.months": (tx, periods, user) => (can(user, AC.view) ? declarationMonths(periods, tx) : []),
   },
 };
