@@ -186,7 +186,7 @@ export function CommandPalette() {
                   })}
                   <Command.Item value="hit:help:ask" onSelect={() => go(`/help?q=${encodeURIComponent(q.trim())}`)} className={itemClass + " h-9"}>
                     <MessageCircleQuestion size={15} className="text-fg-subtle" />
-                    <span className="truncate">Poser la question « {q.trim()} »</span>
+                    <span className="truncate">Chercher « {q.trim()} » dans l'aide</span>
                   </Command.Item>
                 </Command.Group>
               )}

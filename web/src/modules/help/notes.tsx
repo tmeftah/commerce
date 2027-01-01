@@ -98,7 +98,7 @@ export function NoteDialog({ note, initial, about, question, onClose }: { note?:
   }, { form: f, invalidate: REFRESH, success: "Note enregistrée", onSuccess: onClose });
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()} title={note ? "Modifier la note" : question ? "Répondre à l'équipe" : "Nouvelle note"} dirty={f.dirty} onSubmit={() => save.mutate(undefined)}
-      description={about ? `À propos de : ${about}. Elle s'affichera aussi là-bas.` : "Ce qu'il faut savoir dans votre société. On la retrouve en posant une question."}
+      description={about ? `À propos de : ${about}. Elle s'affichera aussi là-bas.` : "Ce qu'il faut savoir dans votre société. On la retrouve avec la recherche du manuel."}
       footer={<><Button variant="ghost" onClick={onClose}>Annuler</Button><Button variant="primary" type="submit" loading={save.isPending} shortcut="mod+enter">Enregistrer</Button></>}>
       <div className="flex flex-col gap-3">
         <Field label="Titre" error={f.errors.title} required><Input autoFocus value={v.title} invalid={!!f.errors.title} placeholder="STEG du dépôt : comment on la paie" onChange={(e) => f.set("title", e.target.value)} /></Field>

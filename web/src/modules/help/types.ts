@@ -115,10 +115,3 @@ export interface Release {
   summary: string;
   changes: Change[];
 }
-
-export interface Path {
-  id: string;
-  label: string;
-  summary: string;
-  articles: string[];
-}

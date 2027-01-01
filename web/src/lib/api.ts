@@ -1,5 +1,6 @@
 import { saveBlob } from "./csv";
 import { recordIncident } from "./incidents";
+import { PICTURE } from "./picture";
 
 export class ApiError extends Error {
   constructor(
@@ -38,6 +39,7 @@ export const setUnauthorizedHandler = (fn: () => void) => {
 
 /** fetch, remembering a server that can't be reached. */
 async function send(method: string, path: string, query?: Query, init: RequestInit = {}): Promise<Response> {
+  if (PICTURE && method !== "GET") throw new ApiError(0, "picture", "Image du manuel : rien n'y est enregistré.");
   try {
     return await fetch(url(path, query), { method, credentials: "same-origin", ...init });
   } catch (e) {

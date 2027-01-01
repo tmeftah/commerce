@@ -27,7 +27,7 @@ export function MemoryPage() {
   const sorted = [...shown].sort((a, b) => (a.remindOn ?? "9999").localeCompare(b.remindOn ?? "9999"));
   return (
     <HelpShell>
-      <SectionTitle note="Ce que le manuel ne peut pas savoir : vos habitudes, vos contacts, vos échéances. On le retrouve en posant une question."
+      <SectionTitle note="Ce que le manuel ne peut pas savoir : vos habitudes, vos contacts, vos échéances. On le retrouve avec la recherche."
         action={<Button variant="primary" icon={<Plus size={14} />} onClick={() => setAdd(true)}>Nouvelle note</Button>}>La mémoire de la société</SectionTitle>
       {can(SHARE) && <OpenQuestions />}
       {notes && !notes.length ? (

@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, BookmarkPlus, Check, Clock, Search, TriangleAlert } from "lucide-react";
-import { formatAmount, parseQuestion, type AskFact, type Story, type StorySubject } from "@app/shared";
+import { formatAmount, type AskFact, type Story, type StorySubject } from "@app/shared";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/misc";
 import { api } from "@/lib/api";
@@ -12,11 +12,11 @@ import { cn, formatDate, todayISO } from "@/lib/utils";
 import { caseOf } from "./cases/content";
 import { article } from "./content";
 import { NoteCard, notesFor, QUESTIONS, useNotes } from "./notes";
-import { Next, toView, type View } from "./results";
+import { hitKey, hitTitle, toView, type View } from "./results";
 import { useHelpScope } from "./scope";
-import { searchHelp, valuesFrom } from "./search";
+import { plain, searchHelp, type HelpHit } from "./search";
+import { hitLink, Where } from "./search-field";
 import { StillStuck } from "./support";
-import { Shown } from "./views";
 
 export const ASK = "/core/ask";
 /** What the company's own data answers. Nothing for a question about how to do something. */
@@ -66,33 +66,38 @@ export function FactCard({ fact: f, narrow, onCase }: { fact: AskFact; narrow?: 
   );
 }
 
-/** The answer itself, not a list of pages: figures of the company, its notes, and the best of the handbook shown whole. */
-export function Answer({ q, narrow, open }: { q: string; narrow?: boolean; open: (v: View) => void }) {
+/** What a search gives: figures of the company, its notes, then the pages of the book that speak of it. `url`: with the figures that were typed. */
+export function Answer({ q, narrow, open }: { q: string; narrow?: boolean; open: (v: View, url?: string) => void }) {
   const { facts, loading, notes, hits } = useAnswer(q);
-  const question = useMemo(() => parseQuestion(q, todayISO()), [q]);
-  const first = hits[0];
-  // what is much further from the question is not about it
-  const views = useMemo(() => hits.filter((h) => h.score >= hits[0].score * 0.6).map(toView), [hits]);
-  const from = useMemo(() => (first?.type === "case" ? valuesFrom(first.case, question) : undefined), [first, question]);
-  // the figures first: what the handbook says would push them away while they are read
-  if (loading) return <p className="text-[13px] text-fg-subtle" role="status">Je regarde…</p>;
+  // what is much further from the search is not about it
+  const pages = useMemo(() => hits.filter((h) => h.score >= hits[0].score * 0.45).slice(0, facts.length ? 3 : 12), [hits, facts.length]);
+  // the figures first: the pages would push them away while they are read
+  if (loading) return <p className="text-[13px] text-fg-subtle" role="status">Recherche…</p>;
   if (!facts.length && !notes.length && !hits.length) return <Nothing q={q} narrow={narrow} />;
-  // several answers are as good: say so at once rather than after a long page
-  const doubt = !facts.length && hits.length > 1 && hits[1].score > first.score * 0.9 && !(first.type === "case" && first.sure);
   return (
     <div className={cn("flex flex-col", narrow ? "gap-5" : "gap-8")}>
       {facts.map((f) => <FactCard key={f.id} fact={f} narrow={narrow} onCase={(id) => open({ type: "case", id })} />)}
       {notes.length > 0 && <section aria-label="Dans votre mémoire" className={cn("grid items-start gap-2", !narrow && "sm:grid-cols-2")}>{notes.map((n) => <NoteCard key={n.id} note={n} />)}</section>}
-      {facts.length ? <Next narrow={narrow} views={views.slice(0, 3)} open={open} /> : first && (
-        <>
-          {doubt && <Next narrow={narrow} title="Vous parliez peut-être d'autre chose" views={views.slice(1, 4)} open={open} />}
-          <Shown view={views[0]} from={from} narrow={narrow} open={open} more={doubt ? [] : views.slice(1, 6)} />
-        </>
+      {pages.length > 0 && (
+        <ol aria-label="Dans le manuel" className="divide-y divide-border">
+          {pages.map((h) => {
+            const v = toView(h);
+            return (
+              <li key={hitKey(h)}>
+                <button type="button" onClick={() => open(v, hitLink(h, q))} className={cn("group block w-full text-left", narrow ? "py-2.5" : "py-3.5")}>
+                  <span className="flex items-baseline justify-between gap-4"><span className={cn("font-medium group-hover:underline", narrow ? "text-[13.5px]" : "text-[15px]")}>{hitTitle(h)}</span>{!narrow && <Where view={v} className="shrink-0" />}</span>
+                  <span className={cn("mt-0.5 line-clamp-2 block leading-relaxed text-fg-muted", narrow ? "text-[12.5px]" : "text-[13px]")}>{plain(excerpt(h))}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ol>
       )}
       <KeepQuestion q={q} />
     </div>
   );
 }
+const excerpt = (h: HelpHit) => (h.type === "article" ? h.article.summary : h.type === "case" ? h.case.story : h.type === "message" ? h.message.why : h.assistant.summary);
 
 /** Nothing leaves without a click: what people look for is theirs until they say so. */
 function KeepQuestion({ q, main }: { q: string; main?: boolean }) {
@@ -110,7 +115,7 @@ function KeepQuestion({ q, main }: { q: string; main?: boolean }) {
 function Nothing({ q, narrow }: { q: string; narrow?: boolean }) {
   return (
     <div>
-      <EmptyState icon={<Search size={18} />} title="Je n'ai pas encore la réponse" action={<KeepQuestion q={q} main />}>Essayez avec d'autres mots, ou gardez la question : la personne qui tient les notes de la société la verra et pourra y répondre.</EmptyState>
+      <EmptyState icon={<Search size={18} />} title="Rien trouvé" action={<KeepQuestion q={q} main />}>Essayez avec d'autres mots, ou gardez la question : la personne qui tient les notes de la société la verra et pourra y répondre.</EmptyState>
       {!narrow && <StillStuck />}
     </div>
   );

@@ -87,7 +87,7 @@ export function HelpPanel() {
         {view && <button type="button" className={iconButton} aria-label="Retour" title="Retour" onClick={() => { setStack(stack.slice(0, -1)); setQ(""); }}><ArrowLeft size={15} /></button>}
         <div className="relative min-w-0 flex-1">
           <Search size={13} className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-fg-subtle" />
-          <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} aria-label="Chercher dans l'aide" placeholder="Posez une question"
+          <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} aria-label="Chercher dans l'aide" placeholder="Rechercher dans l'aide"
             onKeyDown={(e) => { if (e.key === "Enter" && hits[0]) go(toView(hits[0])); }}
             className="h-7 w-full rounded-md bg-subtle pl-7 pr-2 text-[13px] outline-none focus-visible:outline-1" />
         </div>
@@ -96,8 +96,8 @@ export function HelpPanel() {
       </div>
       <div ref={body} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto p-4 outline-none">
         {q.trim() ? (
-          asked && <Answer key={asked} narrow q={asked} open={go} />
-        ) : view ? <Shown key={viewUrl(view)} narrow view={view} open={go} /> : (
+          asked && <Answer key={asked} narrow q={asked} open={(v) => go(v)} />
+        ) : view ? <Shown key={viewUrl(view)} view={view} open={go} /> : (
           <>
             {story && <StoryView of={story} onCase={(id) => go({ type: "case", id })} onArticle={(id) => go({ type: "article", id })} />}
             <Next narrow title={story ? "On demande aussi" : "On demande souvent ici"} views={ideas} open={go} />

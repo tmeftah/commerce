@@ -690,7 +690,7 @@ Code: `web/src/modules/home/`, `shared/src/radar.ts`, `api/src/core/radar.ts`. "
 
 The first support of the customer is in the app: `F1` or the `?` of any screen opens the help of that screen, `/help`
 is the whole handbook. It holds articles, playable examples, simulators, guided tours, decision assistants, the
-explanation of every refusal, and the change log. It also answers questions (see *Asking* below). All of it is in `web/src/modules/help/`:
+explanation of every refusal, and the change log. It also answers questions (see *Searching* below). All of it is in `web/src/modules/help/`:
 
 | To change | File |
 |---|---|
@@ -700,6 +700,7 @@ explanation of every refusal, and the change log. It also answers questions (see
 | A guided tour on the real screens | `content/tours.ts` |
 | A playable example (fictional data, no request) | `demo/scenes-*.tsx` |
 | A simulator (uses the calculations of `shared/`) | `labs.tsx` |
+| The order of the book, and where each situation is told | `content/book.ts` |
 | A real-life situation, its figures, entries and « Et si » | `cases/content/<group>.ts` |
 | Words people use for the same thing (also Tunisian) | `SAME_WORDS` in `shared/src/ask.ts` |
 | **The change log. Its first entry is the version of the app** | `content/changelog.ts` |
@@ -718,15 +719,24 @@ It can't see that a *calculation* or a *rule* changed, nor that an example (`dem
 check those by hand. Reading progress is kept in the browser of each user, not in the database. The message for the
 support is only copied, nothing is sent.
 
-**No sections.** The help has one field and shows one whole answer at a time (`thread.tsx`, `views.tsx`): what kind of content it is
-(article, situation, message, assistant) matters to the code, never to the reader. Don't add tabs, filters or lists by category: what is
-close to an answer is offered under it (`Next`), and the start page mixes everything, first what concerns this user. Every answer has an
-address, and the conversation is the list of the addresses visited (`sessionStorage`). `F1` shows the same answers in a panel.
+**A book.** `/help` is a manual read from start to finish (`pages.tsx`, `shell.tsx`): chapters in the order of the work, always listed on
+the left, one page per article. `content/book.ts` is its table of contents, and says on which page each situation is told: a new article
+or situation must be placed there (a test checks, and that it sits with its own module). Chat, tabs and lists by category were tried and
+refused: don't bring them back. What a page is made of:
 
-**Asking.** One field answers from four places. No AI service and no request outside the server: it matches words, it does not reason.
+- **Its picture** (`picture.tsx`) is the real screen in a frame, with the data and the rights of the reader, so it never gets old. The
+  frame is recognised by `lib/picture.ts`: no menu, no focus, and `api.ts` refuses everything but reading. The numbers come from the
+  `{{names}}` in the first steps of the article, looked up on the screen. An article with a playable example shows that instead.
+- **Its situation**: the first of the page is told inside the text, the others are listed under it; then the refusals of `messages.ts`
+  that name this article.
+- The opening of a chapter has a drawing (`art.tsx`, plain SVG in the colours of the theme).
+
+`F1` shows the same content in a panel (`panel.tsx`, `views.tsx`).
+
+**Searching.** The search on top of the book, `F1` and `Ctrl K` look in four places. No AI service and no request outside the server: it matches words, it does not reason.
 
 - **The question** (`shared/src/ask.ts`): `parseQuestion` takes out amounts, rate, period and document numbers; `askTerms` widens
-  the other words with their synonyms. `followUp` joins "et avec 500 DT ?" to the question before. `help/search.ts` ranks articles, messages and situations with them.
+  the other words with their synonyms. `help/search.ts` ranks articles, messages and situations with them.
 - **Situations** (`cases/`): a `Case` is a function of its figures (`play(values)`), so that everything shown follows from them.
   The entries come from `cases/book.ts`, never typed by hand. `api/src/cases.test.ts` plays them with many figures, and compares
   the entries of `book.ts` with those the real application writes. **When it fails after a change in the books, fix `book.ts`.**

@@ -8,6 +8,7 @@ import { BACK_KEYS, FORWARD_KEYS, useHistoryNav } from "@/lib/history";
 import { shortcutLabel, useHotkey } from "@/lib/hotkeys";
 import { useCurrentSection } from "@/lib/nav-section";
 import { cn, isMac, modKey } from "@/lib/utils";
+import { PICTURE } from "@/lib/picture";
 import { HelpPanel } from "@/modules/help/panel";
 import { useHelpState } from "@/modules/help/state";
 import { TourCoach } from "@/modules/help/tour";
@@ -85,6 +86,10 @@ function HistoryButtons() {
 }
 
 export function Layout() {
+  return PICTURE ? <main className="h-full overflow-hidden bg-bg"><Outlet /></main> : <FullLayout />;
+}
+
+function FullLayout() {
   const { me, can, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();

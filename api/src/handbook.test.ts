@@ -5,7 +5,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { session, startApp, stopApp } from "./test-app";
-import { ARTICLES, article, articlesFor, PATHS } from "../../web/src/modules/help/content";
+import { ARTICLES, article, articlesFor } from "../../web/src/modules/help/content";
+import { BOOK } from "../../web/src/modules/help/content/book";
 import { ASSISTANTS, assistant } from "../../web/src/modules/help/content/assistants";
 import { CHANGELOG } from "../../web/src/modules/help/content/changelog";
 import { explain, MESSAGES } from "../../web/src/modules/help/content/messages";
@@ -48,7 +49,7 @@ const texts: { at: string; x: string }[] = [
 
 describe("handbook: links", () => {
   it("has no two entries with the same id", () => {
-    for (const list of [ARTICLES, MESSAGES, ASSISTANTS, TOURS, PATHS]) expect(unique(ids(list))).toEqual([]);
+    for (const list of [ARTICLES, MESSAGES, ASSISTANTS, TOURS, BOOK]) expect(unique(ids(list))).toEqual([]);
   });
 
   it("only links to articles that exist", () => {
@@ -56,7 +57,7 @@ describe("handbook: links", () => {
       ...texts.flatMap(({ at, x }) => [...x.matchAll(/\]\(([a-z0-9-]+)\)/g)].map((m) => [at, m[1]])),
       ...ARTICLES.flatMap((a) => (a.related ?? []).map((r) => [a.id, r])),
       ...MESSAGES.flatMap((m) => (m.article ? [[m.id, m.article]] : [])),
-      ...PATHS.flatMap((p) => p.articles.map((x) => [p.id, x])),
+      ...BOOK.flatMap((c) => [...c.sections, ...c.flow].map((x) => [c.id, x.article])),
       ...CHANGELOG.flatMap((r) => r.changes.flatMap((c) => (c.article ? [[r.version, c.article]] : []))),
       ...ASSISTANTS.flatMap((a) => Object.values(a.nodes).flatMap((n) => (n.answer?.article ? [[a.id, n.answer.article]] : []))),
       ...read(path.join(WEB, "modules/help"), (f) => /^(demo\/.*|labs|panel|checklist)\.?.*tsx$/.test(f)).flatMap((s) => [...s.text.matchAll(/article: "([^"]+)"/g)].map((m) => [s.file, m[1]])),
@@ -67,6 +68,7 @@ describe("handbook: links", () => {
   it("opens screens that exist", () => {
     const urls = [
       ...ARTICLES.flatMap((a) => (a.open ? [a.open.to] : [])),
+      ...BOOK.flatMap((c) => c.sections.flatMap((x) => (x.shot ? [x.shot] : []))),
       ...moments.flatMap((m) => (m.open ? [m.open.to] : [])),
       ...read(path.join(WEB, "modules/help/demo"), (f) => f.endsWith(".tsx")).flatMap((s) => [...s.text.matchAll(/\bto: "(\/[^"]*)"/g)].map((m) => m[1])),
     ];
@@ -84,6 +86,21 @@ describe("handbook: links", () => {
       if (b.t === "tour") expect(tour(b.id), a.id).toBeDefined();
       if (b.t === "assistant") expect(assistant(b.id), a.id).toBeDefined();
     }
+  });
+});
+
+describe("handbook: the book", () => {
+  const pages = BOOK.flatMap((c) => c.sections);
+  it("has every article and every situation, once", () => {
+    const sorted = (list: string[]) => [...list].sort();
+    expect(sorted(pages.map((p) => p.article)), "place them in web/src/modules/help/content/book.ts").toEqual(sorted(ids(ARTICLES)));
+    expect(sorted(pages.flatMap((p) => p.cases ?? [])), "place them in web/src/modules/help/content/book.ts").toEqual(sorted(ids(CASES)));
+  });
+  it("loses no situation when a module is off: each is told on a page of its own module", () => {
+    expect(pages.flatMap((p) => (p.cases ?? []).filter((id) => CASES.find((c) => c.id === id)!.topic !== article(p.article)!.topic).map((id) => `${p.article}: ${id}`))).toEqual([]);
+  });
+  it("points to pages of the same chapter at its opening", () => {
+    expect(BOOK.flatMap((c) => c.flow.filter((f) => !c.sections.some((x) => x.article === f.article)).map((f) => `${c.id}: ${f.article}`))).toEqual([]);
   });
 });
 
