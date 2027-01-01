@@ -632,6 +632,12 @@ Rules, choice of the accounts, sources and what the expert-comptable has to conf
 - **Year-end cut-off**: `cutoffLines` (`closing.ts`) finds goods delivered or received and not invoiced, and invoices of the
   year booked after it. Booked as `cutoff:Y`, with its opposite `uncutoff:Y` on 1 January. Typed ones (`CUTOFFS`) have
   their opposite as `mirror:<id>`, which follows them. HT only. Tests: `api/src/ledger-flexible.test.ts`.
+- **Cash flow** (`shared/src/ledger/cashflow.ts`): each account outside the cash is on one line, so the total equals the
+  movement of the cash; a difference shows in `gap` of the statements. What balances don't tell (assets bought or sold,
+  loans) is read from the entries by `cashYear` (`reports.ts`).
+- **Taxable result** (`shared/src/ledger/taxresult.ts`, `ledger/tax.ts`, table `ledger_tax`): an amount typed wins over the
+  one the books propose; losses are worked out again from the year before, never stored. The tax of the closing comes from
+  it. Tests: `api/src/ledger-tax.test.ts`.
 - **Guided operations** (`shared/src/ledger/operations.ts`): the screen and the API build the entry with the same function.
 - **It learns** (`ledger_rules`): the account of a supplier, the account of a kind of bank line. A guessed account is
   marked « À confirmer ».

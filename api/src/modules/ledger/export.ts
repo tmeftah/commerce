@@ -1,4 +1,4 @@
-import { journalLabel, statementRows, type JournalCode } from "@app/shared";
+import { journalLabel, statementRows, TAX_LINES, TAX_REGIMES, type JournalCode, type StatementPart } from "@app/shared";
 import { DEFAULT_COMPANY, getSetting } from "../../core/services";
 import { db, type Tx } from "../../db/client";
 import { raw } from "../../db/raw";
@@ -6,6 +6,7 @@ import type { Column, Sheet } from "../../lib/xlsx";
 import { frDate } from "../../lib/http";
 import { listAssets } from "./assets";
 import { statements, trialBalance } from "./reports";
+import { taxResult } from "./tax";
 import { ledgerSettings } from "./settings";
 import { syncLedger } from "./sync";
 
@@ -29,6 +30,21 @@ export function entriesCsv(from: string, to: string, tx: Tx = db): string {
 
 const money = (header: string, sum = true): Column => ({ header, type: "amount", width: 15, sum });
 
+/** The way from the accounting result to the tax, line by line. */
+function taxSheet(year: string, tx: Tx): Sheet {
+  const { facts, input, result: r } = taxResult(year, tx);
+  const lines = (kind: string, sign: string) => TAX_LINES.filter((l) => l.kind === kind && r.amounts[l.id]).map((l): [string, number] => [`${sign} ${l.label}`, r.amounts[l.id]!]);
+  const rows: [string, number | null][] = [
+    ["Résultat comptable avant impôt", facts.profit], ...lines("add", "+"), ["Total des réintégrations", r.added], ...lines("deduct", "−"), ["Total des déductions", r.deducted],
+    ["Résultat fiscal avant provisions", r.beforeProvisions], ["− Provisions admises", r.allowed], ["− Déficits des années antérieures", r.lossesUsed], ["− Amortissements reportés", r.depreciationUsed], ["− Revenus non imposables", r.exempted],
+    r.loss ? ["Déficit de l'exercice, hors amortissements", r.loss] : ["Résultat imposable", r.taxable],
+    [`Impôt${r.minimum ? " minimum" : ""} (${TAX_REGIMES[input.regime].label})`, r.tax], ["Contribution sociale de solidarité", r.solidarity], ["Total dû pour l'exercice", r.total],
+    ...r.next.losses.map((l): [string, number] => [`À reporter : déficit ${l.year}`, l.amount]), ...(r.next.depreciation ? [["À reporter : amortissements", r.next.depreciation] as [string, number]] : []),
+    ...(input.note ? [[`Note : ${input.note}`, null] as [string, null]] : []),
+  ];
+  return { name: "Résultat fiscal", columns: [{ header: `Exercice ${year}`, width: 70 }, money(year, false)], rows, bold: rows.flatMap(([l], i) => (/^(Résultat|Total|Déficit)/.test(l) ? [i] : [])) };
+}
+
 /** Everything the expert-comptable asks for at the end of a year, in one file. */
 export function ledgerWorkbook(from: string, to: string, tx: Tx = db): Sheet[] {
   syncLedger(tx);
@@ -45,7 +61,7 @@ export function ledgerWorkbook(from: string, to: string, tx: Tx = db): Sheet[] {
     columns: [{ header: "Compte", width: 10 }, { header: "Intitulé", width: 46 }, ...(party ? [{ header: "Tiers", width: 34 }] : []), money("Ouverture débit"), money("Ouverture crédit"), money("Mouvements débit"), money("Mouvements crédit"), money("Solde débit"), money("Solde crédit")],
     rows: list.map((r) => [r.account, r.label, ...(party ? [r.partyName] : []), D(r.opening), D(-r.opening), r.debit || null, r.credit || null, D(r.closing), D(-r.closing)]),
   });
-  const statement = (name: string, part: "assets" | "liabilities" | "income"): Sheet => {
+  const statement = (name: string, part: StatementPart): Sheet => {
     const list = statementRows(st, part);
     return {
       name, bold: list.flatMap((r, i) => (r.bold ? [i] : [])),
@@ -68,7 +84,7 @@ export function ledgerWorkbook(from: string, to: string, tx: Tx = db): Sheet[] {
   }
   const year = to.slice(0, 4);
   return [
-    statement("Actif", "assets"), statement("Passif", "liabilities"), statement("État de résultat", "income"),
+    statement("Actif", "assets"), statement("Passif", "liabilities"), statement("État de résultat", "income"), statement("Flux de trésorerie", "cash"), taxSheet(to.slice(0, 4), tx),
     balanceSheet("Balance générale", trial, false),
     balanceSheet("Balance des tiers", byParty.filter((r) => r.partyId), true),
     {

@@ -162,6 +162,13 @@
       "when": 1798798311830,
       "tag": "0022_journaux_et_modeles",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1798799111892,
+      "tag": "0023_resultat_fiscal",
+      "breakpoints": true
     }
   ]
 }

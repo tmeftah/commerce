@@ -1,4 +1,4 @@
-import { chartLabel, computeStatements, shiftDate, VAT_KINDS, type AccountBalance, type JournalCode, type Statements, type VatKind } from "@app/shared";
+import { chartLabel, computeStatements, shiftDate, VAT_KINDS, type AccountBalance, type JournalCode, type Statements, type VatKind, computeCashFlow, isLoan, type CashDetail, type CashYear } from "@app/shared";
 import { raw } from "../../db/raw";
 import { db, type Tx } from "../../db/client";
 import { ledgerSettings, vatKindOf, vatRateOfAccount, vatSplit } from "./settings";
@@ -94,13 +94,46 @@ export function accountLedger(account: string, from: string, to: string, party?:
   return { opening, lines, closing: balance };
 }
 
+/** Movements of a year up to a day, and what the entries say that the balances don't: assets bought or sold, loans. */
+function cashYear(to: string, tx: Tx): CashYear {
+  const from = `${to.slice(0, 4)}-01-01`;
+  const rows = trialBalance(from, to, false, tx);
+  const labels = new Map(rows.map((r) => [r.account, r.label]));
+  // entry by entry: an asset sold or written off is not one bought, a loan moved to another account is not repaid
+  const lines = raw().all<{ id: number; key: string | null; account: string; n: number }>(
+    `select e.id, e.source_key as key, l.account, sum(l.debit - l.credit) as n from ledger_entries e join ledger_lines l on l.entry_id = e.id
+     where e.journal <> 'AN' and e.date between ? and ? and exists (select 1 from ledger_lines x where x.entry_id = e.id and (x.account glob '2*' or x.account glob '16*' or x.account glob '501*' or x.account glob '505*'))
+     group by e.id, l.account`, from, to);
+  const entries = new Map<number, typeof lines>();
+  for (const l of lines) (entries.get(l.id) ?? entries.set(l.id, []).get(l.id)!).push(l);
+  const bought = new Map<string, number>();
+  const detail: CashDetail = { bought: [], disposals: 0, transferred: 0, loansIn: 0, loansOut: 0 };
+  for (const e of entries.values()) {
+    const total = (t: RegExp) => e.reduce((n, l) => n + (t.test(l.account) ? l.n : 0), 0);
+    const has = (t: RegExp) => e.some((l) => t.test(l.account));
+    const assets = e.filter((l) => /^2/.test(l.account) && !/^2[5689]/.test(l.account));
+    if (assets.length) {
+      if (has(/^79/)) detail.transferred -= total(/^79/);
+      else if (e[0]!.key?.startsWith("disposal:") || has(/^[67]36|^28/)) detail.disposals += total(/^[67]36/);
+      else if (!has(/^[67]8|^29/)) for (const a of assets) bought.set(a.account, (bought.get(a.account) ?? 0) + a.n);
+    }
+    const loan = -e.reduce((n, l) => n + (isLoan(l.account) ? l.n : 0), 0);
+    if (loan > 0) detail.loansIn += loan;
+    else detail.loansOut -= loan;
+  }
+  detail.bought = [...bought].filter(([, n]) => n).map(([account, amount]) => ({ account, label: labels.get(account) ?? chartLabel(account), amount }));
+  return { rows, detail };
+}
+
 /** Bilan and état de résultat at a day, beside the same ones a year before when the accounts go that far. */
 export function statements(to: string, tx: Tx = db): Statements & { previousYear: string | null } {
   const at = (day: string) => trialBalance(`${day.slice(0, 4)}-01-01`, day, true, tx);
   const before = `${Number(to.slice(0, 4)) - 1}-12-31`;
   const s = ledgerSettings(tx);
   const known = !!s.startedOn && before >= s.startedOn;
-  return { ...computeStatements(at(to), known ? at(before) : null), previousYear: known ? before.slice(0, 4) : null };
+  const cash = computeCashFlow(cashYear(to, tx), known ? cashYear(before, tx) : null, s.accounts.partner);
+  const st = computeStatements(at(to), known ? at(before) : null);
+  return { ...st, gap: st.gap || cash.gap, cash: cash.rows, previousYear: known ? before.slice(0, 4) : null };
 }
 
 export interface VatRow { account: string; label: string; rateBp: number | null; opening: number; added: number; declared: number; closing: number }

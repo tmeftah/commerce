@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { JOURNALS, LEDGER_ROLES, normalizeSearch, OPERATIONS, periodLabel, type LedgerRole, type OperationId, type OperationInput } from "@app/shared";
+import { JOURNALS, LEDGER_ROLES, normalizeSearch, OPERATIONS, periodLabel, TAX_LINES, TAX_REGIMES, type TaxRegime, type LedgerRole, type OperationId, type OperationInput } from "@app/shared";
 import { assertCan, requirePerm } from "../../core/auth";
 import { audit } from "../../core/services";
 import { db } from "../../db/client";
@@ -21,6 +21,7 @@ import { overview } from "./overview";
 import { accountLedger, statements, trialBalance, vatReport } from "./reports";
 import { assertAccounts, ledgerSettings, openingDone, proposedVatAccounts, saveJournals, saveLedgerSettings, saveVatSplit, startedOn, vatSplit, workYear } from "./settings";
 import { forgetSync, syncLedger } from "./sync";
+import { saveTaxResult, taxResult } from "./tax";
 
 export const LG = {
   view: "ledger.books.view",
@@ -264,6 +265,11 @@ const assets = new Hono<AppEnv>()
     return c.json({ ok: true });
   });
 
+const taxInput = z.object({
+  regime: z.enum(Object.keys(TAX_REGIMES) as [TaxRegime, ...TaxRegime[]]), exempt: z.boolean(), note: zOptStr(1000),
+  amounts: z.partialRecord(z.enum(TAX_LINES.map((l) => l.id) as [string, ...string[]]), zAmount).transform((a) => a as Record<string, number>),
+  before: z.object({ losses: z.array(z.object({ year: zYear, amount: zAmount })).max(5), depreciation: zAmount }).optional(),
+});
 const closing = new Hono<AppEnv>()
   .get("/months", requirePerm(LG.view), (c) => {
     startedOn();
@@ -308,6 +314,20 @@ const closing = new Hono<AppEnv>()
   .get("/years/:year", requirePerm(LG.view), (c) => {
     startedOn();
     return c.json(yearView(zYear.parse(c.req.param("year")), c.get("user")));
+  })
+  .get("/years/:year/tax-result", requirePerm(LG.view), (c) => {
+    syncLedger();
+    return c.json(taxResult(zYear.parse(c.req.param("year"))));
+  })
+  .put("/years/:year/tax-result", requirePerm(LG.close), async (c) => {
+    const year = zYear.parse(c.req.param("year"));
+    const { before, ...input } = await body(c, taxInput);
+    db.transaction((tx) => {
+      syncLedger(tx);
+      saveTaxResult(year, input, before, tx);
+      audit(c.get("user"), "update", "ledger.books", null, `Résultat fiscal ${year}`, { ...input, before }, tx);
+    });
+    return c.json(taxResult(year));
   })
   .put("/years/:year/:step", requirePerm(LG.close), async (c) => {
     const year = zYear.parse(c.req.param("year"));

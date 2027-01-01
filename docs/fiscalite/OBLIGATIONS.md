@@ -14,9 +14,9 @@
 | Ventes et achats en suspension de TVA | DGI | 28 jours après chaque trimestre ✅ | Ventes repérées, fichier à faire |
 | Salaires | CNSS | Le 15 du mois qui suit le trimestre 🟡 | Non géré |
 | Acomptes provisionnels (3 × 30 %) | DGI | 28 juin, 28 septembre, 28 décembre ✅ | Retenues subies connues |
-| Impôt sur les sociétés, liasse fiscale, CSS | DGI, TEJ | 25 mars ✅ | Bilan, résultat et estimation dans *Comptabilité* ; liasse à faire ailleurs |
+| Impôt sur les sociétés, liasse fiscale, CSS | DGI, TEJ | 25 mars ✅ | Bilan, résultat, flux et résultat fiscal dans *Comptabilité* ; fichiers de la liasse à faire ailleurs |
 | Déclaration de l'employeur | TEJ | 30 avril ✅ | Retenues connues, annexes à faire |
-| États financiers | RNE | 31 juillet 🟡 | Bilan et résultat dans *Comptabilité* ; notes et flux de trésorerie à faire ailleurs |
+| États financiers | RNE | 31 juillet 🟡 | Bilan, résultat et flux de trésorerie dans *Comptabilité* ; notes à faire ailleurs |
 
 Une date qui tombe un week-end ou un jour férié passe au jour ouvrable suivant (calendrier de la DGI) ✅.
 

@@ -1,5 +1,5 @@
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
-import type { JournalCode, ModelLine } from "@app/shared";
+import type { Carried, JournalCode, ModelLine, TaxInput } from "@app/shared";
 import { users } from "../../core/schema";
 import { bool, id, timestamps } from "../../db/columns";
 
@@ -120,6 +120,15 @@ export const ledgerAssets = sqliteTable("ledger_assets", {
   /** Entered after its first years were closed: what they missed is written off in this one. */
   bookedFrom: text("booked_from"),
   notes: text("notes"),
+  ...timestamps(),
+});
+
+/** What the user said of the taxable result of a year: regime, amounts the tax does not accept, losses of before. */
+export const ledgerTax = sqliteTable("ledger_tax", {
+  year: text("year").primaryKey(),
+  input: text("input", { mode: "json" }).$type<TaxInput>().notNull(),
+  /** Losses and depreciation carried from years kept elsewhere: first year only. */
+  before: text("before", { mode: "json" }).$type<Carried>().notNull(),
   ...timestamps(),
 });
 

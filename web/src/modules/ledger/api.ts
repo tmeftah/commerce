@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import type { AssetPlan, DeclarationInBooks, DeclarationMonth, JournalCode, LedgerRole, ModelLine, OperationId, OperationInput, OwnJournal, Statements, VatAccounts, VatKind } from "@app/shared";
+import type { AssetPlan, DeclarationInBooks, DeclarationMonth, JournalCode, LedgerRole, ModelLine, OperationId, OperationInput, OwnJournal, Statements, TaxFacts, TaxInput, TaxResult, VatAccounts, VatKind } from "@app/shared";
 import { api } from "@/lib/api";
 
 export const LEDGER = "/ledger";
@@ -88,7 +88,7 @@ export interface YearView {
   cutoff: { received: number; delivered: number; late: number; proposed: number; booked: number | null; typed: { id: number; label: string; date: string; amount: number }[] };
   stock: { entryId: number | null; before: number; proposed: number; booked: number | null };
   depreciation: { entryId: number | null; proposed: number; booked: number | null; assets: number };
-  tax: { entryId: number | null; booked: number | null; profit: number; turnover: number; estimate: number; minimum: boolean; solidarity: number };
+  tax: { entryId: number | null; booked: number | null; profit: number; taxable: number; loss: number; estimate: number; minimum: boolean; solidarity: number };
   result: number; balanced: boolean;
   /** What would make the figures wrong. */
   checks: { id: string; text: string; url: string }[];
@@ -101,6 +101,8 @@ const read = <T,>(path: string, query?: Record<string, string | number | null | 
 export const useLedgerSettings = () => useQuery({ queryKey: [LEDGER_SETTINGS], queryFn: () => api.get<LedgerSettings>(LEDGER_SETTINGS) });
 export const useOverview = (year: string | null) => useQuery(read<Overview>("/overview", { year }));
 export const useAccounts = () => useQuery(read<Account[]>("/accounts"));
+export interface TaxView { facts: TaxFacts; input: TaxInput; first: boolean; saved: boolean; receptions: number; vehicles: number; result: TaxResult }
+export const useTaxResult = (year: string, enabled = true) => useQuery(read<TaxView>(`/closing/years/${year}/tax-result`, undefined, enabled));
 export const useModels = (enabled = true) => useQuery(read<EntryModel[]>("/models", undefined, enabled));
 export const useParties = (enabled: boolean) => useQuery(read<Record<PartyKind, Party[]>>("/parties", undefined, enabled));
 export const useEntry = (id: number | null) => useQuery(read<Entry>(`/entries/${id}`, undefined, id != null));

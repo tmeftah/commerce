@@ -1,26 +1,27 @@
 import { Fragment, useEffect } from "react";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { ChevronRight, Printer } from "lucide-react";
-import { formatAmount, statementRows, type StatementRow } from "@app/shared";
+import { formatAmount, statementRows, type StatementPart, type StatementRow } from "@app/shared";
 import { useAuth } from "@/lib/auth";
 import { cn, formatDate, todayISO } from "@/lib/utils";
 import { LoadError, loadFailed } from "@/components/load-error";
 import { Button, Spinner } from "@/components/ui/button";
 import { DateInput } from "@/components/ui/date-input";
 import { Badge, PageHeader, Tabs } from "@/components/ui/misc";
-import { useStatements, type StatementsView } from "./api";
+import { useStatements, useTaxResult, type StatementsView } from "./api";
+import { PrintTaxResult, TaxResultTab } from "./tax-result";
 import { AccountCode, ExportButtons, rememberYear, Started, useDefaultYear } from "./ui";
 
-type Part = "assets" | "liabilities" | "income";
-type Tab = "sheet" | "income";
+type Tab = "sheet" | "income" | "cash" | "tax";
+const TABS: { value: Tab; label: string }[] = [{ value: "sheet", label: "Bilan" }, { value: "income", label: "État de résultat" }, { value: "cash", label: "Flux de trésorerie" }, { value: "tax", label: "Résultat fiscal" }];
 const DAY = /^20\d{2}-\d{2}-\d{2}$/;
 const signed = (n: number | null | undefined) => (n == null ? "" : n < 0 ? `(${formatAmount(-n)})` : formatAmount(n));
 
-export const StatementsPage = () => <Started title="États financiers">{(s) => <Statements start={s.startedOn} />}</Started>;
+export const StatementsPage = () => <Started title="États financiers">{(s) => <Statements start={s.startedOn} opened={s.openingDone} />}</Started>;
 
-function Statements({ start }: { start: string }) {
+function Statements({ start, opened }: { start: string; opened: boolean }) {
   const [params, setParams] = useSearchParams();
-  const tab: Tab = params.get("tab") === "income" ? "income" : "sheet";
+  const tab = TABS.find((t) => t.value === params.get("tab"))?.value ?? "sheet";
   const asked = params.get("to") ?? "";
   const year = useDefaultYear();
   const to = DAY.test(asked) ? asked : year < todayISO().slice(0, 4) ? `${year}-12-31` : todayISO();
@@ -37,7 +38,7 @@ function Statements({ start }: { start: string }) {
   const last = `${Number(todayISO().slice(0, 4)) - 1}-12-31`;
   return (
     <div className="flex h-full flex-col">
-      <PageHeader title="États financiers" subtitle="Bilan et état de résultat, dans l'ordre de la norme comptable tunisienne"
+      <PageHeader title="États financiers" subtitle="Dans l'ordre de la norme comptable tunisienne"
         actions={
           <>
             <span className="text-[12.5px] text-fg-muted">Au</span><div className="w-[136px]"><DateInput value={to} aria-label="Date des états" onValue={(d) => d && change({ to: d })} /></div>
@@ -47,18 +48,19 @@ function Statements({ start }: { start: string }) {
             <ExportButtons from={`${to.slice(0, 4)}-01-01`} to={to} />
           </>
         }>
-        <Tabs<Tab> value={tab} onChange={(t) => change({ tab: t })} tabs={[{ value: "sheet", label: "Bilan" }, { value: "income", label: "État de résultat" }]} />
+        <Tabs<Tab> value={tab} onChange={(t) => change({ tab: t })} tabs={TABS} />
       </PageHeader>
       <div className="min-h-0 flex-1 overflow-auto">
-        {loadFailed(q) ? <LoadError query={q} /> : !s ? <div className="flex justify-center py-16"><Spinner /></div> : (
+        {tab === "tax" ? <TaxResultTab year={to.slice(0, 4)} /> : loadFailed(q) ? <LoadError query={q} /> : !s ? <div className="flex justify-center py-16"><Spinner /></div> : (
           <div className="mx-auto max-w-[1180px] p-6">
             <div className="mb-5 flex items-start justify-between gap-6">
-              <p className="max-w-[760px] text-[13.5px] leading-relaxed">{tab === "sheet" ? <SheetWords s={s} /> : <IncomeWords s={s} />}</p>
+              <p className="max-w-[760px] text-[13.5px] leading-relaxed">{tab === "sheet" ? <SheetWords s={s} /> : tab === "income" ? <IncomeWords s={s} /> : <CashWords s={s} />}</p>
               {s.provisional && <Badge tone="warn">Provisoire : des mois ne sont pas validés</Badge>}
             </div>
             {s.gap !== 0 && <p role="alert" className="mb-4 text-[12.5px] text-danger">L'actif et le passif diffèrent de {formatAmount(s.gap)} DT. Signalez-le à votre support : cela ne doit pas arriver.</p>}
+            {!opened && tab !== "income" && to.slice(0, 4) === start.slice(0, 4) && <p className="mb-4 text-[12.5px] text-warn">Les soldes de départ ne sont pas enregistrés : ces chiffres sont incomplets. <Link to="/ledger/closing?tab=opening" className="font-medium underline underline-offset-2">Les reprendre</Link></p>}
             {tab === "sheet" ? <div className="grid grid-cols-2 items-start gap-5"><StatementTable {...lines} s={s} part="assets" title="Actif : ce que l'entreprise possède" /><StatementTable {...lines} s={s} part="liabilities" title="Passif : d'où vient l'argent" /></div>
-              : <div className="mx-auto max-w-[760px]"><StatementTable {...lines} s={s} part="income" title="Produits et charges" /></div>}
+              : <div className="mx-auto max-w-[760px]">{tab === "income" ? <StatementTable {...lines} s={s} part="income" title="Produits et charges" /> : <StatementTable {...lines} s={s} part="cash" title="D'où vient l'argent, où il est allé" />}</div>}
             <p className="mt-4 text-[12px] text-fg-subtle">Cliquez sur une ligne pour voir les comptes qui la composent. Entre parenthèses : un montant en moins.</p>
           </div>
         )}
@@ -80,7 +82,15 @@ function IncomeWords({ s }: { s: StatementsView }) {
   return <>Depuis le 1er janvier, l'activité a rapporté <B n={income} />. Une fois les charges déduites, il {s.result >= 0 ? "reste un bénéfice" : "manque"} {s.result >= 0 && "de "}<B n={Math.abs(s.result)} />{s.result < 0 && " : c'est une perte"}.{income > 0 && s.result > 0 && ` Sur 100 DT vendus, ${formatAmount(Math.round((s.result / income) * 100_000))} DT sont gagnés.`}</>;
 }
 
-export function StatementTable({ s, part, title, print, open = null, onOpen: setOpen = () => {} }: { s: StatementsView; part: Part; title: string; print?: boolean; open?: string | null; onOpen?: (line: string | null) => void }) {
+/** Why the profit is not in the bank. */
+function CashWords({ s }: { s: StatementsView }) {
+  const at = (key: string) => pick(s.cash, key);
+  const change = at("change");
+  const moves = [["l'activité", "totalOperating"], ["les investissements", "totalInvesting"], ["le financement", "totalFinancing"]].filter(([, k]) => at(k!));
+  return <>Depuis le 1er janvier, l'argent en caisse et en banque est passé de <B n={at("opening")} /> à <B n={at("closing")} /> : {change === 0 ? "rien n'a bougé" : <>{change > 0 ? "en plus, " : "en moins, "}<B n={Math.abs(change)} /></>}.{moves.length > 0 && <> {moves.map(([label, k], i) => <span key={k}>{i === 0 ? label![0]!.toUpperCase() + label!.slice(1) : label} {at(k!) > 0 ? (label!.startsWith("les") ? "ont apporté" : "a apporté") : label!.startsWith("les") ? "ont coûté" : "a coûté"} <B n={Math.abs(at(k!))} />{i < moves.length - 1 ? ", " : "."}</span>)}</>}</>;
+}
+
+export function StatementTable({ s, part, title, print, open = null, onOpen: setOpen = () => {} }: { s: StatementsView; part: StatementPart; title: string; print?: boolean; open?: string | null; onOpen?: (line: string | null) => void }) {
   const year = s.to.slice(0, 4);
   const rows = statementRows(s, part);
   const split = part === "assets" && print;
@@ -120,7 +130,10 @@ export function PrintStatements() {
   const { me } = useAuth();
   const q = useStatements(to);
   const s = q.data;
-  const ready = !!s && !!me;
+  const taxQuery = useTaxResult(to.slice(0, 4));
+  // a whole year only: the tax is not counted on a part of it
+  const tax = to.endsWith("-12-31") && taxQuery.data?.saved ? taxQuery.data : null;
+  const ready = !!s && !!me && !taxQuery.isPending;
   useEffect(() => {
     if (!ready) return;
     document.title = `États financiers ${to}`;
@@ -144,7 +157,9 @@ export function PrintStatements() {
         <button className="rounded-md border border-border px-3 py-1.5" onClick={() => window.close()}>Fermer</button>
       </div>
       <div className={cn(page, "print:break-after-page")}>{head("Bilan")}<StatementTable s={s} part="assets" title="Actifs" print /><div className="h-6" /><StatementTable s={s} part="liabilities" title="Capitaux propres et passifs" print /></div>
-      <div className={page}>{head("État de résultat")}<StatementTable s={s} part="income" title="" print /></div>
+      <div className={cn(page, "print:break-after-page")}>{head("État de résultat")}<StatementTable s={s} part="income" title="" print /></div>
+      <div className={cn(page, tax && "print:break-after-page")}>{head("État des flux de trésorerie")}<StatementTable s={s} part="cash" title="" print /></div>
+      {tax && <div className={page}>{head("Détermination du résultat fiscal")}<PrintTaxResult view={tax} /></div>}
     </div>
   );
 }

@@ -19,6 +19,8 @@ Pour l'expert-comptable de l'entreprise et pour qui modifie l'application. Rédi
 11. Les honoraires d'avocat, de notaire et d'huissier à 7 % de TVA depuis le 1er janvier 2027 (loi de finances 2027), 19 % avant.
 12. Les comptes 56, 57 et 76, absents de NC 01 : s'ils sont utilisés, les états les comptent avec les liquidités et les produits.
 13. Le rattachement à l'année se fait hors taxes, sans compte de TVA en attente : 408, 418, 471 et 472 (voir « Fin d'exercice »).
+14. Le résultat fiscal : lignes proposées, ordre des déductions, contribution sociale des personnes physiques pour 2025 (un demi-point, à vérifier).
+15. Les flux de trésorerie : associés au financement, chèques à encaisser comptés comme de l'argent.
 
 ## Obligation de dépôt du programme
 
@@ -74,12 +76,32 @@ Une facture fournisseur reçue en retard est inscrite au mois de sa réception, 
 - **Rattachement à l'année** : reçu et pas facturé en 607 / 408, livré et pas facturé en 418 / 707, factures de l'année inscrites après elle en 6x / 408. Les cas saisis à la main utilisent aussi 471 et 472. L'écriture contraire est datée du 1er janvier.
 - **Stock** : la variation passe par 37 et 6037.
 - **Amortissements** : linéaires, aux taux du décret 2008-492 (5, 10, 15, 20 et 33,33 %). En dessous de 500 DT hors taxes, l'achat peut passer en charge.
-- **Impôt** : estimation à 20 % du bénéfice comptable, 0,2 % du chiffre d'affaires TTC au moins et 500 DT au moins, plus la contribution sociale. Les retenues subies (4341) puis les acomptes (4342) en sont déduits ; le reste va en 4343. Les réintégrations fiscales ne sont pas calculées.
+- **Impôt** : compté sur le résultat fiscal (voir ci-dessous). Les retenues subies (4341) puis les acomptes (4342) en sont déduits ; le reste va en 4343.
 - **À nouveaux** : les soldes des classes 1 à 5 sont repris au 1er janvier, clients et fournisseurs un par un ; le résultat va en 131 ou 135.
+
+## Flux de trésorerie
+
+Modèle indirect de NC 01 (annexe 5), `shared/src/ledger/cashflow.ts`. Chaque compte est sur une seule ligne ; le total est égal au mouvement des comptes 53 à 58 et 506.
+
+- Les comptes courants d'associés (442) et le compte de l'exploitant (108) sont au financement.
+- Les intérêts payés restent dans l'exploitation, comme dans le modèle.
+- Une immobilisation achetée par facture passe par 401 : si elle n'est pas payée à la fin de l'année, son prix est quand même dans les décaissements, et la dette dans la variation des fournisseurs.
+- Les chèques reçus pas encore encaissés (5312) comptent comme de l'argent.
+
+## Résultat fiscal
+
+Ordre du tableau de détermination du résultat fiscal, `shared/src/ledger/taxresult.ts`.
+
+- **Proposé d'après les livres** : provisions (6817, 686), reprises (78), intérêts à 8 % sur les comptes d'associés débiteurs, jour par jour (art. 48 VII). Le reste se saisit.
+- **Ordre des déductions** : déficits de moins de cinq ans, les plus anciens d'abord, puis amortissements de l'année, puis amortissements reportés (art. 48 IX).
+- **Provisions admises** : la moitié du bénéfice au plus.
+- **Impôt** : 20, 10 ou 35 %, ou le barème de l'art. 44 pour une personne physique. Base arrondie au dinar inférieur.
+- **Minimum** : 0,2 % du chiffre d'affaires TTC et 500 DT (300 DT pour une personne physique) ; 0,1 % et 300 DT à 10 %.
+- **Contribution sociale** : 1 point, 400 DT au moins (200 DT à 10 %, 500 DT à 35 %). Exercices jusqu'à 2025 : 3 points, 4 à 35 %, un demi-point pour une personne physique.
 
 ## Non fait
 
-Tableau des flux de trésorerie, notes aux états financiers, liasse fiscale, bulletins de paie, devises.
+Notes aux états financiers, fichiers XML de la liasse (le schéma en vigueur est à obtenir sur TEJ), bulletins de paie, devises.
 
 ## Sources
 

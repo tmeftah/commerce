@@ -30,6 +30,8 @@ export interface Statements {
   result: number;
   /** Assets less liabilities: always 0 when the entries balance. */
   gap: number;
+  /** État des flux de trésorerie: see cashflow.ts. */
+  cash: StatementRow[];
 }
 
 type Test = (r: AccountBalance) => boolean;
@@ -139,14 +141,15 @@ function fill(defs: Def[], now: AccountBalance[], before: AccountBalance[] | nul
   });
 }
 
-export function computeStatements(now: AccountBalance[], before: AccountBalance[] | null): Statements {
+export function computeStatements(now: AccountBalance[], before: AccountBalance[] | null): Omit<Statements, "cash"> {
   const assets = fill(ASSETS, now, before, 1);
   const liabilities = fill(LIABILITIES, now, before, -1);
   const income = fill(INCOME, now, before, -1);
   const total = (rows: StatementRow[], key: string) => rows.find((r) => r.key === key)!.amount ?? 0;
   return { assets, liabilities, income, result: total(income, "net"), gap: total(assets, "total") - total(liabilities, "total") };
 }
-export const statementRows = (s: Statements, part: "assets" | "liabilities" | "income") => s[part];
+export type StatementPart = "assets" | "liabilities" | "income" | "cash";
+export const statementRows = (s: Statements, part: StatementPart) => s[part];
 
 /* ───────────────────────────── immobilisations ───────────────────────────── */
 
@@ -181,19 +184,4 @@ export function depreciationPlan(a: { cost: number; rateBp: number; startDate: s
 export function writtenOffBefore(cost: number, rateBp: number, startDate: string, keptFrom: string): number {
   if (startDate >= keptFrom) return 0;
   return depreciationPlan({ cost, rateBp, startDate }).years.filter((y) => y.year < keptFrom.slice(0, 4)).reduce((n, y) => n + y.amount, 0);
-}
-
-/* ───────────────────────────── income tax ───────────────────────────── */
-
-/**
- * A first idea of the tax of a trading company: 20 % of the profit, never less than 0.2 % of the turnover TTC
- * (500 DT), plus the contribution sociale de solidarité (1 %, 400 DT at least for a company taxed at 20 %). The taxable profit differs from
- * the accounting one (fines, gifts, private car…): the expert-comptable has the last word.
- */
-export function estimateIncomeTax(profit: number, turnover: number): { estimate: number; minimum: boolean; solidarity: number } {
-  const base = Math.max(0, profit);
-  const least = Math.max(500_000, roundHalfUp(turnover * 0.002));
-  const tax = roundHalfUp(base * 0.2);
-  const solidarity = Math.max(400_000, roundHalfUp(base * 0.01));
-  return { estimate: Math.max(tax, least) + solidarity, minimum: tax < least, solidarity };
 }

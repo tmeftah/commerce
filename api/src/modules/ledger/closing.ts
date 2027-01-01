@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { estimateIncomeTax, formatAmount, VAT_KINDS, type LedgerRole, MONTH_NAMES, periodEnd, periodLabel, shiftPeriod, type JournalCode } from "@app/shared";
+import { formatAmount, VAT_KINDS, type LedgerRole, MONTH_NAMES, periodEnd, periodLabel, shiftPeriod, type JournalCode } from "@app/shared";
 import { nextSequence } from "../../core/services";
 import { db, type Tx } from "../../db/client";
 import { raw } from "../../db/raw";
@@ -7,6 +7,7 @@ import { ChainQuota } from "../../lib/chain";
 import { conflict, validationError } from "../../lib/errors";
 import { frDate, localToday } from "../../lib/http";
 import type { AuthUser } from "../types";
+import { taxResult } from "./tax";
 import { isModuleEnabled, runHook } from "../hooks";
 import { assetsToCreate, depreciationAccount, listAssets } from "./assets";
 import { bankAccounts, openLines } from "./bank";
@@ -243,9 +244,8 @@ export function yearView(year: string, user: AuthUser, tx: Tx = db) {
   const stockBefore = balanceOf(A.stock, end, tx) - movedBy(`stock:${year}`, A.stock);
   const st = statements(end, tx);
   const taxBooked = movedBy(`tax:${year}`, A.incomeTax);
-  const profit = st.result + taxBooked;
   const cut = cutoffLines(year, tx);
-  const turnover = raw().get<{ n: number }>("select coalesce(sum(case when type = 'invoice' then total - stamp else -total end), 0) as n from sales_documents where type in ('invoice', 'credit_note') and status = 'validated' and date between ? and ?", `${year}-01-01`, end)!.n;
+  const { facts, result: owed } = taxResult(year, tx);
   return {
     year, closed: !!closed, over: localToday() > end, months: monthStates(year, tx),
     cutoff: {
@@ -255,7 +255,7 @@ export function yearView(year: string, user: AuthUser, tx: Tx = db) {
     },
     stock: { entryId: keyed(`stock:${year}`), before: stockBefore, proposed: stockValue(end), booked: keyed(`stock:${year}`) ? stockBefore + movedBy(`stock:${year}`, A.stock) : null },
     depreciation: { entryId: keyed(`depreciation:${year}`), proposed: due.reduce((n, a) => n + a.amount, 0), booked: keyed(`depreciation:${year}`) ? movedBy(`depreciation:${year}`, A.depreciation) : null, assets: due.length },
-    tax: { entryId: keyed(`tax:${year}`), booked: keyed(`tax:${year}`) ? taxBooked : null, profit, turnover, ...estimateIncomeTax(profit, turnover) },
+    tax: { entryId: keyed(`tax:${year}`), booked: keyed(`tax:${year}`) ? taxBooked : null, profit: facts.profit, taxable: owed.taxable, loss: owed.loss, estimate: owed.total, minimum: owed.minimum, solidarity: owed.solidarity },
     result: st.result, balanced: st.gap === 0, checks: closed ? [] : yearChecks(year, user, tx),
   };
 }
