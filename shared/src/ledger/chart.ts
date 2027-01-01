@@ -199,7 +199,15 @@ export const ACCOUNT_CLASSES: Record<string, string> = {
 };
 
 export const JOURNALS = { VT: "Ventes", AC: "Achats", BQ: "Banque", CA: "Caisse", EF: "Effets et chèques", OD: "Opérations diverses", AN: "À nouveaux" } as const;
-export type JournalCode = keyof typeof JOURNALS;
+/** One of those, or a journal the company added. */
+export type JournalCode = keyof typeof JOURNALS | (string & {});
+/** A journal of the company. `account`: it takes the entries of that bank or cash box. */
+export interface OwnJournal { code: string; label: string; account: string | null }
+export const journalLabel = (code: string, own: readonly OwnJournal[] = []) => (JOURNALS as Record<string, string>)[code] ?? own.find((j) => j.code === code)?.label ?? code;
+/** Entries of a bank that has its own journal go there instead of « Banque » (or « Caisse »). */
+export function journalFor(own: readonly OwnJournal[], journal: JournalCode, accounts: readonly string[]): JournalCode {
+  return (journal === "BQ" || journal === "CA") && own.length ? own.find((j) => j.account && accounts.includes(j.account))?.code ?? journal : journal;
+}
 
 /** What the automatic entries need an account for. The defaults suit a trading company; each one can be changed. */
 export const LEDGER_ROLES = {
@@ -242,6 +250,10 @@ export const LEDGER_ROLES = {
   socialCharges: { label: "Charges sociales de l'employeur", account: "647", group: "Personnel" },
   salariesDue: { label: "Salaires à payer", account: "425", group: "Personnel" },
   socialDue: { label: "CNSS à payer", account: "45311", group: "Personnel" },
+  accruedCharges: { label: "Factures à recevoir", account: "408", group: "Fin d'exercice" },
+  accruedIncome: { label: "Ventes pas encore facturées", account: "418", group: "Fin d'exercice" },
+  prepaid: { label: "Dépenses payées d'avance", account: "471", group: "Fin d'exercice" },
+  deferred: { label: "Recettes encaissées d'avance", account: "472", group: "Fin d'exercice" },
   stock: { label: "Stock de marchandises", account: "37", group: "Fin d'exercice" },
   stockChange: { label: "Variation du stock", account: "6037", group: "Fin d'exercice" },
   depreciation: { label: "Dotations aux amortissements", account: "681", group: "Fin d'exercice" },
@@ -277,6 +289,12 @@ export const EXPENSES = [
   { id: "study", label: "Formation, documentation", account: "617", vatBp: 1900, match: /formation|documentation|etude/ },
   { id: "other", label: "Autre dépense", account: "6068", vatBp: 0, match: null },
 ] as const;
+/** An expense of the list, or directly an account of charges: the ones a company adds are its own kinds of expenses. */
+export function expenseOf(kind: unknown, label: (code: string) => string | undefined = () => undefined) {
+  const e = EXPENSES.find((k) => k.id === kind);
+  if (e) return { account: e.account as string, label: e.label as string };
+  return typeof kind === "string" && /^6\d{1,9}$/.test(kind) ? { account: kind, label: label(kind) ?? `Compte ${kind}` } : null;
+}
 /** Rate usually written on the bill of that day. */
 export const expenseVat = (e: { vatBp: number; vatBefore?: { day: string; bp: number } } | undefined, date: string) => (e?.vatBefore && date < e.vatBefore.day ? e.vatBefore.bp : e?.vatBp ?? 0);
 export type ExpenseId = (typeof EXPENSES)[number]["id"];

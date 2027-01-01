@@ -18,6 +18,7 @@ Pour l'expert-comptable de l'entreprise et pour qui modifie l'application. Rédi
 10. Les fournisseurs d'immobilisations : tout passe par 401. NC 01 prévoit 404.
 11. Les honoraires d'avocat, de notaire et d'huissier à 7 % de TVA depuis le 1er janvier 2027 (loi de finances 2027), 19 % avant.
 12. Les comptes 56, 57 et 76, absents de NC 01 : s'ils sont utilisés, les états les comptent avec les liquidités et les produits.
+13. Le rattachement à l'année se fait hors taxes, sans compte de TVA en attente : 408, 418, 471 et 472 (voir « Fin d'exercice »).
 
 ## Obligation de dépôt du programme
 
@@ -70,6 +71,7 @@ Une facture fournisseur reçue en retard est inscrite au mois de sa réception, 
 
 ## Fin d'exercice
 
+- **Rattachement à l'année** : reçu et pas facturé en 607 / 408, livré et pas facturé en 418 / 707, factures de l'année inscrites après elle en 6x / 408. Les cas saisis à la main utilisent aussi 471 et 472. L'écriture contraire est datée du 1er janvier.
 - **Stock** : la variation passe par 37 et 6037.
 - **Amortissements** : linéaires, aux taux du décret 2008-492 (5, 10, 15, 20 et 33,33 %). En dessous de 500 DT hors taxes, l'achat peut passer en charge.
 - **Impôt** : estimation à 20 % du bénéfice comptable, 0,2 % du chiffre d'affaires TTC au moins et 500 DT au moins, plus la contribution sociale. Les retenues subies (4341) puis les acomptes (4342) en sont déduits ; le reste va en 4343. Les réintégrations fiscales ne sont pas calculées.

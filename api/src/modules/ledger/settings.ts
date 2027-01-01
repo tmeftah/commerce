@@ -1,5 +1,5 @@
 import { eq, inArray } from "drizzle-orm";
-import { chartLabel, DEFAULT_LEDGER_ACCOUNTS, formatRate, LEDGER_CHART, normalizeSearch, proposeVatAccounts, shiftDate, splitRates, VAT_KIND_LABELS, VAT_KINDS, vatAccountOf, vatRateOf, type LedgerRole, type VatAccounts, type VatKind, type VatSplit } from "@app/shared";
+import { chartLabel, DEFAULT_LEDGER_ACCOUNTS, journalFor, JOURNALS, formatRate, LEDGER_CHART, normalizeSearch, proposeVatAccounts, shiftDate, splitRates, VAT_KIND_LABELS, VAT_KINDS, vatAccountOf, vatRateOf, type JournalCode, type LedgerRole, type OwnJournal, type VatAccounts, type VatKind, type VatSplit } from "@app/shared";
 import { getSetting, setSetting } from "../../core/services";
 import { db, type Tx } from "../../db/client";
 import { raw } from "../../db/raw";
@@ -24,8 +24,10 @@ export interface LedgerSettings {
   moves: { from: string; to: string }[];
   /** A new company: nothing to take over on the first day. */
   noOpening: boolean;
+  /** Journals the company added, after those of everyone. */
+  journals: OwnJournal[];
 }
-const DEFAULTS: LedgerSettings = { startedOn: null, lockedUntil: null, accounts: DEFAULT_LEDGER_ACCOUNTS, banks: {}, vatPeriods: [], vatAccounts: { vatCollected: {}, vatDeductible: {}, vatAssets: {} }, moves: [], noOpening: false };
+const DEFAULTS: LedgerSettings = { startedOn: null, lockedUntil: null, accounts: DEFAULT_LEDGER_ACCOUNTS, banks: {}, vatPeriods: [], vatAccounts: { vatCollected: {}, vatDeductible: {}, vatAssets: {} }, moves: [], noOpening: false, journals: [] };
 
 export function ledgerSettings(tx: Tx = db): LedgerSettings {
   const s = getSetting<LedgerSettings>("ledger", DEFAULTS, tx);
@@ -37,6 +39,34 @@ export function startedOn(tx: Tx = db): string {
   const { startedOn } = ledgerSettings(tx);
   if (!startedOn) throw conflict("La comptabilité n'est pas encore démarrée : ouvrez « Comptabilité → Accueil comptable ».");
   return startedOn;
+}
+
+/** Saves the journals of the company. Open entries follow; numbered ones keep theirs, so a journal that has some stays. */
+export function saveJournals(journals: OwnJournal[], tx: Tx = db) {
+  const s = ledgerSettings(tx);
+  const errors: Record<string, string> = {};
+  journals.forEach((j, i) => {
+    if (j.code in JOURNALS) errors[`journals.${i}.code`] = `${j.code} existe déjà : ${(JOURNALS as Record<string, string>)[j.code]}.`;
+    else if (journals.findIndex((x) => x.code === j.code) !== i) errors[`journals.${i}.code`] = `Deux journaux ont le code ${j.code}.`;
+    if (j.account && !/^5[34]/.test(j.account)) errors[`journals.${i}.account`] = "Choisissez une banque ou une caisse.";
+    else if (j.account && journals.findIndex((x) => x.account === j.account) !== i) errors[`journals.${i}.account`] = "Cette banque a déjà son journal.";
+  });
+  if (Object.keys(errors).length) throw validationError(errors);
+  assertAccounts(journals.flatMap((j) => j.account ?? []), tx);
+  for (const old of s.journals) {
+    if (journals.some((j) => j.code === old.code)) continue;
+    const typed = raw().get("select 1 from ledger_entries where journal = ? and (number is not null or (hash is null and ? is null))", old.code, old.account);
+    if (typed) throw conflict(`Le journal ${old.code} a des écritures : gardez-le, ou changez seulement son nom.`);
+    raw().run("update ledger_models set journal = 'OD' where journal = ?", old.code);
+  }
+  // typed entries of a bank: back to the common journal, then to the new one. The automatic ones are written again by the sync
+  const open = "number is null and hash is null and journal <> 'AN'";
+  for (const old of s.journals) if (old.account) raw().run(`update ledger_entries set journal = ? where journal = ? and ${open}`, old.account.startsWith("54") ? "CA" : "BQ", old.code);
+  for (const e of raw().all<{ id: number; journal: JournalCode; accounts: string }>(`select e.id, e.journal, group_concat(l.account) as accounts from ledger_entries e join ledger_lines l on l.entry_id = e.id where ${open} and e.journal in ('BQ', 'CA') group by e.id`)) {
+    const to = journalFor(journals, e.journal, e.accounts.split(","));
+    if (to !== e.journal) raw().run("update ledger_entries set journal = ? where id = ?", to, e.id);
+  }
+  saveLedgerSettings({ journals }, tx);
 }
 
 /** The exercise at work: the oldest one that is not closed. */

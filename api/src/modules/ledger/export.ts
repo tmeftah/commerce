@@ -1,4 +1,4 @@
-import { JOURNALS, statementRows, type JournalCode } from "@app/shared";
+import { journalLabel, statementRows, type JournalCode } from "@app/shared";
 import { DEFAULT_COMPANY, getSetting } from "../../core/services";
 import { db, type Tx } from "../../db/client";
 import { raw } from "../../db/raw";
@@ -6,6 +6,7 @@ import type { Column, Sheet } from "../../lib/xlsx";
 import { frDate } from "../../lib/http";
 import { listAssets } from "./assets";
 import { statements, trialBalance } from "./reports";
+import { ledgerSettings } from "./settings";
 import { syncLedger } from "./sync";
 
 interface Row { number: string | null; id: number; journal: JournalCode; date: string; piece: string | null; label: string; account: string; accountLabel: string; code: string | null; party: string | null; debit: number; credit: number; letter: string | null }
@@ -32,6 +33,7 @@ const money = (header: string, sum = true): Column => ({ header, type: "amount",
 export function ledgerWorkbook(from: string, to: string, tx: Tx = db): Sheet[] {
   syncLedger(tx);
   const rows = rowsOf(from, to);
+  const own = ledgerSettings(tx).journals;
   const st = statements(to, tx);
   const company = getSetting("company", DEFAULT_COMPANY, tx);
   const trial = trialBalance(from, to, false, tx);
@@ -72,7 +74,7 @@ export function ledgerWorkbook(from: string, to: string, tx: Tx = db): Sheet[] {
     {
       name: "Livre-journal", filter: true,
       columns: [{ header: "N°", width: 13 }, { header: "Journal", width: 18 }, { header: "Date", type: "date", width: 11 }, { header: "Pièce", width: 15 }, { header: "Compte", width: 10 }, { header: "Intitulé", width: 36 }, { header: "Libellé", width: 48 }, { header: "Tiers", width: 28 }, money("Débit"), money("Crédit")],
-      rows: rows.map((r) => [r.number ?? "provisoire", JOURNALS[r.journal], r.date, r.piece, r.account, r.accountLabel, r.label, r.party, r.debit || null, r.credit || null]),
+      rows: rows.map((r) => [r.number ?? "provisoire", journalLabel(r.journal, own), r.date, r.piece, r.account, r.accountLabel, r.label, r.party, r.debit || null, r.credit || null]),
     },
     ledger,
     {

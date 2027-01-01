@@ -1,5 +1,5 @@
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
-import type { JournalCode } from "@app/shared";
+import type { JournalCode, ModelLine } from "@app/shared";
 import { users } from "../../core/schema";
 import { bool, id, timestamps } from "../../db/columns";
 
@@ -36,6 +36,8 @@ export const ledgerEntries = sqliteTable("ledger_entries", {
   /** Guided operation that made it (see shared/ledger-operations.ts), and what was typed. */
   operation: text("operation"),
   inputs: text("inputs", { mode: "json" }).$type<Record<string, unknown>>(),
+  /** Entry model it was typed from. */
+  modelId: integer("model_id").references(() => ledgerModels.id, { onDelete: "set null" }),
   /** Line of the bank statement it was found on. */
   bankLineId: integer("bank_line_id").references(() => ledgerBankLines.id, { onDelete: "set null" }),
   createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
@@ -64,6 +66,18 @@ export const ledgerLines = sqliteTable("ledger_lines", {
   index("ledger_lines_account_idx").on(t.account),
   index("ledger_lines_party_idx").on(t.partyKind, t.partyId),
 ]);
+
+/** Entries typed again and again: kept ready, with or without their amounts. */
+export const ledgerModels = sqliteTable("ledger_models", {
+  id: id(),
+  name: text("name").notNull(),
+  /** Expected every month: missing, it is proposed on the home page. */
+  monthly: bool("monthly").notNull().default(false),
+  journal: text("journal").notNull().$type<JournalCode>(),
+  label: text("label").notNull(),
+  lines: text("lines", { mode: "json" }).notNull().$type<ModelLine[]>(),
+  ...timestamps(),
+});
 
 /** What the accountant taught: the account of a supplier, a product category, one document, or words of a bank statement. */
 export const ledgerRules = sqliteTable("ledger_rules", {

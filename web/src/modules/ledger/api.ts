@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import type { AssetPlan, DeclarationInBooks, DeclarationMonth, JournalCode, LedgerRole, OperationId, OperationInput, Statements, VatAccounts, VatKind } from "@app/shared";
+import type { AssetPlan, DeclarationInBooks, DeclarationMonth, JournalCode, LedgerRole, ModelLine, OperationId, OperationInput, OwnJournal, Statements, VatAccounts, VatKind } from "@app/shared";
 import { api } from "@/lib/api";
 
 export const LEDGER = "/ledger";
@@ -13,7 +13,7 @@ export const RIGHTS = {
   accounts: "ledger.accounts.manage", close: "ledger.books.close", export: "ledger.books.export", reopen: "ledger.books.reopen",
 };
 
-export interface LedgerSettings { accounts: Record<LedgerRole, string>; startedOn: string | null; lockedUntil: string | null; /** The oldest exercise not closed. */ workYear: string | null; openingDone: boolean; vatByRate: boolean; vatFrom: string | null; vatAccounts: VatAccounts }
+export interface LedgerSettings { accounts: Record<LedgerRole, string>; startedOn: string | null; lockedUntil: string | null; /** The oldest exercise not closed. */ workYear: string | null; openingDone: boolean; journals: OwnJournal[]; vatByRate: boolean; vatFrom: string | null; vatAccounts: VatAccounts }
 export interface Account { code: string; label: string; isCustom: boolean; used: boolean }
 export interface Party { id: number; code: string | null; name: string }
 export type PartyKind = "customer" | "supplier";
@@ -24,13 +24,14 @@ export interface Todo {
   title: string;
   detail: string;
   url?: string;
-  action?: { label: string; kind: "pay-declaration"; period: string } | { label: string; kind: "repeat"; operation: OperationId; inputs: OperationInput };
+  action?: { label: string; kind: "pay-declaration"; period: string } | { label: string; kind: "model"; model: number; date: string } | { label: string; kind: "repeat"; operation: OperationId; inputs: OperationInput };
 }
 export interface Month { period: string; name: string; income: number; charges: number; entries: number; reviews: number; state: "validated" | "open" | "running" | "future" }
 export interface BankAccount { code: string; label: string; todo: number }
 export type Overview = { startedOn: null; firstDocument: string | null } | {
   startedOn: string; lockedUntil: string | null; /** On screen, and the last day counted. */ year: string; day: string; workYear: string; closed: boolean; months: Month[]; banks: BankAccount[]; todo: Todo[];
   /** What is typed most often here. */
+  models: { id: number; name: string }[];
   habits: { operation: OperationId; kind: string | null; label: string }[];
   figures: { income: number; charges: number; result: number; cash: number; bank: number; customers: number; suppliers: number; vat: number };
   entries: { auto: number; typed: number };
@@ -45,6 +46,8 @@ export interface Entry {
   id: number; journal: JournalCode; date: string; label: string; piece: string | null; number: string | null; review: string | null; url: string | null; bankLineId: number | null;
   automatic: boolean; editable: boolean; supplier: { id: number; name: string } | null; lines: EntryLine[];
 }
+
+export interface EntryModel { id: number; name: string; monthly: boolean; journal: JournalCode; label: string; lines: ModelLine[] }
 
 export interface TrialRow { account: string; label: string; partyKind: PartyKind | null; partyId: number | null; partyName: string | null; opening: number; debit: number; credit: number; closing: number }
 export interface LedgerLine {
@@ -81,6 +84,8 @@ export interface OpeningEntryLine { account: string; partyKind?: PartyKind | nul
 export interface OpeningView { startedOn: string; saved: OpeningEntryLine[]; known: OpeningEntryLine[]; none: boolean; locked: boolean }
 export interface YearView {
   year: string; closed: boolean; over: boolean; months: Month[];
+  /** Delivered or received and not invoiced. `proposed`, `booked`: what it changes in the result. */
+  cutoff: { received: number; delivered: number; late: number; proposed: number; booked: number | null; typed: { id: number; label: string; date: string; amount: number }[] };
   stock: { entryId: number | null; before: number; proposed: number; booked: number | null };
   depreciation: { entryId: number | null; proposed: number; booked: number | null; assets: number };
   tax: { entryId: number | null; booked: number | null; profit: number; turnover: number; estimate: number; minimum: boolean; solidarity: number };
@@ -96,6 +101,7 @@ const read = <T,>(path: string, query?: Record<string, string | number | null | 
 export const useLedgerSettings = () => useQuery({ queryKey: [LEDGER_SETTINGS], queryFn: () => api.get<LedgerSettings>(LEDGER_SETTINGS) });
 export const useOverview = (year: string | null) => useQuery(read<Overview>("/overview", { year }));
 export const useAccounts = () => useQuery(read<Account[]>("/accounts"));
+export const useModels = (enabled = true) => useQuery(read<EntryModel[]>("/models", undefined, enabled));
 export const useParties = (enabled: boolean) => useQuery(read<Record<PartyKind, Party[]>>("/parties", undefined, enabled));
 export const useEntry = (id: number | null) => useQuery(read<Entry>(`/entries/${id}`, undefined, id != null));
 export const useBalance = (from: string, to: string, parties: boolean) => useQuery(read<{ items: TrialRow[] }>("/balance", { from, to, parties: parties ? "1" : undefined }));

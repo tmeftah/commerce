@@ -1,11 +1,12 @@
 import { and, eq } from "drizzle-orm";
-import { buildOperation, OPERATIONS, type JournalCode, type OperationId, type OperationInput } from "@app/shared";
+import { buildOperation, isCutoff, journalFor, OPERATIONS, type JournalCode, type ModelLine, type OperationId, type OperationInput } from "@app/shared";
 import { db, type Tx } from "../../db/client";
 import { raw } from "../../db/raw";
 import { conflict, notFound, validationError } from "../../lib/errors";
 import { frDate } from "../../lib/http";
 import type { AuthUser } from "../types";
-import { ledgerEntries, ledgerLines, ledgerRules } from "./schema";
+import { accountLabels } from "./accounts";
+import { ledgerEntries, ledgerLines, ledgerModels, ledgerRules } from "./schema";
 import { assertAccounts, assertOpenEntryDate, ensureVatAccounts, vatSplit, ledgerSettings } from "./settings";
 import { forgetSync, insertEntry, letters, MANUAL, syncLedger, type DraftLine } from "./sync";
 
@@ -16,7 +17,8 @@ export interface EntryInput {
   date: string;
   label: string;
   piece: string | null;
-  lines: { account: string; partyKind: "customer" | "supplier" | null; partyId: number | null; label: string | null; debit: number; credit: number }[];
+  lines: ModelLine[];
+  modelId?: number | null;
 }
 
 function checkLines(input: EntryInput, tx: Tx) {
@@ -44,8 +46,19 @@ export function checkParties(lines: { account: string; partyKind?: "customer" | 
 
 export function createEntry(input: EntryInput, user: AuthUser | null, tx: Tx = db, more: { bankLineId?: number | null; operation?: OperationId; inputs?: unknown; sourceKey?: string } = {}): number {
   const lines = checkLines(input, tx);
-  return insertEntry({ ...input, ...more, createdBy: user?.id ?? null }, lines);
+  const journal = journalFor(ledgerSettings(tx).journals, input.journal, lines.map((l) => l.account));
+  return insertEntry({ ...input, journal, ...more, createdBy: user?.id ?? null }, lines);
 }
+
+/** The opposite of a year-end entry, the day after: written with it, and following it. */
+function writeMirror(id: number, tx: Tx) {
+  const e = entryRow(id, tx);
+  const key = `mirror:${id}`;
+  tx.delete(ledgerEntries).where(eq(ledgerEntries.sourceKey, key)).run();
+  const lines = tx.select().from(ledgerLines).where(eq(ledgerLines.entryId, id)).orderBy(ledgerLines.position).all().map((l) => ({ account: l.account, partyKind: l.partyKind, partyId: l.partyId, label: l.label, debit: l.credit, credit: l.debit }));
+  insertEntry({ journal: "OD", date: `${Number(e.date.slice(0, 4)) + 1}-01-01`, label: `Reprise : ${e.label}`, sourceKey: key, createdBy: e.createdBy }, lines);
+}
+const mirrored = (id: number) => !!raw().get("select 1 from ledger_entries where source_key = ?", `mirror:${id}`);
 
 const entryRow = (id: number, tx: Tx) => {
   const e = tx.select().from(ledgerEntries).where(eq(ledgerEntries.id, id)).get();
@@ -56,18 +69,22 @@ const entryRow = (id: number, tx: Tx) => {
 function ownEntry(id: number, tx: Tx) {
   const e = entryRow(id, tx);
   if (e.number) throw conflict(`L'écriture ${e.number} est validée : enregistrez une écriture inverse au lieu de la changer.`);
+  if (e.sourceKey?.startsWith("mirror:")) throw conflict("Cette écriture reprend celle du 31 décembre : changez ou supprimez celle-là, elle suivra.");
   if (e.sourceKey) throw conflict("Cette écriture suit son document : corrigez le document, elle changera avec lui.");
   return e;
 }
 export function updateEntry(id: number, input: EntryInput, tx: Tx = db) {
   ownEntry(id, tx);
   const lines = checkLines(input, tx);
-  tx.update(ledgerEntries).set({ journal: input.journal, date: input.date, label: input.label, piece: input.piece, operation: null, inputs: null }).where(eq(ledgerEntries.id, id)).run();
+  const journal = journalFor(ledgerSettings(tx).journals, input.journal, lines.map((l) => l.account));
+  tx.update(ledgerEntries).set({ journal, date: input.date, label: input.label, piece: input.piece, operation: null, inputs: null }).where(eq(ledgerEntries.id, id)).run();
   tx.delete(ledgerLines).where(eq(ledgerLines.entryId, id)).run();
   tx.insert(ledgerLines).values(lines.map((l, position) => ({ ...l, entryId: id, position }))).run();
+  if (mirrored(id)) writeMirror(id, tx);
 }
 export function deleteEntry(id: number, tx: Tx = db) {
   const e = ownEntry(id, tx);
+  tx.delete(ledgerEntries).where(eq(ledgerEntries.sourceKey, `mirror:${id}`)).run();
   tx.delete(ledgerEntries).where(eq(ledgerEntries.id, id)).run();
   return e;
 }
@@ -87,9 +104,11 @@ export function recordOperation(id: OperationId, input: OperationInput, user: Au
   const def = OPERATIONS.find((o) => o.id === id);
   if (!def) throw notFound("Opération inconnue.");
   const s = ensureVatAccounts(tx);
-  const built = buildOperation(id, input, s.accounts, vatSplit(s));
+  const built = buildOperation(id, input, s.accounts, vatSplit(s), (code) => accountLabels(tx).get(code));
   if (built.error) throw validationError({ [built.error.field]: built.error.message });
-  return createEntry({ ...built.entry, date: input.date, piece: input.piece ?? null }, user, tx, { ...more, operation: id, inputs: input });
+  const entry = createEntry({ ...built.entry, date: input.date, piece: input.piece ?? null }, user, tx, { ...more, operation: id, inputs: input });
+  if (isCutoff(id)) writeMirror(entry, tx);
+  return entry;
 }
 
 export function loadEntry(id: number, tx: Tx = db) {
@@ -105,6 +124,27 @@ export function loadEntry(id: number, tx: Tx = db) {
   const { hash: _h, facts: _f, ...entry } = e;
   return { ...entry, automatic: !!e.sourceKey, editable: !e.number && !e.sourceKey, supplier, lines };
 }
+
+/* ───────────────────────────── models ───────────────────────────── */
+
+export interface ModelInput { name: string; monthly: boolean; journal: JournalCode; label: string; lines: ModelLine[] }
+export const listModels = (tx: Tx = db) => tx.select().from(ledgerModels).orderBy(ledgerModels.name).all();
+export function saveModel(id: number | null, input: ModelInput, tx: Tx = db): number {
+  if (!input.lines.length) throw validationError({ lines: "Un modèle a au moins une ligne avec un compte." });
+  assertAccounts(input.lines.map((l) => l.account), tx);
+  if (id == null) return tx.insert(ledgerModels).values(input).returning({ id: ledgerModels.id }).get().id;
+  if (!tx.update(ledgerModels).set(input).where(eq(ledgerModels.id, id)).run().changes) throw notFound("Modèle introuvable.");
+  return id;
+}
+export function deleteModel(id: number, tx: Tx = db) {
+  const m = tx.select().from(ledgerModels).where(eq(ledgerModels.id, id)).get();
+  if (!m) throw notFound("Modèle introuvable.");
+  tx.delete(ledgerModels).where(eq(ledgerModels.id, id)).run();
+  return m;
+}
+/** Monthly models with nothing for a month, among those that existed then. */
+export const missingModels = (month: string, until: string) => raw().all<{ id: number; name: string }>(
+  `select m.id, m.name from ledger_models m where m.monthly = 1 and m.created_at <= ? and not exists (select 1 from ledger_entries e where e.model_id = m.id and e.date between ? and ?) order by m.name`, Date.parse(`${until}T23:59:59`), `${month}-01`, until);
 
 /* ───────────────────────────── teaching the accounts ───────────────────────────── */
 

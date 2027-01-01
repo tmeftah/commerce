@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { formatRate, guessAccount, periodEnd, periodLabel, shiftDate, type JournalCode, type PaymentMethod, type VatKind } from "@app/shared";
+import { formatRate, guessAccount, periodEnd, periodLabel, shiftDate, type JournalCode, type PaymentMethod, type VatKind, journalFor } from "@app/shared";
 import { db, type Tx } from "../../db/client";
 import { raw } from "../../db/raw";
 import type { FiledSnapshot } from "../accounting/schema";
@@ -321,11 +321,11 @@ function sameFacts(old: string | null, now: string): boolean {
 function writeLines(entryId: number, lines: DraftLine[]) {
   lines.forEach((l, i) => raw().run("insert into ledger_lines (entry_id, position, account, party_kind, party_id, label, debit, credit) values (?, ?, ?, ?, ?, ?, ?, ?)", entryId, i, l.account, l.partyKind ?? null, l.partyId ?? null, l.label ?? null, l.debit, l.credit));
 }
-export function insertEntry(e: { journal: JournalCode; date: string; label: string; piece?: string | null; sourceKey?: string | null; url?: string | null; hash?: string | null; facts?: string | null; review?: string | null; operation?: string | null; inputs?: unknown; bankLineId?: number | null; createdBy?: number | null }, lines: DraftLine[]): number {
+export function insertEntry(e: { journal: JournalCode; date: string; label: string; piece?: string | null; sourceKey?: string | null; url?: string | null; hash?: string | null; facts?: string | null; review?: string | null; operation?: string | null; inputs?: unknown; bankLineId?: number | null; modelId?: number | null; createdBy?: number | null }, lines: DraftLine[]): number {
   const now = Date.now();
   const id = raw().insert(
-    "insert into ledger_entries (journal, date, label, piece, source_key, url, hash, facts, review, operation, inputs, bank_line_id, created_by, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    e.journal, e.date, e.label, e.piece ?? null, e.sourceKey ?? null, e.url ?? null, e.hash ?? null, e.facts ?? null, e.review ?? null, e.operation ?? null, e.inputs ? JSON.stringify(e.inputs) : null, e.bankLineId ?? null, e.createdBy ?? null, now, now);
+    "insert into ledger_entries (journal, date, label, piece, source_key, url, hash, facts, review, operation, inputs, bank_line_id, model_id, created_by, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    e.journal, e.date, e.label, e.piece ?? null, e.sourceKey ?? null, e.url ?? null, e.hash ?? null, e.facts ?? null, e.review ?? null, e.operation ?? null, e.inputs ? JSON.stringify(e.inputs) : null, e.bankLineId ?? null, e.modelId ?? null, e.createdBy ?? null, now, now);
   writeLines(id, lines);
   return id;
 }
@@ -356,6 +356,7 @@ export function syncLedger(tx: Tx = db): void {
     };
 
     for (const d of drafts) {
+      d.journal = journalFor(s.journals, d.journal, d.lines.map((l) => l.account));
       const hash = sha([d.date, d.journal, d.lines]);
       const e = stored.get(d.key);
       stored.delete(d.key);

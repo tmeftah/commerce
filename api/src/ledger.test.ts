@@ -13,7 +13,7 @@ describe("shared rules", () => {
 
   it("builds a balanced entry for every guided operation", () => {
     for (const op of OPERATIONS) for (const kind of op.fields.find((f) => f.type === "kind")?.options ?? [{ id: "" }]) {
-      const b = buildOperation(op.id, { date: "2026-03-31", kind: kind.id, label: "Essai", treasury: "541", to: "5321", amount: 1_190_000, vat: 190_000, gross: 2_000_000, cnssEmployee: 193_600, cnssEmployer: 349_400, incomeTax: 100_000, principal: 500_000, interest: 40_000 }, DEFAULT_LEDGER_ACCOUNTS);
+      const b = buildOperation(op.id, { date: "2026-03-31", kind: kind.id, label: "Essai", treasury: "541", to: "5321", amount: 1_190_000, vat: 190_000, gross: 2_000_000, cnssEmployee: 193_600, cnssEmployer: 349_400, incomeTax: 100_000, principal: 500_000, interest: 40_000, parts: [{ kind: "rent", ht: 100_000, vatBp: 1900 }, { kind: "energy", ht: 33_333, vatBp: 700 }] }, DEFAULT_LEDGER_ACCOUNTS);
       if (b.error) throw new Error(`${op.id} ${kind.id}: ${b.error.message}`);
       expect(b.entry.lines.reduce((n, l) => n + l.debit - l.credit, 0), op.id).toBe(0);
       expect(b.entry.lines.length, op.id).toBeGreaterThan(1);

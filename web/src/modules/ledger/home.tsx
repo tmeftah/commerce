@@ -15,7 +15,7 @@ import { Select } from "@/components/ui/select";
 import { LEDGER, LEDGER_SETTINGS, REFRESH, RIGHTS, useLedgerSettings, useOverview, type Month, type Overview, type Todo } from "./api";
 import { PayDeclarationDialog } from "./declaration-payment";
 import { EntryDialog } from "./entry";
-import { OPERATION_GROUPS, OperationDialog } from "./operation";
+import { OPERATION_GROUPS, OperationDialog, useOwnExpenses } from "./operation";
 import { accountUrl, count, rememberedYear, thisYear, wholeYear, yearsFrom, YearSelect } from "./ui";
 
 type Running = Extract<Overview, { startedOn: string }>;
@@ -75,18 +75,18 @@ function Home({ o }: { o: Running }) {
   const settings = useLedgerSettings().data;
   const [operation, setOperation] = useState<Pick | null>(null);
   const [pay, setPay] = useState<string | null>(null);
-  const [typing, setTyping] = useState(false);
+  const [typing, setTyping] = useState<{ model?: number; date?: string } | null>(null);
   const edit = can(RIGHTS.edit);
   return (
     <div className="mx-auto flex max-w-[1400px] flex-col gap-5 p-6">
       <Result o={o} accounts={settings?.accounts} />
       <MonthsStrip months={o.months} />
       <div className={cn("grid items-start gap-5", edit && "grid-cols-[minmax(0,1fr)_minmax(340px,38%)]")}>
-        {edit && <Operations habits={o.habits} onPick={setOperation} onFree={() => setTyping(true)} />}
-        <Todos todo={o.todo} edit={edit} run={(t) => (t.action?.kind === "pay-declaration" ? setPay(t.action.period) : t.action && setOperation({ id: t.action.operation, inputs: t.action.inputs }))} />
+        {edit && <Operations habits={o.habits} onPick={setOperation} models={o.models} onModel={(model) => setTyping({ model })} onFree={() => setTyping({})} />}
+        <Todos todo={o.todo} edit={edit} run={(t) => (t.action?.kind === "pay-declaration" ? setPay(t.action.period) : t.action?.kind === "model" ? setTyping({ model: t.action.model, date: t.action.date }) : t.action && setOperation({ id: t.action.operation, inputs: t.action.inputs }))} />
       </div>
       {operation && settings && <OperationDialog id={operation.id} initial={operation.inputs} settings={settings} onClose={() => setOperation(null)} />}
-      {typing && <EntryDialog id="new" onClose={() => setTyping(false)} />}
+      {typing && <EntryDialog id="new" {...typing} onClose={() => setTyping(null)} />}
       {pay && <PayDeclarationDialog period={pay} onClose={() => setPay(null)} />}
     </div>
   );
@@ -155,12 +155,13 @@ function TodoRow({ todo: t, edit, run }: { todo: Todo; edit: boolean; run: () =>
 }
 
 /** A word of everyday life leads to the operation, and to the kind of expense: « steg », « essence », « ordinateur »… */
-function search(q: string): (Pick & { label: string; hint: string })[] {
+function search(q: string, own: { value: string; label: string }[]): (Pick & { label: string; hint: string })[] {
   const text = normalizeSearch(q).trim();
   const words = text.split(" ").filter(Boolean);
   const says = (hay: string) => { const h = normalizeSearch(hay); return words.every((w) => h.includes(w)); };
   const kinds = [
     ...EXPENSES.filter((e) => e.id !== "other" && (says(e.label) || e.match?.test(text))).map((e) => ({ id: "expense" as const, inputs: { kind: e.id }, label: e.label, hint: "Une dépense" })),
+    ...own.filter((a) => says(a.label)).map((a) => ({ id: "expense" as const, inputs: { kind: a.value }, label: a.label, hint: `Une dépense, compte ${a.value}` })),
     ...ASSET_KINDS.filter((k) => says(k.label) || k.match?.test(text)).map((k) => ({ id: "asset" as const, inputs: { kind: k.id }, label: k.label, hint: "Un achat qui dure" })),
   ];
   const whole = OPERATION_GROUPS.flatMap((g) => g.items).filter((o) => says(`${o.label} ${o.keywords}`) && !(o.id === "expense" && kinds.some((k) => k.id === "expense"))).map((o) => ({ id: o.id, label: o.label, hint: o.hint }));
@@ -168,9 +169,11 @@ function search(q: string): (Pick & { label: string; hint: string })[] {
 }
 
 const choice = "rounded-md border border-border px-3 py-2 text-left transition-colors hover:border-border-strong hover:bg-hover";
-function Operations({ habits, onPick, onFree }: { habits: Running["habits"]; onPick: (p: Pick) => void; onFree: () => void }) {
+function Operations({ habits, models, onModel, onPick, onFree }: { habits: Running["habits"]; models: Running["models"]; onModel: (id: number) => void; onPick: (p: Pick) => void; onFree: () => void }) {
   const [q, setQ] = useState("");
-  const found = q.trim() ? search(q) : null;
+  const own = useOwnExpenses();
+  const found = q.trim() ? search(q, own) : null;
+  const mine = q.trim() ? models.filter((m) => normalizeSearch(m.name).includes(normalizeSearch(q).trim())) : models;
   return (
     <Card title="Que s'est-il passé ?" actions={<button type="button" onClick={onFree} className="text-[12px] text-fg-muted underline-offset-2 hover:text-fg hover:underline">Écriture libre</button>}>
       <div className="flex flex-col gap-4">
@@ -178,13 +181,14 @@ function Operations({ habits, onPick, onFree }: { habits: Running["habits"]; onP
           <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-fg-subtle" />
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="steg, loyer, essence, salaire, crédit…" aria-label="Chercher une opération" className="pl-8" onKeyDown={(e) => { if (e.key === "Enter" && found?.[0]) onPick(found[0]); if (e.key === "Escape" && q) { e.stopPropagation(); setQ(""); } }} />
         </div>
+        {mine.length > 0 && <div className="flex flex-wrap items-center gap-1.5"><span className="mr-1 text-[11.5px] font-medium text-fg-subtle">Vos modèles</span>{mine.map((m) => <Button key={m.id} size="sm" onClick={() => onModel(m.id)}>{m.name}</Button>)}</div>}
         {found ? (
           found.length ? <div className="grid grid-cols-2 gap-2">{found.map((x, i) => <button key={`${x.id}${x.label}`} type="button" onClick={() => onPick(x)} className={cn(choice, !i && "border-border-strong")}><span className="block text-[13px] font-medium">{x.label}</span><span className="mt-0.5 block truncate text-[11.5px] text-fg-muted">{x.hint}</span></button>)}</div>
-            : <p className="text-[12.5px] text-fg-muted">Rien de ce nom : <button type="button" onClick={onFree} className="font-medium text-fg underline underline-offset-2">l'écriture libre</button> convient à tous les cas.</p>
+            : !mine.length && <p className="text-[12.5px] text-fg-muted">Rien de ce nom : <button type="button" onClick={onFree} className="font-medium text-fg underline underline-offset-2">l'écriture libre</button> convient à tous les cas.</p>
         ) : (
           <>
             {habits.length > 0 && <div className="flex flex-wrap items-center gap-1.5"><span className="mr-1 text-[11.5px] font-medium text-fg-subtle">Souvent</span>{habits.map((h) => <Button key={h.label} size="sm" onClick={() => onPick({ id: h.operation, inputs: h.kind ? { kind: h.kind } : undefined })}>{h.label}</Button>)}</div>}
-            {OPERATION_GROUPS.map((g) => (
+            {OPERATION_GROUPS.filter((g) => g.group !== "Fin d'année").map((g) => (
               <div key={g.group}>
                 <h4 className="mb-1.5 text-[11.5px] font-medium text-fg-subtle">{g.group}</h4>
                 <div className="grid grid-cols-2 gap-2">{g.items.map((o) => <button key={o.id} type="button" title={o.hint} onClick={() => onPick({ id: o.id })} className={choice}><span className="block text-[13px] font-medium">{o.label}</span><span className="mt-0.5 block truncate text-[11.5px] text-fg-muted">{o.hint}</span></button>)}</div>

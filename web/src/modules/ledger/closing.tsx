@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { Check, FileUp, LockKeyhole, LockKeyholeOpen, Plus, X } from "lucide-react";
-import { formatAmount, nearestAccount, periodLabel, readTrialBalance, type DeclarationInBooks, type DeclarationMonth, type DeclarationStatus } from "@app/shared";
+import { CUTOFFS, formatAmount, nearestAccount, operationDef, periodLabel, readTrialBalance, type OperationId, type DeclarationInBooks, type DeclarationMonth, type DeclarationStatus } from "@app/shared";
 import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { toastRefusal, useForm, useSave } from "@/lib/form";
@@ -15,7 +15,9 @@ import { Badge, Card, PageHeader, Tabs } from "@/components/ui/misc";
 import { FileFormatError, readImportFile } from "@/modules/products/import-file";
 import { LEDGER, LEDGER_SETTINGS, REFRESH, RIGHTS, useAccounts, useLedgerSettings, useMonths, useOpening, useParties, useYear, type OpeningView, type YearView } from "./api";
 import { DeclarationPayment } from "./declaration-payment";
+import { EntryDialog } from "./entry";
 import { MONTH_STATE } from "./home";
+import { OperationDialog } from "./operation";
 import { AccountPicker, capital, count, ExportButtons, Money, rememberYear, Started, useDefaultYear, YearSelect } from "./ui";
 
 type Tab = "months" | "year" | "opening";
@@ -141,16 +143,16 @@ function YearSteps({ y }: { y: YearView }) {
   const [typed, setTyped] = useState<{ stock?: number | null; tax?: number | null }>({});
   const stock = typed.stock === undefined ? y.stock.booked ?? y.stock.proposed : typed.stock;
   const tax = typed.tax === undefined ? y.tax.booked ?? y.tax.estimate : typed.tax;
-  const put = useSave((x: { step: "stock" | "depreciation" | "tax"; amount?: number; remove?: boolean }) => api.put<YearView>(`${LEDGER}/closing/years/${y.year}/${x.step}`, { amount: x.amount, remove: x.remove }), { once: true, invalidate: REFRESH, success: "C'est enregistré", onSuccess: () => setTyped({}) });
+  const put = useSave((x: { step: "cutoff" | "stock" | "depreciation" | "tax"; amount?: number; remove?: boolean }) => api.put<YearView>(`${LEDGER}/closing/years/${y.year}/${x.step}`, { amount: x.amount, remove: x.remove }), { once: true, invalidate: REFRESH, success: "C'est enregistré", onSuccess: () => setTyped({}) });
   const close = useSave(() => api.post(`${LEDGER}/closing/years/${y.year}/close`), { once: true, invalidate: LOCKED, success: `L'exercice ${y.year} est clôturé`, onSuccess: () => rememberYear(null) });
   const mayOpen = useMayOpen();
   const points = y.checks.length;
   const row = "mt-2.5 flex items-center gap-2";
-  const undo = (step: "stock" | "depreciation" | "tax") => edit && <Button variant="ghost" onClick={() => put.mutate({ step, remove: true })}>Retirer</Button>;
+  const undo = (step: "cutoff" | "stock" | "depreciation" | "tax") => edit && <Button variant="ghost" onClick={() => put.mutate({ step, remove: true })}>Retirer</Button>;
   return (
     <>
       {y.closed ? <p className="mb-4 flex items-center gap-2 text-[13px]"><LockKeyhole size={14} className="text-ok" />L'exercice {y.year} est clôturé, avec {y.result < 0 ? "une perte" : "un bénéfice"} de {formatAmount(Math.abs(y.result))} DT. Ses soldes sont repris au 1er janvier {Number(y.year) + 1}.</p>
-        : <p className="mb-4 text-[13px] leading-relaxed text-fg-muted">{y.over ? "Cinq étapes, dans l'ordre. Chacune se refait tant que l'exercice n'est pas clôturé." : `L'année ${y.year} n'est pas terminée : vous pouvez préparer ces étapes, la clôture viendra en janvier.`}</p>}
+        : <p className="mb-4 text-[13px] leading-relaxed text-fg-muted">{y.over ? "Six étapes, dans l'ordre. Chacune se refait tant que l'exercice n'est pas clôturé." : `L'année ${y.year} n'est pas terminée : vous pouvez préparer ces étapes, la clôture viendra en janvier.`}</p>}
       <ol className="divide-y divide-border rounded-lg border border-border bg-panel shadow-soft">
         <Step n={1} title="Vérifier" done={!points}>
           {points ? <>
@@ -158,27 +160,56 @@ function YearSteps({ y }: { y: YearView }) {
             <ul className="mt-2 flex flex-col gap-1.5">{y.checks.map((c) => <li key={c.id} className="flex items-baseline justify-between gap-4"><span className="text-warn">{c.text}</span>{mayOpen(c.url) && <Link to={c.url} className="shrink-0 text-fg underline underline-offset-2">Ouvrir</Link>}</li>)}</ul>
           </> : "Soldes de départ, relevés de banque, caisse, déclarations : rien ne manque."}
         </Step>
-        <Step n={2} title="Compter le stock" done={y.stock.booked != null}>
+        <Step n={2} title="Rattacher à l'année" done={y.cutoff.booked != null || (!y.cutoff.proposed && !y.cutoff.received)}>
+          <Cutoff y={y} edit={edit}>
+            {edit && (y.cutoff.proposed !== 0 || y.cutoff.received > 0 || y.cutoff.booked != null) && <div className={row}><Button variant={y.cutoff.booked == null ? "primary" : "secondary"} disabled={y.cutoff.booked === y.cutoff.proposed} loading={put.isPending} onClick={() => put.mutate({ step: "cutoff" })}>Enregistrer le rattachement</Button>{y.cutoff.booked != null && undo("cutoff")}</div>}
+          </Cutoff>
+        </Step>
+        <Step n={3} title="Compter le stock" done={y.stock.booked != null}>
           Au départ de l'année : <span className="tnum">{formatAmount(y.stock.before)}</span> DT. L'application évalue le stock du 31 décembre à <span className="tnum text-fg">{formatAmount(y.stock.proposed)}</span> DT, au coût moyen. Remplacez par la valeur de votre inventaire si elle diffère.
           {edit && <div className={row}><div className="w-[180px]"><AmountInput aria-label="Valeur du stock" value={stock} suffix="DT" onValue={(n) => setTyped((t) => ({ ...t, stock: n }))} /></div><Button variant={y.stock.booked == null ? "primary" : "secondary"} disabled={stock == null || stock === y.stock.booked} loading={put.isPending} onClick={() => put.mutate({ step: "stock", amount: stock ?? 0 })}>Enregistrer le stock</Button>{y.stock.booked != null && undo("stock")}</div>}
         </Step>
-        <Step n={3} title="Amortir les immobilisations" done={y.depreciation.booked != null || !y.depreciation.assets}>
+        <Step n={4} title="Amortir les immobilisations" done={y.depreciation.booked != null || !y.depreciation.assets}>
           {y.depreciation.assets ? <>{y.depreciation.assets} bien{y.depreciation.assets > 1 ? "s" : ""} : <span className="tnum text-fg">{formatAmount(y.depreciation.proposed)}</span> DT de charge pour l'année.{y.depreciation.booked != null && y.depreciation.booked !== y.depreciation.proposed && <span className="text-warn"> Enregistré : {formatAmount(y.depreciation.booked)}. La liste a changé depuis.</span>}</> : "Aucun bien à amortir cette année."} <Link to="/ledger/assets" className="text-fg underline underline-offset-2">Voir la liste</Link>
           {edit && y.depreciation.assets > 0 && <div className={row}><Button variant={y.depreciation.booked == null ? "primary" : "secondary"} disabled={y.depreciation.booked === y.depreciation.proposed} loading={put.isPending} onClick={() => put.mutate({ step: "depreciation" })}>Enregistrer les amortissements</Button>{y.depreciation.booked != null && undo("depreciation")}</div>}
         </Step>
-        <Step n={4} title="Compter l'impôt sur les bénéfices" done={y.tax.booked != null}>
+        <Step n={5} title="Compter l'impôt sur les bénéfices" done={y.tax.booked != null}>
           {y.tax.profit < 0 ? "Perte" : "Bénéfice"} avant impôt : <span className="tnum text-fg">{formatAmount(Math.abs(y.tax.profit))}</span> DT. Estimation pour une société au taux de 20 % : <span className="tnum text-fg">{formatAmount(y.tax.estimate)}</span> DT{y.tax.minimum && ", c'est l'impôt minimum"}, dont {formatAmount(y.tax.solidarity)} de contribution sociale de solidarité. Le montant exact dépend de votre régime et des charges que le fisc n'accepte pas : demandez-le à votre expert-comptable.
           {!y.closed && y.tax.booked != null && y.tax.booked !== y.tax.estimate && <span className="block text-warn">Enregistré : {formatAmount(y.tax.booked)}. L'estimation d'aujourd'hui est différente : vérifiez si le résultat a changé depuis.</span>}
           {edit && <div className={row}><div className="w-[180px]"><AmountInput aria-label="Impôt de l'année" value={tax} suffix="DT" onValue={(n) => setTyped((t) => ({ ...t, tax: n }))} /></div><Button variant={y.tax.booked == null ? "primary" : "secondary"} disabled={tax == null || tax === y.tax.booked} loading={put.isPending} onClick={() => put.mutate({ step: "tax", amount: tax ?? 0 })}>Enregistrer l'impôt</Button>{y.tax.booked != null && undo("tax")}</div>}
         </Step>
-        <Step n={5} title="Clôturer l'exercice" done={y.closed}>
+        <Step n={6} title="Clôturer l'exercice" done={y.closed}>
           Résultat : <span className={cn("font-medium tnum", y.result < 0 ? "text-danger" : "text-fg")}>{formatAmount(y.result)}</span> DT. <Link to={`/ledger/statements?to=${y.year}-12-31`} className="text-fg underline underline-offset-2">Relire le bilan et le résultat</Link> avant de clôturer.
           {edit && y.over && <div className={row}><Button variant={points ? "secondary" : "primary"} icon={<LockKeyhole size={14} />} loading={close.isPending} onClick={async () => {
-            const missing = [y.stock.booked == null && "le stock", y.depreciation.assets > 0 && y.depreciation.booked == null && "les amortissements", y.tax.booked == null && "l'impôt"].filter(Boolean).join(", ");
+            const missing = [(y.cutoff.proposed !== 0 || y.cutoff.received > 0) && y.cutoff.booked == null && "le rattachement", y.stock.booked == null && "le stock", y.depreciation.assets > 0 && y.depreciation.booked == null && "les amortissements", y.tax.booked == null && "l'impôt"].filter(Boolean).join(", ");
             if (await confirm({ title: `Clôturer l'exercice ${y.year} ?`, message: <>Les douze mois seront validés et les soldes repris au 1er janvier {Number(y.year) + 1}. Seul un administrateur pourra revenir en arrière.{missing && <b className="mt-2 block text-warn">Pas encore enregistré : {missing}.</b>}{y.checks.length > 0 && <ul className="mt-2 flex list-disc flex-col gap-1 pl-4 text-warn">{y.checks.map((c) => <li key={c.id}>{c.text}</li>)}</ul>}</>, danger: true, confirmLabel: "Clôturer" })) close.mutate(undefined);
           }}>{points ? `Clôturer ${y.year} malgré ${count(points, "point")}` : `Clôturer ${y.year}`}</Button></div>}
         </Step>
       </ol>
+    </>
+  );
+}
+
+/** Delivered, received, paid in advance: what the invoices alone would put in the wrong year. */
+function Cutoff({ y, edit, children }: { y: YearView; edit: boolean; children: ReactNode }) {
+  const settings = useLedgerSettings().data;
+  const { can } = useAuth();
+  const [operation, setOperation] = useState<OperationId | null>(null);
+  const [entry, setEntry] = useState<number | null>(null);
+  const c = y.cutoff;
+  const found = [
+    c.received > 0 && ["Reçu de vos fournisseurs, pas encore facturé", -c.received], c.late > 0 && [`Factures de ${y.year} arrivées après l'année`, -c.late], c.delivered > 0 && ["Livré à vos clients, pas encore facturé", c.delivered],
+  ].filter(Boolean) as [string, number][];
+  return (
+    <>
+      Une dépense ou une vente compte l'année où elle a lieu, même si sa facture vient après. Montants hors taxes ; l'écriture contraire se fait toute seule au 1er janvier.
+      {found.length > 0 ? <ul className="mt-2 flex max-w-[480px] flex-col gap-1">{found.map(([label, n]) => <li key={label} className="flex justify-between gap-4"><span>{label}</span><span className="text-fg tnum">{n > 0 ? "+" : "−"}{formatAmount(Math.abs(n))}</span></li>)}</ul> : <span className="mt-1 block">D'après vos bons et factures, rien à rattacher.</span>}
+      {c.booked != null && c.booked !== c.proposed && <span className="mt-1 block text-warn">Enregistré : {formatAmount(c.booked)}. Des documents ont changé depuis.</span>}
+      {children}
+      {c.typed.length > 0 && <ul className="mt-2 flex max-w-[480px] flex-col gap-1">{c.typed.map((t) => <li key={t.id} className="flex justify-between gap-4"><button type="button" className="text-left text-fg underline decoration-border-strong underline-offset-2 hover:decoration-fg" onClick={() => setEntry(t.id)}>{t.label}</button><span className="tnum">{formatAmount(t.amount)}</span></li>)}</ul>}
+      {edit && can(RIGHTS.edit) && <div className="mt-2.5 flex flex-wrap items-center gap-1.5"><span className="mr-1">Ajouter à la main :</span>{CUTOFFS.map((id) => <Button key={id} size="sm" title={operationDef(id)!.hint} onClick={() => setOperation(id)}>{operationDef(id)!.label}</Button>)}</div>}
+      {operation && settings && <OperationDialog id={operation} initial={{ date: `${y.year}-12-31` }} settings={settings} onClose={() => setOperation(null)} />}
+      {entry && <EntryDialog id={entry} onClose={() => setEntry(null)} />}
     </>
   );
 }

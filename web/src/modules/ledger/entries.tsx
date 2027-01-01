@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router";
 import { NotebookPen } from "lucide-react";
-import { formatAmount, JOURNALS } from "@app/shared";
+import { formatAmount } from "@app/shared";
 import { useAuth } from "@/lib/auth";
 import { formatDate } from "@/lib/utils";
 import type { Column } from "@/components/data-table";
@@ -10,12 +10,12 @@ import { Badge } from "@/components/ui/misc";
 import { Select } from "@/components/ui/select";
 import { ENTRIES, RIGHTS, type EntryRow } from "./api";
 import { EntryDialog } from "./entry";
-import { ExportButtons, PeriodPicker, Started, usePeriod } from "./ui";
+import { ExportButtons, PeriodPicker, Started, useJournals, usePeriod } from "./ui";
 
 const codes = (s: string | null) => <span className="block max-w-[150px] truncate font-mono text-[12px] text-fg-muted" title={s ?? undefined}>{(s ?? "").split(",").join(" ")}</span>;
-const columns: Column<EntryRow>[] = [
+const columnsOf = (journal: (code: string) => string): Column<EntryRow>[] => [
   { key: "date", header: "Date", width: "96px", cell: (e) => <span className="tnum text-fg-muted">{formatDate(e.date)}</span> },
-  { key: "journal", header: "Journal", width: "76px", cell: (e) => <span title={JOURNALS[e.journal]} className="font-mono text-[12px] text-fg-muted">{e.journal}</span> },
+  { key: "journal", header: "Journal", width: "76px", cell: (e) => <span title={journal(e.journal)} className="font-mono text-[12px] text-fg-muted">{e.journal}</span> },
   { key: "number", header: "N°", width: "118px", cell: (e) => (e.number ? <span className="font-mono text-[12px]">{e.number}</span> : <span className="text-fg-subtle">—</span>) },
   { key: "label", header: "Libellé", cell: (e) => <span className="flex min-w-[200px] items-center gap-2 font-medium"><span>{e.label}</span>{e.review && <Badge tone="warn">À confirmer</Badge>}{!e.automatic && <Badge>Saisie</Badge>}</span> },
   { key: "debits", header: "Débit sur", width: "150px", cell: (e) => codes(e.debits) },
@@ -28,6 +28,8 @@ export const EntriesPage = () => <Started title="Écritures">{(s) => <Entries st
 function Entries({ start }: { start: string }) {
   const { can } = useAuth();
   const [params, setParams] = useSearchParams();
+  const journals = useJournals();
+  const columns = columnsOf(journals.label);
   const period = usePeriod(true);
   const get = (k: string) => params.get(k) ?? "";
   const set = (patch: Record<string, string>) => {
@@ -51,7 +53,7 @@ function Entries({ start }: { start: string }) {
             <PeriodPicker period={period} start={start} all />
             <Select value={get("journal")} aria-label="Journal" className="w-[170px]" onChange={(e) => set({ journal: e.target.value })}>
               <option value="">Tous les journaux</option>
-              {Object.entries(JOURNALS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+              {journals.all.map((j) => <option key={j.code} value={j.code}>{j.label}</option>)}
             </Select>
             <Select value={show} aria-label="Origine" className="w-[170px]" onChange={(e) => set({ review: e.target.value === "review" ? "1" : "", origin: e.target.value === "review" ? "" : e.target.value })}>
               <option value="">Toutes les origines</option>

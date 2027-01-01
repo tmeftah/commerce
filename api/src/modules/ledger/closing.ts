@@ -3,6 +3,7 @@ import { estimateIncomeTax, formatAmount, VAT_KINDS, type LedgerRole, MONTH_NAME
 import { nextSequence } from "../../core/services";
 import { db, type Tx } from "../../db/client";
 import { raw } from "../../db/raw";
+import { ChainQuota } from "../../lib/chain";
 import { conflict, validationError } from "../../lib/errors";
 import { frDate, localToday } from "../../lib/http";
 import type { AuthUser } from "../types";
@@ -243,14 +244,54 @@ export function yearView(year: string, user: AuthUser, tx: Tx = db) {
   const st = statements(end, tx);
   const taxBooked = movedBy(`tax:${year}`, A.incomeTax);
   const profit = st.result + taxBooked;
+  const cut = cutoffLines(year, tx);
   const turnover = raw().get<{ n: number }>("select coalesce(sum(case when type = 'invoice' then total - stamp else -total end), 0) as n from sales_documents where type in ('invoice', 'credit_note') and status = 'validated' and date between ? and ?", `${year}-01-01`, end)!.n;
   return {
     year, closed: !!closed, over: localToday() > end, months: monthStates(year, tx),
+    cutoff: {
+      received: cut.received, delivered: cut.delivered, late: cut.late, proposed: cut.delivered - cut.received - cut.late,
+      booked: keyed(`cutoff:${year}`) ? -raw().get<{ n: number | null }>("select sum(l.debit - l.credit) as n from ledger_lines l join ledger_entries e on e.id = l.entry_id where e.source_key = ? and l.account glob '[67]*'", `cutoff:${year}`)!.n! : null,
+      typed: raw().all<{ id: number; label: string; date: string; amount: number }>(`select e.id, e.label, e.date, (select sum(l.debit) from ledger_lines l where l.entry_id = e.id) as amount from ledger_entries e join ledger_entries m on m.source_key = 'mirror:' || e.id where e.date between ? and ? order by e.id`, `${year}-01-01`, end),
+    },
     stock: { entryId: keyed(`stock:${year}`), before: stockBefore, proposed: stockValue(end), booked: keyed(`stock:${year}`) ? stockBefore + movedBy(`stock:${year}`, A.stock) : null },
     depreciation: { entryId: keyed(`depreciation:${year}`), proposed: due.reduce((n, a) => n + a.amount, 0), booked: keyed(`depreciation:${year}`) ? movedBy(`depreciation:${year}`, A.depreciation) : null, assets: due.length },
     tax: { entryId: keyed(`tax:${year}`), booked: keyed(`tax:${year}`) ? taxBooked : null, profit, turnover, ...estimateIncomeTax(profit, turnover) },
     result: st.result, balanced: st.gap === 0, checks: closed ? [] : yearChecks(year, user, tx),
   };
+}
+
+/**
+ * What belongs to the year although its invoice is of the next one: goods received or delivered and not invoiced,
+ * and supplier invoices of the year that came in after it. HT: the TVA follows the invoice.
+ */
+export function cutoffLines(year: string, tx: Tx = db) {
+  const A = ledgerSettings(tx).accounts;
+  const end = yearEnd(year);
+  const open = (module: "sales" | "purchases", type: string) => {
+    const t = module === "sales" ? "sales_document" : "purchase_document";
+    const quota = new ChainQuota(tx, module, "invoice", { validatedOnly: true, until: end });
+    return raw().all<{ id: number; quantity: number; net: number }>(`select l.id, l.quantity, l.net from ${t}_lines l join ${t}s d on d.id = l.document_id where d.type = ? and d.status = 'validated' and d.date between ? and ? and l.quantity > 0 and l.net > 0 order by d.date, d.id, l.position`, type, startedOn(tx), end)
+      .reduce((n, l) => n + Math.round((l.net * quota.takeUpTo(l.id, l.quantity)) / l.quantity), 0);
+  };
+  const received = open("purchases", "receipt");
+  const delivered = open("sales", "delivery");
+  const late = raw().all<{ account: string; n: number }>(
+    `select l.account, sum(l.debit - l.credit) as n from purchase_documents d join ledger_entries e on e.source_key = 'purchases:' || d.id join ledger_lines l on l.entry_id = e.id
+     where d.type = 'invoice' and d.status = 'validated' and d.date between ? and ? and e.date > ? and l.account like '6%' group by 1`, `${year}-01-01`, end, end);
+  const set = new LineSet().add(A.purchasesGoods, received).add(A.accruedIncome, delivered).add(A.salesGoods, -delivered);
+  for (const l of late) set.add(l.account, l.n);
+  const lateTotal = late.reduce((n, l) => n + l.n, 0);
+  set.add(A.accruedCharges, -(received + lateTotal));
+  return { received, delivered, late: lateTotal, set };
+}
+export function bookCutoff(year: string, user: AuthUser, tx: Tx = db) {
+  const { set } = cutoffLines(year, tx);
+  const back = new LineSet();
+  for (const l of set.lines) back.add(l.account, l.credit - l.debit);
+  removeYearEntry(year, "cutoff", tx);
+  yearEntry(`cutoff:${year}`, year, `Livré ou reçu en ${year}, pas encore facturé`, set, user, tx);
+  const next = String(Number(year) + 1);
+  if (back.lines.length) insertEntry({ journal: "OD", date: `${next}-01-01`, label: `Reprise : livré ou reçu en ${year}, pas encore facturé`, sourceKey: `uncutoff:${year}`, createdBy: user.id }, back.lines);
 }
 
 function yearEntry(key: string, year: string, label: string, set: LineSet, user: AuthUser, tx: Tx) {
@@ -288,8 +329,9 @@ export function bookIncomeTax(year: string, amount: number, user: AuthUser, tx: 
   yearEntry(`tax:${year}`, year, `Impôt sur les bénéfices ${year}`, set, user, tx);
 }
 /** Takes back a step of the year end. */
-export function removeYearEntry(year: string, step: "stock" | "depreciation" | "tax", tx: Tx = db) {
+export function removeYearEntry(year: string, step: "cutoff" | "stock" | "depreciation" | "tax", tx: Tx = db) {
   assertOpenEntryDate(yearEnd(year), tx);
+  if (step === "cutoff") tx.delete(ledgerEntries).where(eq(ledgerEntries.sourceKey, `uncutoff:${year}`)).run();
   tx.delete(ledgerEntries).where(eq(ledgerEntries.sourceKey, `${step}:${year}`)).run();
 }
 

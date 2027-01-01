@@ -1,7 +1,7 @@
 import { useMemo, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { FileSpreadsheet, FileText, Scale } from "lucide-react";
-import { formatAmount, MONTH_NAMES, periodEnd } from "@app/shared";
+import { formatAmount, journalLabel, JOURNALS, MONTH_NAMES, periodEnd } from "@app/shared";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useSave } from "@/lib/form";
@@ -26,6 +26,12 @@ export const Money = ({ value, className }: { value: number | null | undefined; 
 export function AccountCode({ code, link = true, days }: { code: string; link?: boolean; days?: { from: string; to: string } }) {
   const box = "font-mono text-[12px]";
   return link ? <Link to={accountUrl(code, days)} onClick={(e) => e.stopPropagation()} className={cn(box, "underline-offset-2 hover:underline")}>{code}</Link> : <span className={box}>{code}</span>;
+}
+
+/** The journals of everyone, then those of the company. */
+export function useJournals() {
+  const own = useLedgerSettings().data?.journals ?? [];
+  return { label: (code: string) => journalLabel(code, own), all: [...Object.entries(JOURNALS).map(([code, label]) => ({ code, label: label as string })), ...own] };
 }
 
 /** Found by its number or by its name. `only`: accounts that make sense here. */

@@ -626,6 +626,12 @@ Rules, choice of the accounts, sources and what the expert-comptable has to conf
 - **Changes after validation**: `settings.moves` remembers a replaced account (`currentAccount`), and `followAccounts` carries
   over what the validated months left on it. Reopening (`reopenFrom`) drops the corrections still open and puts the documents
   back at their own date. Each case has its test in `api/src/ledger-corrections.test.ts`.
+- **Own journals** (`settings.journals`, `journalFor` in shared): a journal tied to a bank takes its entries, automatic and
+  typed, while they are not numbered. One that has entries cannot be removed.
+- **Models** (`ledger_models`): typed entries kept to start from; a monthly one with no entry (`model_id`) is a to-do.
+- **Year-end cut-off**: `cutoffLines` (`closing.ts`) finds goods delivered or received and not invoiced, and invoices of the
+  year booked after it. Booked as `cutoff:Y`, with its opposite `uncutoff:Y` on 1 January. Typed ones (`CUTOFFS`) have
+  their opposite as `mirror:<id>`, which follows them. HT only. Tests: `api/src/ledger-flexible.test.ts`.
 - **Guided operations** (`shared/src/ledger/operations.ts`): the screen and the API build the entry with the same function.
 - **It learns** (`ledger_rules`): the account of a supplier, the account of a kind of bank line. A guessed account is
   marked « À confirmer ».

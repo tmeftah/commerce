@@ -1,12 +1,18 @@
 import { formatAmount, formatRate, roundHalfUp, BP } from "../money";
-import { ASSET_KINDS, EXPENSES, type JournalCode, type LedgerRole } from "./chart";
+import { ASSET_KINDS, EXPENSES, expenseOf, type JournalCode, type LedgerRole } from "./chart";
 import { splitRates, vatAccountOf, vatRateOf, type VatKind, type VatSplit } from "./vat";
 
 /**
  * Guided operations: what happened, in everyday words, becomes a balanced entry. The screen shows the entry
  * while the user types, and the API builds it again from the same function.
  */
-export type OperationId = "expense" | "salaries" | "pay-salaries" | "pay-cnss" | "transfer" | "owner-in" | "owner-out" | "loan-in" | "loan-pay" | "asset" | "instalment" | "other-income";
+export type OperationId = "expense" | "salaries" | "pay-salaries" | "pay-cnss" | "transfer" | "owner-in" | "owner-out" | "loan-in" | "loan-pay" | "asset" | "instalment" | "other-income" | "bill" | CutoffId;
+/** Years meet: the entry of the last day, and its opposite the day after. */
+export type CutoffId = "accrued-charge" | "accrued-income" | "prepaid" | "deferred";
+export const CUTOFFS: readonly CutoffId[] = ["accrued-charge", "accrued-income", "prepaid", "deferred"];
+export const isCutoff = (id: string): id is CutoffId => (CUTOFFS as readonly string[]).includes(id);
+/** A part of a bill: what was bought, its price HT, its rate. */
+export interface BillPart { kind: string; ht: number; vatBp: number }
 export interface OperationInput {
   date: string;
   piece?: string | null;
@@ -19,12 +25,13 @@ export interface OperationInput {
   vat?: number | null;
   /** Rate of that TVA. Not given: worked out from the amounts. 0: several rates. */
   vatBp?: number | null;
-  [key: string]: string | number | boolean | null | undefined;
+  parts?: BillPart[] | null;
+  [key: string]: string | number | boolean | null | undefined | BillPart[];
 }
 export interface OperationField {
   key: string;
   label: string;
-  type: "amount" | "kind" | "treasury" | "vat" | "text";
+  type: "amount" | "kind" | "treasury" | "vat" | "text" | "parts";
   hint?: string;
   optional?: boolean;
   options?: readonly { id: string; label: string }[];
@@ -32,7 +39,7 @@ export interface OperationField {
 export interface OperationDef {
   id: OperationId;
   label: string;
-  group: "Dépenses" | "Personnel" | "Banque et caisse" | "Associés et emprunts" | "Impôts et investissements";
+  group: "Dépenses" | "Personnel" | "Banque et caisse" | "Associés et emprunts" | "Impôts et investissements" | "Fin d'année";
   hint: string;
   keywords: string;
   /** Usually comes back every month: missing, it is proposed again. */
@@ -47,6 +54,9 @@ const OWNERS = [{ id: "current", label: "Compte courant de l'associé (à lui re
 export const OPERATIONS: readonly OperationDef[] = [
   { id: "expense", label: "Une dépense", group: "Dépenses", monthly: true, hint: "Loyer, STEG, téléphone, carburant, assurance… payé sans facture fournisseur dans « Achats ».", keywords: "loyer electricite eau telephone carburant assurance frais facture charge", fields: [
     { key: "kind", label: "Quelle dépense ?", type: "kind", options: EXPENSES }, money("Montant payé, TTC"), { key: "vat", label: "dont TVA", type: "vat", optional: true, hint: "Seulement si la facture porte le matricule fiscal du vendeur et la TVA. Reprenez-la aussi dans la déclaration du mois." }, paidWith, { key: "label", label: "Précision", type: "text", optional: true },
+  ] },
+  { id: "bill", label: "Une facture à détailler", group: "Dépenses", hint: "Plusieurs dépenses, ou plusieurs taux de TVA, sur la même facture.", keywords: "facture plusieurs taux tva detail steg sonede repartir ventiler", fields: [
+    { key: "parts", label: "Détail de la facture", type: "parts" }, { key: "stamp", label: "Timbre fiscal", type: "amount", optional: true }, paidWith, { key: "label", label: "Fournisseur ou précision", type: "text", optional: true },
   ] },
   { id: "salaries", label: "Les salaires du mois", group: "Personnel", monthly: true, hint: "D'après les fiches de paie : brut, CNSS, impôt. Les cotisations sont proposées aux taux habituels.", keywords: "paie salaire brut net cnss irpp employe", fields: [
     { key: "gross", label: "Total des salaires bruts", type: "amount" },
@@ -68,6 +78,10 @@ export const OPERATIONS: readonly OperationDef[] = [
   ] },
   { id: "instalment", label: "Un acompte provisionnel", group: "Impôts et investissements", hint: "Juin, septembre, décembre : une avance sur l'impôt de l'année.", keywords: "acompte impot is irpp avance", fields: [money(), paidWith] },
   { id: "other-income", label: "Une autre recette", group: "Banque et caisse", hint: "Hors ventes : loyer reçu, indemnité d'assurance, intérêts…", keywords: "produit recette indemnite loyer recu interet", fields: [{ key: "kind", label: "Quelle recette ?", type: "kind", options: [{ id: "rent", label: "Loyer reçu" }, { id: "interest", label: "Intérêts reçus" }, { id: "other", label: "Indemnité ou autre recette" }] }, money("Montant reçu"), { key: "treasury", label: "Reçu sur", type: "treasury" }, { key: "label", label: "Précision", type: "text", optional: true }] },
+  { id: "accrued-charge", label: "Une facture pas encore reçue", group: "Fin d'année", hint: "STEG de décembre, honoraires de l'année : la dépense est de cette année, la facture viendra après.", keywords: "facture non parvenue a recevoir charge a payer fin annee regularisation 408", fields: [{ key: "kind", label: "Quelle dépense ?", type: "kind", options: EXPENSES }, money("Montant hors taxes", "La TVA se compte à la réception de la facture."), { key: "label", label: "Précision", type: "text", optional: true }] },
+  { id: "accrued-income", label: "Une vente pas encore facturée", group: "Fin d'année", hint: "Le travail est fait cette année, la facture sera datée de l'an prochain.", keywords: "facture a etablir produit a recevoir fin annee regularisation 418", fields: [money("Montant hors taxes"), { key: "label", label: "Client ou précision", type: "text", optional: true }] },
+  { id: "prepaid", label: "Une dépense payée d'avance", group: "Fin d'année", hint: "Assurance ou loyer payés cette année pour une partie de l'an prochain : comptez cette partie.", keywords: "charge constatee d'avance assurance loyer fin annee regularisation 471", fields: [{ key: "kind", label: "Quelle dépense ?", type: "kind", options: EXPENSES }, money("Part de l'an prochain, hors taxes"), { key: "label", label: "Précision", type: "text", optional: true }] },
+  { id: "deferred", label: "Une recette encaissée d'avance", group: "Fin d'année", hint: "Facturée cette année pour un travail de l'an prochain.", keywords: "produit constate d'avance fin annee regularisation 472", fields: [money("Part de l'an prochain, hors taxes"), { key: "label", label: "Client ou précision", type: "text", optional: true }] },
 ];
 export const operationDef = (id: string) => OPERATIONS.find((o) => o.id === id);
 
@@ -81,11 +95,12 @@ export type BuiltOperation =
   | { error: { field: string; message: string }; entry?: undefined }
   | { error?: undefined; entry: { journal: JournalCode; label: string; lines: BuiltLine[] }; /** The same thing in a sentence. */ says: string };
 
-export function buildOperation(id: OperationId, x: OperationInput, A: Record<LedgerRole, string>, split?: VatSplit | null): BuiltOperation {
+export function buildOperation(id: OperationId, x: OperationInput, A: Record<LedgerRole, string>, split?: VatSplit | null, accountLabel?: (code: string) => string | undefined): BuiltOperation {
   const def = operationDef(id)!;
   for (const f of def.fields) {
     if (f.optional) continue;
     const v = x[f.key];
+    if (f.type === "parts") continue;
     if (v == null || v === "" || (f.type === "amount" && !(Number(v) > 0))) return { error: { field: f.key, message: f.type === "amount" ? "Montant requis." : "Requis." } };
   }
   const n = (k: string) => Math.round(Number(x[k] ?? 0)) || 0;
@@ -107,7 +122,7 @@ export function buildOperation(id: OperationId, x: OperationInput, A: Record<Led
 
   switch (id) {
     case "expense": {
-      const e = EXPENSES.find((k) => k.id === x.kind);
+      const e = expenseOf(x.kind, accountLabel);
       if (!e) return { error: { field: "kind", message: "Choisissez la dépense." } };
       const vat = n("vat");
       if (vat >= amount) return { error: { field: "vat", message: "La TVA est plus grande que le montant payé." } };
@@ -115,6 +130,44 @@ export function buildOperation(id: OperationId, x: OperationInput, A: Record<Led
       addVat("vatDeductible", vat);
       add(t, -amount);
       return done(extra ? `${e.label} · ${extra}` : e.label, `${dt(amount - vat)} de charge${vat ? `, ${dt(vat)} de TVA à récupérer` : ""}. L'argent sort.`);
+    }
+    case "bill": {
+      const parts = (x.parts ?? []).filter((p) => p.ht);
+      if (!parts.length) return { error: { field: "parts", message: "Ajoutez au moins une ligne avec un montant." } };
+      const kinds = parts.map((p) => expenseOf(p.kind, accountLabel));
+      if (kinds.some((k) => !k)) return { error: { field: "parts", message: "Choisissez la dépense de chaque ligne." } };
+      // the same account twice: one line; the TVA rate by rate, on the whole of it as the bill does
+      const [charges, rates] = [new Map<string, number>(), new Map<number, number>()];
+      parts.forEach((p, i) => {
+        charges.set(kinds[i]!.account, (charges.get(kinds[i]!.account) ?? 0) + p.ht);
+        if (p.vatBp) rates.set(p.vatBp, (rates.get(p.vatBp) ?? 0) + p.ht);
+      });
+      for (const [account, ht] of charges) add(account, ht);
+      let vat = 0;
+      for (const [rate, base] of [...rates].sort((a, b) => b[0] - a[0])) {
+        const v = roundHalfUp((base * rate) / BP);
+        vat += v;
+        add(vatAccountOf(A, split, "vatDeductible", rate, x.date), v, `TVA ${formatRate(rate)}`);
+      }
+      add(A.stampPaid, n("stamp"));
+      const total = parts.reduce((sum, p) => sum + p.ht, 0) + vat + n("stamp");
+      if (total <= 0) return { error: { field: "parts", message: "Le total de la facture doit être plus grand que zéro." } };
+      add(t, -total);
+      return done(extra || [...new Set(kinds.map((k) => k!.label))].join(", "), `Total à payer : ${dt(total)}, dont ${dt(vat)} de TVA à récupérer.`);
+    }
+    case "accrued-charge":
+    case "prepaid": {
+      const e = expenseOf(x.kind, accountLabel);
+      if (!e) return { error: { field: "kind", message: "Choisissez la dépense." } };
+      const later = id === "prepaid";
+      if (later) { add(A.prepaid, amount); add(e.account, -amount); } else { add(e.account, amount); add(A.accruedCharges, -amount); }
+      return done(`${later ? "Payé d'avance" : "Facture à recevoir"} : ${extra || e.label}`, later ? `${dt(amount)} passent à l'an prochain : l'écriture contraire se fait toute seule au 1er janvier.` : `${dt(amount)} comptent dans cette année. L'écriture contraire se fait toute seule au 1er janvier : la facture ne sera pas comptée deux fois.`, "OD");
+    }
+    case "accrued-income":
+    case "deferred": {
+      const later = id === "deferred";
+      if (later) { add(A.salesGoods, amount); add(A.deferred, -amount); } else { add(A.accruedIncome, amount); add(A.salesGoods, -amount); }
+      return done(`${later ? "Encaissé d'avance" : "Vente à facturer"}${extra ? ` : ${extra}` : ""}`, later ? `${dt(amount)} passent à l'an prochain : l'écriture contraire se fait toute seule au 1er janvier.` : `${dt(amount)} comptent dans cette année. L'écriture contraire se fait toute seule au 1er janvier.`, "OD");
     }
     case "salaries": {
       const [gross, employee, tax, css, employer] = [n("gross"), n("cnssEmployee"), n("incomeTax"), n("css"), n("cnssEmployer")];
@@ -179,3 +232,6 @@ export function buildOperation(id: OperationId, x: OperationInput, A: Record<Led
     }
   }
 }
+
+/** Line of an entry model. Without amount: to be typed each time. */
+export interface ModelLine { account: string; partyKind: "customer" | "supplier" | null; partyId: number | null; label: string | null; debit: number; credit: number }

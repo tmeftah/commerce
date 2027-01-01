@@ -398,6 +398,22 @@ export const MESSAGES: MessageHelp[] = [
     article: "ecritures",
   },
   {
+    id: "ecriture-de-reprise",
+    title: "Cette écriture reprend celle du 31 décembre : changez ou supprimez celle-là, elle suivra.",
+    match: /écriture reprend celle du 31 décembre/i,
+    why: "Une dépense ou une vente rattachée à l'année a son écriture contraire au 1er janvier. Les deux vont ensemble.",
+    fix: ["Ouvrez l'écriture du 31 décembre, dans Clôture → {{Rattacher à l'année}} ou dans {{Écritures}}.", "Modifiez-la ou supprimez-la : celle du 1er janvier fait de même."],
+    article: "valider-et-cloturer",
+  },
+  {
+    id: "journal-avec-ecritures",
+    title: "Le journal PAI a des écritures : gardez-le, ou changez seulement son nom.",
+    match: /^Le journal .*a des écritures|existe déjà : |Deux journaux ont le code|banque a déjà son journal|Journal inconnu/i,
+    why: "Chaque journal a son code, chaque banque un seul journal, et des écritures ne peuvent pas rester sans journal.",
+    fix: ["Choisissez un code qui n'est pas pris : VT, AC, BQ, CA, EF, OD et AN existent toujours.", "Pour retirer un journal, supprimez d'abord ses écritures saisies ou passez-les dans un autre. Les écritures validées y restent."],
+    article: "journaux-comptables",
+  },
+  {
     id: "compte-non-supprimable",
     title: "Ce compte a déjà servi : il ne peut plus être supprimé.",
     match: /compte fait partie du plan comptable|compte sert aux écritures automatiques|compte a déjà servi/i,

@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { JOURNALS, LEDGER_ROLES, normalizeSearch, OPERATIONS, periodLabel, type JournalCode, type LedgerRole, type OperationId, type OperationInput } from "@app/shared";
+import { JOURNALS, LEDGER_ROLES, normalizeSearch, OPERATIONS, periodLabel, type LedgerRole, type OperationId, type OperationInput } from "@app/shared";
 import { assertCan, requirePerm } from "../../core/auth";
 import { audit } from "../../core/services";
 import { db } from "../../db/client";
@@ -13,13 +13,13 @@ import type { AppEnv } from "../types";
 import { createAccount, deleteAccount, listAccounts, renameAccount } from "./accounts";
 import { assetsToCreate, deleteAsset, disposeAsset, listAssets, saveAsset } from "./assets";
 import { bankAccounts, bankView, bookLine, deleteLine, ignoreLine, importStatement, matchLine, matchSure, partyInvoices, payFromLine, release, settleInstruments } from "./bank";
-import { followAccounts, bookDepreciation, bookIncomeTax, bookStock, closeYear, monthStates, openingView, removeYearEntry, reopenFrom, saveOpening, startLedger, validateUntil, yearView } from "./closing";
-import { chooseAccount, createEntry, deleteEntry, letterLines, loadEntry, markReviewed, recordOperation, reverseEntry, unletter, updateEntry } from "./entries";
+import { followAccounts, bookCutoff, bookDepreciation, bookIncomeTax, bookStock, closeYear, monthStates, openingView, removeYearEntry, reopenFrom, saveOpening, startLedger, validateUntil, yearView } from "./closing";
+import { chooseAccount, createEntry, deleteEntry, deleteModel, letterLines, listModels, loadEntry, saveModel, markReviewed, recordOperation, reverseEntry, unletter, updateEntry } from "./entries";
 import { entriesCsv, ledgerWorkbook } from "./export";
 import { declarationEntries, declarationsInBooks, payDeclaration, unpayDeclaration } from "./declarations";
 import { overview } from "./overview";
 import { accountLedger, statements, trialBalance, vatReport } from "./reports";
-import { assertAccounts, ledgerSettings, openingDone, proposedVatAccounts, saveLedgerSettings, saveVatSplit, startedOn, vatSplit, workYear } from "./settings";
+import { assertAccounts, ledgerSettings, openingDone, proposedVatAccounts, saveJournals, saveLedgerSettings, saveVatSplit, startedOn, vatSplit, workYear } from "./settings";
 import { forgetSync, syncLedger } from "./sync";
 
 export const LG = {
@@ -42,8 +42,11 @@ const zYear = z.string().regex(/^20\d{2}$/, "Année invalide.");
 const zAmount = zInt().max(10_000_000_000_000, "Montant trop élevé.");
 const partyKind = z.enum(["customer", "supplier"]).nullish().transform((v) => v ?? null);
 const lineInput = z.object({ account: zAccount, partyKind, partyId: zOptId, label: zOptStr(200), debit: zAmount, credit: zAmount });
-const entryInput = z.object({ journal: z.enum(Object.keys(JOURNALS).filter((j) => j !== "AN") as [JournalCode, ...JournalCode[]]), date: zDate, label: zStr(200), piece: zOptStr(60), lines: z.array(lineInput).max(300) });
-const operationInput = z.object({ date: zDate, piece: zOptStr(60) }).catchall(z.union([z.string().max(300), z.number().int().min(0).max(10_000_000_000_000), z.boolean(), z.null()]));
+const zJournal = z.string().refine((j) => j !== "AN" && (j in JOURNALS || ledgerSettings().journals.some((x) => x.code === j)), "Journal inconnu.");
+const ownJournals = z.array(z.object({ code: z.string().trim().toUpperCase().regex(/^[A-Z][A-Z0-9]{1,3}$/, "De 2 à 4 lettres ou chiffres, une lettre d'abord."), label: zStr(60), account: zAccount.nullable() })).max(30);
+const modelInput = z.object({ name: zStr(80), monthly: z.boolean(), journal: zJournal, label: zStr(200), lines: z.array(lineInput).max(100) });
+const entryInput = z.object({ modelId: zOptId, journal: zJournal, date: zDate, label: zStr(200), piece: zOptStr(60), lines: z.array(lineInput).max(300) });
+const operationInput = z.object({ date: zDate, piece: zOptStr(60) }).catchall(z.union([z.array(z.object({ kind: z.string().max(20), ht: z.number().int().min(-10_000_000_000_000).max(10_000_000_000_000), vatBp: z.number().int().min(0).max(10_000) })).max(50), z.string().max(300), z.number().int().min(0).max(10_000_000_000_000), z.boolean(), z.null()]));
 const operationId = z.enum(OPERATIONS.map((o) => o.id) as [OperationId, ...OperationId[]]);
 const assetInput = z.object({ label: zStr(200), account: zAccount, startDate: zDate, cost: zInt(1), rateBp: zInt().max(10_000, "100 % au plus."), openingDepreciation: zAmount, entryId: zOptId, notes: zOptStr(1000) });
 
@@ -60,7 +63,7 @@ function range(q: Record<string, string | undefined>): [string, string] {
 function settingsView() {
   const s = ledgerSettings();
   const split = vatSplit(s);
-  return { accounts: s.accounts, startedOn: s.startedOn, lockedUntil: s.lockedUntil, workYear: s.startedOn ? workYear() : null, openingDone: openingDone(), vatByRate: !!split, vatFrom: split?.from ?? null, vatAccounts: proposedVatAccounts(s) };
+  return { accounts: s.accounts, startedOn: s.startedOn, lockedUntil: s.lockedUntil, workYear: s.startedOn ? workYear() : null, openingDone: openingDone(), journals: s.journals, vatByRate: !!split, vatFrom: split?.from ?? null, vatAccounts: proposedVatAccounts(s) };
 }
 
 const file = (data: string | Buffer<ArrayBuffer>, name: string, type: string) => new Response(data, { headers: { "Content-Type": type, "Content-Disposition": `attachment; filename="${name}"`, "Cache-Control": "no-store" } });
@@ -310,15 +313,16 @@ const closing = new Hono<AppEnv>()
     const year = zYear.parse(c.req.param("year"));
     const step = c.req.param("step");
     const { amount, remove } = await body(c, z.object({ amount: zAmount.optional(), remove: z.boolean().optional() }));
-    if (step !== "stock" && step !== "depreciation" && step !== "tax") throw notFound();
-    if (!remove && step !== "depreciation" && amount == null) throw validationError({ amount: "Montant requis." });
+    if (step !== "cutoff" && step !== "stock" && step !== "depreciation" && step !== "tax") throw notFound();
+    if (!remove && (step === "stock" || step === "tax") && amount == null) throw validationError({ amount: "Montant requis." });
     db.transaction((tx) => {
       syncLedger(tx);
       if (remove) removeYearEntry(year, step, tx);
+      else if (step === "cutoff") bookCutoff(year, c.get("user"), tx);
       else if (step === "stock") bookStock(year, amount!, c.get("user"), tx);
       else if (step === "tax") bookIncomeTax(year, amount!, c.get("user"), tx);
       else bookDepreciation(year, c.get("user"), tx);
-      audit(c.get("user"), remove ? "delete" : "create", "ledger.books", null, `Fin d'exercice ${year} : ${{ stock: "variation du stock", depreciation: "amortissements", tax: "impôt sur les bénéfices" }[step]}${remove ? " (retiré)" : ""}`, { amount }, tx);
+      audit(c.get("user"), remove ? "delete" : "create", "ledger.books", null, `Fin d'exercice ${year} : ${{ cutoff: "livré ou reçu, pas facturé", stock: "variation du stock", depreciation: "amortissements", tax: "impôt sur les bénéfices" }[step]}${remove ? " (retiré)" : ""}`, { amount }, tx);
     });
     return c.json(yearView(year, c.get("user")));
   })
@@ -380,7 +384,7 @@ export const ledgerRoutes = () => new Hono<AppEnv>()
   })
   .get("/settings", requirePerm(LG.view, LG.accounts), (c) => c.json(settingsView()))
   .put("/settings", requirePerm(LG.accounts), async (c) => {
-    const input = await body(c, z.object({ accounts: roles, vatByRate: z.boolean().optional(), vatAccounts: vatCodes.optional() }));
+    const input = await body(c, z.object({ accounts: roles, journals: ownJournals.optional(), vatByRate: z.boolean().optional(), vatAccounts: vatCodes.optional() }));
     db.transaction((tx) => {
       assertAccounts(Object.values(input.accounts), tx);
       const before = ledgerSettings(tx);
@@ -393,6 +397,7 @@ export const ledgerRoutes = () => new Hono<AppEnv>()
       saveLedgerSettings({ accounts: input.accounts }, tx);
       saveVatSplit({ on: after.vatByRate, accounts: after.vatAccounts }, before, tx);
       followAccounts(before, tx);
+      if (input.journals) saveJournals(input.journals, tx);
       audit(c.get("user"), "update", "ledger.settings", null, after.vatByRate === was.vatByRate ? "Comptes des écritures automatiques" : after.vatByRate ? "TVA séparée par taux" : "TVA sur un seul compte par type", { before: was, after }, tx);
     });
     forgetSync();
@@ -405,6 +410,31 @@ export const ledgerRoutes = () => new Hono<AppEnv>()
     return c.json({ from, to, ...vatReport(from, to) });
   })
   .route("/entries", entries)
+  .get("/models", requirePerm(LG.view), (c) => c.json(listModels()))
+  .post("/models", requirePerm(LG.edit), async (c) => {
+    const input = await body(c, modelInput);
+    const id = db.transaction((tx) => {
+      const id = saveModel(null, input, tx);
+      audit(c.get("user"), "create", "ledger.model", id, `Modèle « ${input.name} »`, input, tx);
+      return id;
+    });
+    return c.json({ id }, 201);
+  })
+  .put("/models/:id", requirePerm(LG.edit), async (c) => {
+    const input = await body(c, modelInput);
+    db.transaction((tx) => {
+      saveModel(idParam(c), input, tx);
+      audit(c.get("user"), "update", "ledger.model", idParam(c), `Modèle « ${input.name} »`, input, tx);
+    });
+    return c.json({ id: idParam(c) });
+  })
+  .delete("/models/:id", requirePerm(LG.edit), (c) => {
+    db.transaction((tx) => {
+      const m = deleteModel(idParam(c), tx);
+      audit(c.get("user"), "delete", "ledger.model", m.id, `Modèle « ${m.name} » supprimé`, m, tx);
+    });
+    return c.json({ ok: true });
+  })
   .post("/operations/:id", requirePerm(LG.edit), async (c) => {
     const id = operationId.safeParse(c.req.param("id")).data;
     if (!id) throw notFound("Opération inconnue.");

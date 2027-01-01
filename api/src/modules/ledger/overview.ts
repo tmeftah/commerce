@@ -8,6 +8,7 @@ import { assetsToCreate, assetsWithoutPurchase, listAssets } from "./assets";
 import { bankAccounts } from "./bank";
 import { monthStates, negativeCash, openingChanged, yearEnd } from "./closing";
 import { unpaidDeclarations } from "./declarations";
+import { listModels, missingModels } from "./entries";
 import { trialBalance } from "./reports";
 import { ledgerSettings, openingDone, workYear } from "./settings";
 import { syncLedger } from "./sync";
@@ -19,7 +20,7 @@ export interface Todo {
   title: string;
   detail: string;
   url?: string;
-  action?: { label: string; kind: "pay-declaration"; period: string } | { label: string; kind: "repeat"; operation: OperationId; inputs: OperationInput };
+  action?: { label: string; kind: "pay-declaration"; period: string } | { label: string; kind: "model"; model: number; date: string } | { label: string; kind: "repeat"; operation: OperationId; inputs: OperationInput };
 }
 
 const many = (n: number, one: string, more: string) => `${n} ${n > 1 ? more : one}`;
@@ -88,6 +89,7 @@ export function overview(user: AuthUser, asked?: string, tx: Tx = db) {
   // the month before, once it is over; the current one from its last days would be too early to blame
   const last = shiftPeriod(thisMonth, -1);
   if (last >= s.startedOn.slice(0, 7) && (!s.lockedUntil || s.lockedUntil < periodEnd(last))) {
+    for (const m of missingModels(last, periodEnd(last)).slice(0, 4)) todo.push({ id: `model-${m.id}`, level: "know", title: `${m.name} : rien pour ${periodLabel(last)}`, detail: "Ce modèle revient chaque mois. L'écriture est prête : vérifiez les montants.", action: { label: "Saisir", kind: "model", model: m.id, date: periodEnd(last) } });
     for (const h of habits(last).slice(0, 4)) {
       todo.push({ id: `habit-${h.operation}-${h.label}`, level: "know", title: `${h.label} : rien pour ${periodLabel(last)}`, detail: "Saisi le mois d'avant, pas celui-ci. Un clic reprend les mêmes montants.", action: { label: "Reprendre", kind: "repeat", operation: h.operation as OperationId, inputs: { ...(JSON.parse(h.inputs) as OperationInput), date: periodEnd(last) } } });
     }
@@ -103,7 +105,7 @@ export function overview(user: AuthUser, asked?: string, tx: Tx = db) {
 
   const order = { act: 0, do: 1, know: 2 };
   return {
-    startedOn: s.startedOn, lockedUntil: s.lockedUntil, year: current, workYear: year, closed: current < year, day, months, banks, habits: usual(),
+    startedOn: s.startedOn, lockedUntil: s.lockedUntil, year: current, workYear: year, closed: current < year, day, months, banks, models: listModels(tx).map((m) => ({ id: m.id, name: m.name })), habits: usual(),
     todo: todo.sort((a, b) => order[a.level] - order[b.level]),
     figures: {
       income: -sum(/^7/), charges: sum(/^6/), result: -sum(/^[67]/), cash: sum(/^54/), bank: sum(/^532/), customers: sum(new RegExp(`^${A.customers}`)), suppliers: -sum(new RegExp(`^${A.suppliers}`)),
