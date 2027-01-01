@@ -14,15 +14,18 @@ import { Select } from "@/components/ui/select";
 import { LEDGER, RIGHTS, useAccounts, useLedgerSettings, type LedgerSettings } from "./api";
 
 export const capital = (s: string) => s[0].toUpperCase() + s.slice(1);
-export const accountUrl = (code: string) => `/ledger/accounts/${code}`;
+/** With the days on screen: the account opens on the same figures. */
+export const accountUrl = (code: string, days?: { from: string; to: string }) => `/ledger/accounts/${code}${days ? `?from=${days.from}&to=${days.to}` : ""}`;
+export const wholeYear = (y: string) => ({ from: `${y}-01-01`, to: `${y}-12-31` });
+export const count = (n: number, one: string, more = `${one}s`) => `${n.toLocaleString("fr-FR")} ${n > 1 ? more : one}`;
 
 /** Amount of a column: nothing when there is none. */
 export const Money = ({ value, className }: { value: number | null | undefined; className?: string }) =>
   <span className={cn("whitespace-nowrap tnum", className)}>{value ? formatAmount(value) : <span className="text-fg-subtle">—</span>}</span>;
 
-export function AccountCode({ code, link = true }: { code: string; link?: boolean }) {
+export function AccountCode({ code, link = true, days }: { code: string; link?: boolean; days?: { from: string; to: string } }) {
   const box = "font-mono text-[12px]";
-  return link ? <Link to={accountUrl(code)} onClick={(e) => e.stopPropagation()} className={cn(box, "underline-offset-2 hover:underline")}>{code}</Link> : <span className={box}>{code}</span>;
+  return link ? <Link to={accountUrl(code, days)} onClick={(e) => e.stopPropagation()} className={cn(box, "underline-offset-2 hover:underline")}>{code}</Link> : <span className={box}>{code}</span>;
 }
 
 /** Found by its number or by its name. `only`: accounts that make sense here. */
@@ -54,7 +57,7 @@ export function TreasurySelect({ value, onChange, empty, invalid }: { value: str
 }
 
 /** An entry as the accountant reads it. */
-export function EntryLines({ lines, link }: { lines: { account: string; accountLabel?: string; partyName?: string | null; label?: string | null; debit: number; credit: number; letter?: string | null }[]; link?: boolean }) {
+export function EntryLines({ lines, link, year }: { /** Where the accounts open. */ year?: string; lines: { account: string; accountLabel?: string; partyName?: string | null; label?: string | null; debit: number; credit: number; letter?: string | null }[]; link?: boolean }) {
   const accounts = useAccounts().data;
   const total = (k: "debit" | "credit") => lines.reduce((n, l) => n + l[k], 0);
   const cell = "border-b border-border/70 py-1.5";
@@ -70,7 +73,7 @@ export function EntryLines({ lines, link }: { lines: { account: string; accountL
           <tr key={i} className="align-top">
             <td className={cell}>
               <span className={cn("flex min-w-0 gap-2", !!l.credit && "pl-5")}>
-                <AccountCode code={l.account} link={!!link} />
+                <AccountCode code={l.account} link={!!link} days={year ? wholeYear(year) : undefined} />
                 <span className="min-w-0">
                   <span>{l.accountLabel ?? accounts?.find((a) => a.code === l.account)?.label}</span>
                   {(l.partyName || l.label || l.letter) && <span className="block text-[11.5px] text-fg-subtle">{[l.partyName, l.label, l.letter && `lettre ${l.letter}`].filter(Boolean).join(" · ")}</span>}
@@ -92,13 +95,24 @@ export function EntryLines({ lines, link }: { lines: { account: string; accountL
 /* ───────────────────────────── periods ───────────────────────────── */
 
 export const thisYear = () => todayISO().slice(0, 4);
+/**
+ * The exercise on screen: the oldest one not closed, until another is chosen. The choice follows from screen to
+ * screen, until the browser is closed.
+ */
+const YEAR_KEY = "ledger.year";
+export const rememberYear = (y: string | null) => (y ? sessionStorage.setItem(YEAR_KEY, y) : sessionStorage.removeItem(YEAR_KEY));
+export const rememberedYear = () => sessionStorage.getItem(YEAR_KEY);
+export function useDefaultYear() {
+  const settings = useLedgerSettings().data;
+  return rememberedYear() ?? settings?.workYear ?? thisYear();
+}
 export function yearsFrom(start: string | null | undefined): string[] {
   const out: string[] = [];
   for (let y = Number(thisYear()); y >= Number((start ?? thisYear()).slice(0, 4)); y--) out.push(String(y));
   return out;
 }
 export const YearSelect = ({ value, onChange, start }: { value: string; onChange: (y: string) => void; start: string | null | undefined }) => (
-  <Select value={value} aria-label="Exercice" className="w-[88px]" onChange={(e) => onChange(e.target.value)}>
+  <Select value={value} aria-label="Exercice" className="w-[88px]" onChange={(e) => { rememberYear(e.target.value); onChange(e.target.value); }}>
     {[...new Set([...yearsFrom(start), value])].sort().reverse().map((y) => <option key={y} value={y}>{y}</option>)}
   </Select>
 );
@@ -112,11 +126,13 @@ const DAY = /^20\d{2}-\d{2}-\d{2}$/;
 /** The days in the address (`from`, `to`), a whole year by default. `all`: no dates means every date. */
 export function usePeriod(all = false) {
   const [params, setParams] = useSearchParams();
+  const year = useDefaultYear();
   const [a, b] = [params.get("from") ?? "", params.get("to") ?? ""];
   const given = DAY.test(a) && DAY.test(b) && a.slice(0, 4) === b.slice(0, 4);
-  const [from, to] = given ? [a, b] : all ? ["", ""] : [`${thisYear()}-01-01`, `${thisYear()}-12-31`];
+  const [from, to] = given ? [a, b] : all ? ["", ""] : [`${year}-01-01`, `${year}-12-31`];
   const set = (from: string, to: string) => {
     const next = new URLSearchParams(params);
+    if (from) rememberYear(from.slice(0, 4));
     if (from) { next.set("from", from); next.set("to", to); } else { next.delete("from"); next.delete("to"); }
     setParams(next, { replace: true });
   };

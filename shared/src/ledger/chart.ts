@@ -254,10 +254,11 @@ export type LedgerRole = keyof typeof LEDGER_ROLES;
 export const DEFAULT_LEDGER_ACCOUNTS = Object.fromEntries(Object.entries(LEDGER_ROLES).map(([k, r]) => [k, r.account])) as Record<LedgerRole, string>;
 
 /** Things a company pays for, in everyday words. `match`: how invoices and bank statements name them. */
+/** `mixed`: the bill has several rates, or a part without TVA: only the bill says the amount. */
 export const EXPENSES = [
   { id: "rent", label: "Loyer", account: "613", vatBp: 1900, match: /\bloyers?\b|\blocation/ },
-  { id: "energy", label: "Électricité, gaz (STEG)", account: "6061", vatBp: 1900, match: /\bsteg\b|electricite|\bgaz\b/ },
-  { id: "water", label: "Eau (SONEDE)", account: "6061", vatBp: 1900, match: /\bsonede\b|\beau\b/ },
+  { id: "energy", label: "Électricité, gaz (STEG)", account: "6061", vatBp: 1900, mixed: true, match: /\bsteg\b|electricite|\bgaz\b/ },
+  { id: "water", label: "Eau (SONEDE)", account: "6061", vatBp: 1900, mixed: true, match: /\bsonede\b|\beau\b/ },
   { id: "telecom", label: "Téléphone, internet", account: "626", vatBp: 1900, match: /telecom|telephon|internet|ooredoo|\borange\b|topnet|globalnet|hexabyte|\bfibre\b|\badsl\b|\bposte\b/ },
   { id: "fuel", label: "Carburant", account: "6063", vatBp: 1900, match: /carburant|gasoil|gazole|essence|\bagil\b|\bshell\b|total ?energies|\bola energy\b/ },
   { id: "office", label: "Fournitures de bureau", account: "6064", vatBp: 1900, match: /fourniture|papeterie|cartouche|\btoner\b|\bpapier\b/ },
@@ -307,7 +308,7 @@ export type AssetKindId = (typeof ASSET_KINDS)[number]["id"];
 export const LOW_VALUE_ASSET = 500_000;
 
 /** What a line of a bank statement probably is. */
-export function guessBankLine(label: string, amount: number, date = "9999"): { account: string; vatBp: number; why: string } | null {
+export function guessBankLine(label: string, amount: number, date = "9999"): { account: string; vatBp: number; why: string; /** The TVA has to be read on the bill. */ ask?: boolean } | null {
   const t = plain(label);
   if (/versement (d.)?especes?|\bvers\.? ?esp/.test(t) && amount > 0) return { account: "541", vatBp: 0, why: "Versement d'espèces : l'argent vient de la caisse" };
   if (/retrait|\bdab\b|\bgab\b/.test(t) && amount < 0) return { account: "541", vatBp: 0, why: "Retrait : l'argent va dans la caisse" };
@@ -317,7 +318,7 @@ export function guessBankLine(label: string, amount: number, date = "9999"): { a
   if (/interet|\bagios?\b/.test(t)) return { account: "651", vatBp: 0, why: "Intérêts ou agios de la banque" };
   if (/echeance (de )?(pret|credit)|remboursement (de )?(pret|credit)|\bpret\b/.test(t)) return { account: "162", vatBp: 0, why: "Échéance de crédit : séparez les intérêts si la banque les détaille" };
   const e = EXPENSES.find((x) => x.id === "bank" && x.match?.test(t)) ?? EXPENSES.find((x) => x.match?.test(t));
-  return e ? { account: e.account, vatBp: expenseVat(e, date), why: e.label } : null;
+  return e ? { account: e.account, vatBp: expenseVat(e, date), why: e.label, ...("mixed" in e && { ask: true }) } : null;
 }
 /** The words of a statement line that come back each time: numbers and dates left out. */
 export const bankRuleKey = (label: string) => plain(label).replace(/[^a-z]+/g, " ").split(" ").filter((w) => w.length > 2 && !/^(janv?|fev|mars|avr|mai|juin|juil|aout|sept?|oct|nov|dec)/.test(w)).slice(0, 5).join(" ") || plain(label).trim();

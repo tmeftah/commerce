@@ -424,9 +424,9 @@ export const MESSAGES: MessageHelp[] = [
   {
     id: "reglement-dans-reglements",
     title: "Un règlement de client ou de fournisseur se saisit dans « Règlements »",
-    match: /se saisit dans « Règlements »/i,
+    match: /se saisit dans « Règlements »|n'est pas celui d'une banque des paramètres/i,
     why: "Saisi ici, il ne serait pas compté dans le solde du client ou du fournisseur.",
-    fix: ["Enregistrez le règlement dans Règlements, à la date du relevé.", "Revenez dans Banque : la ligne le propose."],
+    fix: ["Dans Banque, répondez {{Règlement d'un client}} ou {{Paiement d'un fournisseur}} : le règlement est créé et relié.", "Avec une retenue à la source, saisissez-le dans Règlements, à la date du relevé. La ligne le proposera.", "Si la banque n'est pas dans la liste, ajoutez-la dans Paramètres → Banques."],
     article: "rapprocher-banque",
   },
   {

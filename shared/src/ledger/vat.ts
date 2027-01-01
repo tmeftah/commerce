@@ -49,6 +49,8 @@ export function vatRateOf(net: number, vat: number, rates: number[]): number | n
   const near = rates.filter((r) => Math.abs(roundHalfUp((net * r) / BP) - vat) <= 5);
   return near.length === 1 ? near[0] : null;
 }
+/** TVA inside a price that includes it. */
+export const vatWithin = (total: number, bp: number) => total - roundHalfUp((total * BP) / (BP + bp));
 export const splitRates = (split: VatSplit) => Object.keys(split.accounts.vatDeductible).map(Number).sort((a, b) => b - a);
 
 /** Account of an amount of TVA. Without a split, or without a known rate, the one of its type. */

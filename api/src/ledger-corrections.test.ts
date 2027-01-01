@@ -196,4 +196,47 @@ describe("the books after the fact", () => {
     expect((await admin.post(`${L}/start`, { year: Z })).data.error.message).toMatch(/avant le 01\/01/);
     expect((await admin.put(`${L}/closing/opening`, { lines: [{ account: "4111", debit: 5, credit: 0 }, { account: "101", debit: 0, credit: 5 }] })).status).toBe(422);
   });
+
+  it("settles a customer's invoices from the bank line that names them", async () => {
+    const day = `${Z}-10-05`;
+    const other = ok(await admin.post("/sales/customers", { code: "K2", name: "Menuiserie Zitouna", kind: "company", matriculeFiscal: "7654329/A/M/000" }), 201);
+    const first = await doc("sales", `${Z}-10-01`, [line(1_000_000)], { customerId: other.id });
+    const second = await doc("sales", `${Z}-10-02`, [line(2_000_000)], { customerId: other.id });
+    const bank = ok(await admin.get(`${L}/bank`))[0].code;
+    const rows = [{ date: day, label: "VIR MENUISERIE ZITOUNA", amount: second.total }, { date: day, label: "VIR MENUISERIE ZITOUNA 2", amount: first.total + 50_000 }, { date: day, label: "PRLV STEG", amount: -238_000 }];
+    ok(await admin.post(`${L}/bank/${bank}/import`, { rows }));
+    const todo = async (label: string) => ok(await admin.get(`${L}/bank/${bank}`)).todo.find((l: any) => l.label === label);
+    const a = await todo(rows[0].label);
+    expect(a.proposal).toMatchObject({ kind: "party", partyKind: "customer", partyId: other.id });
+    // the invoice of that very amount, not the oldest
+    const choice = async (id: number) => ok(await admin.get(`${L}/bank/lines/${id}/party/${other.id}`)).filter((d: any) => d.chosen).map((d: any) => d.id);
+    expect(await choice(a.id)).toEqual([second.id]);
+    ok(await admin.post(`${L}/bank/lines/${a.id}/payment`, { partyId: other.id, documentIds: [second.id] }), 201);
+    expect(await todo(rows[0].label)).toBeUndefined();
+    const b = await todo(rows[1].label);
+    expect(await choice(b.id)).toEqual([first.id]);
+    ok(await admin.post(`${L}/bank/lines/${b.id}/payment`, { partyId: other.id, documentIds: [first.id] }), 201);
+    expect((await admin.post(`${L}/bank/lines/${b.id}/payment`, { partyId: other.id, documentIds: [] })).status).toBe(409);
+    const owed = ok(await admin.get(`${L}/balance?from=${Z}-01-01&to=${Z}-12-31&parties=1`)).items.find((r: any) => r.partyKind === "customer" && r.partyId === other.id);
+    expect(owed.closing).toBe(-50_000);
+    // the TVA of a bill with several rates: as written, not worked out
+    const steg = await todo("PRLV STEG");
+    expect(steg.proposal).toMatchObject({ kind: "account", ask: true });
+    const e = ok(await admin.post(`${L}/bank/lines/${steg.id}/entry`, { account: "6061", vatBp: 0, vat: 20_000, label: null, remember: true }), 201);
+    expect(e.lines.map((l: any) => l.debit)).toEqual([218_000, 20_000, 0]);
+    // found by its amount, written as on the screen
+    expect(ok(await admin.get(`${L}/entries?q=${encodeURIComponent("238,000")}`)).items.map((x: any) => x.id)).toContain(e.id);
+    const big = ok(await admin.post(`${L}/entries`, { journal: "OD", date: day, label: "Grand", piece: null, lines: [["613", 1_542_411, 0], ["401", 0, 0], ["532", 0, 1_542_411]].filter(([c]) => c !== "401").map(([account, debit, credit]) => ({ account: account === "532" ? bank : account, partyKind: null, partyId: null, label: null, debit, credit })) }), 201);
+    expect(ok(await admin.get(`${L}/entries?q=${encodeURIComponent("1 542,411")}`)).items.map((x: any) => x.id)).toEqual([big.id]);
+  });
+
+  it("opens on the exercise at work, and lists what would make its closing wrong", async () => {
+    const s = ok(await admin.get(`${L}/settings`));
+    expect([s.workYear, s.openingDone]).toEqual([Y, true]);
+    expect(ok(await admin.get(`${L}/overview`))).toMatchObject({ year: Y, day: `${Y}-12-31`, closed: false });
+    expect(ok(await admin.get(`${L}/overview?year=${Z}`))).toMatchObject({ year: Z, workYear: Y });
+    const checks = ok(await admin.get(`${L}/closing/years/${Y}`)).checks.map((c: any) => c.id);
+    expect(checks).toContain("declarations");
+    expect(checks).not.toContain("opening");
+  });
 });

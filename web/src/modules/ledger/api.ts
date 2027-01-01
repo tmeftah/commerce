@@ -13,7 +13,7 @@ export const RIGHTS = {
   accounts: "ledger.accounts.manage", close: "ledger.books.close", export: "ledger.books.export", reopen: "ledger.books.reopen",
 };
 
-export interface LedgerSettings { accounts: Record<LedgerRole, string>; startedOn: string | null; lockedUntil: string | null; vatByRate: boolean; vatFrom: string | null; vatAccounts: VatAccounts }
+export interface LedgerSettings { accounts: Record<LedgerRole, string>; startedOn: string | null; lockedUntil: string | null; /** The oldest exercise not closed. */ workYear: string | null; openingDone: boolean; vatByRate: boolean; vatFrom: string | null; vatAccounts: VatAccounts }
 export interface Account { code: string; label: string; isCustom: boolean; used: boolean }
 export interface Party { id: number; code: string | null; name: string }
 export type PartyKind = "customer" | "supplier";
@@ -29,7 +29,9 @@ export interface Todo {
 export interface Month { period: string; name: string; income: number; charges: number; entries: number; reviews: number; state: "validated" | "open" | "running" | "future" }
 export interface BankAccount { code: string; label: string; todo: number }
 export type Overview = { startedOn: null; firstDocument: string | null } | {
-  startedOn: string; lockedUntil: string | null; year: string; months: Month[]; banks: BankAccount[]; todo: Todo[];
+  startedOn: string; lockedUntil: string | null; /** On screen, and the last day counted. */ year: string; day: string; workYear: string; closed: boolean; months: Month[]; banks: BankAccount[]; todo: Todo[];
+  /** What is typed most often here. */
+  habits: { operation: OperationId; kind: string | null; label: string }[];
   figures: { income: number; charges: number; result: number; cash: number; bank: number; customers: number; suppliers: number; vat: number };
   entries: { auto: number; typed: number };
 };
@@ -55,11 +57,14 @@ export interface VatReport { from: string; to: string; byRate: boolean; groups: 
 export type StatementsView = Statements & { to: string; provisional: boolean; previousYear: string | null };
 
 export type Proposal =
-  | { kind: "entries"; sure: boolean; ids: number[]; text: string }
+  | { kind: "entries"; sure: boolean; named: boolean; ids: number[]; text: string }
   | { kind: "instruments"; ids: number[]; text: string }
-  | { kind: "account"; account: string; accountLabel: string; vatBp: number; text: string; learned: boolean };
+  | { kind: "account"; account: string; accountLabel: string; vatBp: number; vat: number; ask: boolean; text: string; learned: boolean }
+  | { kind: "party"; partyKind: PartyKind; partyId: number; name: string; text: string };
 export interface BankLine { id: number; date: string; label: string; amount: number; ignored: string | null }
 export interface BankView {
+  /** Lines from before this day are booked on it. */
+  openFrom: string | null;
   account: string; label: string; imported: number; from: string | null; until: string | null; book: number; expected: number;
   todo: (BankLine & { proposal: Proposal | null })[];
   unseen: { id: number; date: string; label: string; piece: string | null; amount: number }[];
@@ -73,13 +78,15 @@ export interface Asset {
 export interface ProposedAsset { entryId: number; date: string; label: string; account: string; cost: number; url: string | null }
 
 export interface OpeningEntryLine { account: string; partyKind?: PartyKind | null; partyId?: number | null; debit: number; credit: number }
-export interface OpeningView { startedOn: string; saved: OpeningEntryLine[]; known: OpeningEntryLine[]; locked: boolean }
+export interface OpeningView { startedOn: string; saved: OpeningEntryLine[]; known: OpeningEntryLine[]; none: boolean; locked: boolean }
 export interface YearView {
   year: string; closed: boolean; over: boolean; months: Month[];
   stock: { entryId: number | null; before: number; proposed: number; booked: number | null };
   depreciation: { entryId: number | null; proposed: number; booked: number | null; assets: number };
   tax: { entryId: number | null; booked: number | null; profit: number; turnover: number; estimate: number; minimum: boolean; solidarity: number };
   result: number; balanced: boolean;
+  /** What would make the figures wrong. */
+  checks: { id: string; text: string; url: string }[];
 }
 
 // documents change the books from other screens: always ask again
@@ -87,7 +94,7 @@ const fresh = { staleTime: 0 };
 const read = <T,>(path: string, query?: Record<string, string | number | null | undefined>, enabled = true) => ({ queryKey: [LEDGER, path, query ?? {}], queryFn: () => api.get<T>(`${LEDGER}${path}`, query), enabled, ...fresh });
 
 export const useLedgerSettings = () => useQuery({ queryKey: [LEDGER_SETTINGS], queryFn: () => api.get<LedgerSettings>(LEDGER_SETTINGS) });
-export const useOverview = () => useQuery(read<Overview>("/overview"));
+export const useOverview = (year: string | null) => useQuery(read<Overview>("/overview", { year }));
 export const useAccounts = () => useQuery(read<Account[]>("/accounts"));
 export const useParties = (enabled: boolean) => useQuery(read<Record<PartyKind, Party[]>>("/parties", undefined, enabled));
 export const useEntry = (id: number | null) => useQuery(read<Entry>(`/entries/${id}`, undefined, id != null));
@@ -95,9 +102,11 @@ export const useBalance = (from: string, to: string, parties: boolean) => useQue
 export const useVat = (from: string, to: string) => useQuery(read<VatReport>("/vat", { from, to }));
 export const useAccountLedger = (code: string, from: string, to: string, partyKind: string | null, partyId: string | null) => useQuery(read<AccountLedger>(`/account/${code}`, { from, to, partyKind, partyId }));
 export const useStatements = (to: string) => useQuery(read<StatementsView>("/statements", { to }));
+export interface PartyInvoice { id: number; number: string; date: string; remaining: number; chosen: boolean }
+export const usePartyInvoices = (line: number, party: number | null) => useQuery(read<PartyInvoice[]>(`/bank/lines/${line}/party/${party}`, undefined, party != null));
 export const useBanks = () => useQuery(read<BankAccount[]>("/bank"));
 export const useBank = (account: string | undefined) => useQuery(read<BankView>(`/bank/${account}`, undefined, !!account));
 export const useAssets = (year: string) => useQuery(read<{ year: string; items: Asset[]; proposed: ProposedAsset[] }>("/assets", { year }));
-export const useMonths = (year: string) => useQuery(read<{ year: string; startedOn: string; lockedUntil: string | null; months: Month[]; declarations: (DeclarationMonth & { books: DeclarationInBooks | null })[] | null }>("/closing/months", { year }));
+export const useMonths = (year: string) => useQuery(read<{ year: string; openingDone: boolean; startedOn: string; lockedUntil: string | null; months: Month[]; declarations: (DeclarationMonth & { books: DeclarationInBooks | null })[] | null }>("/closing/months", { year }));
 export const useOpening = () => useQuery(read<OpeningView>("/closing/opening"));
 export const useYear = (year: string) => useQuery(read<YearView>(`/closing/years/${year}`));

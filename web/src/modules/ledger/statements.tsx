@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect } from "react";
 import { useSearchParams } from "react-router";
 import { ChevronRight, Printer } from "lucide-react";
 import { formatAmount, statementRows, type StatementRow } from "@app/shared";
@@ -9,7 +9,7 @@ import { Button, Spinner } from "@/components/ui/button";
 import { DateInput } from "@/components/ui/date-input";
 import { Badge, PageHeader, Tabs } from "@/components/ui/misc";
 import { useStatements, type StatementsView } from "./api";
-import { AccountCode, ExportButtons, Started } from "./ui";
+import { AccountCode, ExportButtons, rememberYear, Started, useDefaultYear } from "./ui";
 
 type Part = "assets" | "liabilities" | "income";
 type Tab = "sheet" | "income";
@@ -22,8 +22,16 @@ function Statements({ start }: { start: string }) {
   const [params, setParams] = useSearchParams();
   const tab: Tab = params.get("tab") === "income" ? "income" : "sheet";
   const asked = params.get("to") ?? "";
-  const to = DAY.test(asked) ? asked : todayISO();
-  const change = (x: { tab?: Tab; to?: string }) => setParams({ tab: x.tab ?? tab, to: x.to || to }, { replace: true });
+  const year = useDefaultYear();
+  const to = DAY.test(asked) ? asked : year < todayISO().slice(0, 4) ? `${year}-12-31` : todayISO();
+  // the open line stays in the address: still open when coming back from an account
+  const open = params.get("open");
+  const change = (x: { tab?: Tab; to?: string; open?: string | null }) => {
+    if (x.to) rememberYear(x.to.slice(0, 4));
+    const line = x.open === undefined ? (x.tab ? null : open) : x.open;
+    setParams({ tab: x.tab ?? tab, to: x.to || to, ...(line && { open: line }) }, { replace: true });
+  };
+  const lines = { open, onOpen: (k: string | null) => change({ open: k }) };
   const q = useStatements(to);
   const s = q.data;
   const last = `${Number(todayISO().slice(0, 4)) - 1}-12-31`;
@@ -34,6 +42,7 @@ function Statements({ start }: { start: string }) {
           <>
             <span className="text-[12.5px] text-fg-muted">Au</span><div className="w-[136px]"><DateInput value={to} aria-label="Date des états" onValue={(d) => d && change({ to: d })} /></div>
             {last >= start && to !== last && <Button onClick={() => change({ to: last })}>{formatDate(last)}</Button>}
+            {to < todayISO() && <Button onClick={() => change({ to: todayISO() })}>Aujourd'hui</Button>}
             <Button icon={<Printer size={14} />} onClick={() => window.open(`/ledger/statements/print?to=${to}`, "_blank")}>Imprimer</Button>
             <ExportButtons from={`${to.slice(0, 4)}-01-01`} to={to} />
           </>
@@ -48,8 +57,8 @@ function Statements({ start }: { start: string }) {
               {s.provisional && <Badge tone="warn">Provisoire : des mois ne sont pas validés</Badge>}
             </div>
             {s.gap !== 0 && <p role="alert" className="mb-4 text-[12.5px] text-danger">L'actif et le passif diffèrent de {formatAmount(s.gap)} DT. Signalez-le à votre support : cela ne doit pas arriver.</p>}
-            {tab === "sheet" ? <div className="grid grid-cols-2 items-start gap-5"><StatementTable s={s} part="assets" title="Actif : ce que l'entreprise possède" /><StatementTable s={s} part="liabilities" title="Passif : d'où vient l'argent" /></div>
-              : <div className="mx-auto max-w-[760px]"><StatementTable s={s} part="income" title="Produits et charges" /></div>}
+            {tab === "sheet" ? <div className="grid grid-cols-2 items-start gap-5"><StatementTable {...lines} s={s} part="assets" title="Actif : ce que l'entreprise possède" /><StatementTable {...lines} s={s} part="liabilities" title="Passif : d'où vient l'argent" /></div>
+              : <div className="mx-auto max-w-[760px]"><StatementTable {...lines} s={s} part="income" title="Produits et charges" /></div>}
             <p className="mt-4 text-[12px] text-fg-subtle">Cliquez sur une ligne pour voir les comptes qui la composent. Entre parenthèses : un montant en moins.</p>
           </div>
         )}
@@ -71,8 +80,7 @@ function IncomeWords({ s }: { s: StatementsView }) {
   return <>Depuis le 1er janvier, l'activité a rapporté <B n={income} />. Une fois les charges déduites, il {s.result >= 0 ? "reste un bénéfice" : "manque"} {s.result >= 0 && "de "}<B n={Math.abs(s.result)} />{s.result < 0 && " : c'est une perte"}.{income > 0 && s.result > 0 && ` Sur 100 DT vendus, ${formatAmount(Math.round((s.result / income) * 100_000))} DT sont gagnés.`}</>;
 }
 
-export function StatementTable({ s, part, title, print }: { s: StatementsView; part: Part; title: string; print?: boolean }) {
-  const [open, setOpen] = useState<string | null>(null);
+export function StatementTable({ s, part, title, print, open = null, onOpen: setOpen = () => {} }: { s: StatementsView; part: Part; title: string; print?: boolean; open?: string | null; onOpen?: (line: string | null) => void }) {
   const year = s.to.slice(0, 4);
   const rows = statementRows(s, part);
   const split = part === "assets" && print;
@@ -95,7 +103,7 @@ export function StatementTable({ s, part, title, print }: { s: StatementsView; p
                   <td className={amount}>{r.kind === "title" ? "" : signed(r.amount)}</td>
                   {s.previousYear && <td className={cn(amount, !print && "text-fg-muted")}>{r.kind === "title" ? "" : signed(r.previous)}</td>}
                 </tr>
-                {open === r.key && r.accounts.map((a) => <tr key={a.account} className="text-[12px] text-fg-muted"><td className="border-b border-border/40 py-1 pl-8"><AccountCode code={a.account} /> {a.label}</td><td className="border-b border-border/40 py-1 pl-3 text-right tnum">{signed(a.amount)}</td>{s.previousYear && <td className="border-b border-border/40" />}</tr>)}
+                {open === r.key && r.accounts.map((a) => <tr key={a.account} className="text-[12px] text-fg-muted"><td className="border-b border-border/40 py-1 pl-8"><AccountCode code={a.account} days={{ from: `${year}-01-01`, to: s.to }} /> {a.label}</td><td className="border-b border-border/40 py-1 pl-3 text-right tnum">{signed(a.amount)}</td>{s.previousYear && <td className="border-b border-border/40" />}</tr>)}
               </Fragment>
             );
           })}

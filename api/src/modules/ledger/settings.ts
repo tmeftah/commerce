@@ -4,7 +4,7 @@ import { getSetting, setSetting } from "../../core/services";
 import { db, type Tx } from "../../db/client";
 import { raw } from "../../db/raw";
 import { conflict, validationError } from "../../lib/errors";
-import { frDate } from "../../lib/http";
+import { frDate, localToday } from "../../lib/http";
 import { paymentSettings } from "../payments/service";
 import { ledgerAccounts, ledgerYears } from "./schema";
 
@@ -22,8 +22,10 @@ export interface LedgerSettings {
   vatAccounts: VatAccounts;
   /** Accounts replaced after entries on them were validated, oldest first. */
   moves: { from: string; to: string }[];
+  /** A new company: nothing to take over on the first day. */
+  noOpening: boolean;
 }
-const DEFAULTS: LedgerSettings = { startedOn: null, lockedUntil: null, accounts: DEFAULT_LEDGER_ACCOUNTS, banks: {}, vatPeriods: [], vatAccounts: { vatCollected: {}, vatDeductible: {}, vatAssets: {} }, moves: [] };
+const DEFAULTS: LedgerSettings = { startedOn: null, lockedUntil: null, accounts: DEFAULT_LEDGER_ACCOUNTS, banks: {}, vatPeriods: [], vatAccounts: { vatCollected: {}, vatDeductible: {}, vatAssets: {} }, moves: [], noOpening: false };
 
 export function ledgerSettings(tx: Tx = db): LedgerSettings {
   const s = getSetting<LedgerSettings>("ledger", DEFAULTS, tx);
@@ -36,6 +38,16 @@ export function startedOn(tx: Tx = db): string {
   if (!startedOn) throw conflict("La comptabilité n'est pas encore démarrée : ouvrez « Comptabilité → Accueil comptable ».");
   return startedOn;
 }
+
+/** The exercise at work: the oldest one that is not closed. */
+export function workYear(tx: Tx = db): string {
+  const closed = new Set(closedYears(tx).map((c) => c.year));
+  const now = localToday().slice(0, 4);
+  let y = startedOn(tx).slice(0, 4);
+  while (closed.has(y) && y < now) y = String(Number(y) + 1);
+  return y;
+}
+export const openingDone = (tx: Tx = db) => ledgerSettings(tx).noOpening || !!raw().get("select 1 from ledger_entries where source_key = 'opening'");
 
 /** Refuses what would change a validated month, or fall before the first day kept here. */
 export function assertOpenEntryDate(date: string, tx: Tx = db) {

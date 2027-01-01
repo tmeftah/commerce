@@ -1,19 +1,20 @@
 import { useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { useSearchParams } from "react-router";
 import { Check, FileUp, Landmark, Sparkles } from "lucide-react";
-import { formatAmount, readBankStatement, type StatementLine } from "@app/shared";
+import { formatAmount, formatRate, readBankStatement, vatWithin, type StatementLine } from "@app/shared";
 import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { toastRefusal, useSave } from "@/lib/form";
 import { cn, formatDate } from "@/lib/utils";
 import { LoadError, loadFailed } from "@/components/load-error";
 import { Button, Spinner } from "@/components/ui/button";
+import { Combobox } from "@/components/ui/combobox";
 import { Dialog, useConfirm } from "@/components/ui/dialog";
-import { AmountInput, Checkbox, Field, Input, RateInput } from "@/components/ui/input";
+import { AmountInput, Checkbox, Field, Input } from "@/components/ui/input";
 import { Badge, EmptyState, PageHeader, Tabs } from "@/components/ui/misc";
 import { Select } from "@/components/ui/select";
 import { FileFormatError, readImportFile } from "@/modules/products/import-file";
-import { LEDGER, RIGHTS, useBank, useBanks, type BankLine, type BankView } from "./api";
+import { LEDGER, RIGHTS, useBank, useBanks, useParties, usePartyInvoices, type BankLine, type BankView, type PartyInvoice, type Proposal } from "./api";
 import { EntryDialog } from "./entry";
 import { AccountPicker, Started } from "./ui";
 
@@ -107,6 +108,7 @@ const List = ({ children }: { children: React.ReactNode }) => <ul className="div
 const accept = (l: TodoLine) => {
   const p = l.proposal!;
   const at = `${LEDGER}/bank/lines/${l.id}`;
+  if (p.kind === "party") return api.get<PartyInvoice[]>(`${at}/party/${p.partyId}`).then((list) => api.post(`${at}/payment`, { partyId: p.partyId, documentIds: list.filter((d) => d.chosen).map((d) => d.id) }));
   return p.kind === "entries" ? api.post(`${at}/match`, { entryIds: p.ids }) : p.kind === "instruments" ? api.post(`${at}/instruments`, { ids: p.ids }) : api.post(`${at}/entry`, { account: p.account, vatBp: p.vatBp, label: null, remember: true });
 };
 
@@ -117,8 +119,8 @@ function TodoList({ v, manage }: { v: BankView; manage: boolean }) {
   const taken = new Set<number>();
   const safe = v.todo.filter((l) => {
     const p = l.proposal;
-    if (p?.kind === "account") return p.learned;
-    if (p?.kind !== "entries" || p.ids.some((id) => taken.has(id))) return false;
+    if (p?.kind === "account") return p.learned && !p.ask;
+    if (p?.kind !== "entries" || !p.named || p.ids.some((id) => taken.has(id))) return false;
     p.ids.forEach((id) => taken.add(id));
     return true;
   });
@@ -131,13 +133,16 @@ function TodoList({ v, manage }: { v: BankView; manage: boolean }) {
       <List>
         {v.todo.map((l) => {
           const p = l.proposal;
-          const allowed = manage && (p?.kind !== "instruments" || can("payments.instruments.manage"));
+          const allowed = manage && (p?.kind === "instruments" ? can("payments.instruments.manage") : p?.kind === "party" ? can(PAY[p.partyKind]) : true);
+          const text = p && answerText(p);
+          const yes = p && allowed && !(p.kind === "account" && p.ask);
           return (
             <Row key={l.id} line={l}>
               <span className="min-w-0">
-                {!p ? <span className="text-fg-subtle">Pas reconnue</span> : <><span className="block truncate" title={p.kind === "account" ? `${p.account} · ${p.accountLabel}` : p.text}>{p.kind === "account" ? `${p.account} · ${p.accountLabel}` : p.text}</span><span className="block text-[11.5px] text-fg-subtle">{p.kind === "account" ? `${p.text}${p.vatBp ? ", TVA comprise" : ""}` : p.kind === "instruments" ? "Encore en portefeuille : sera marqué encaissé ou débité" : "Même montant dans vos écritures"}</span></>}
+                {!text ? <span className="text-fg-subtle">Pas reconnue</span> : <><span className="block truncate" title={text[0]}>{text[0]}</span><span className={cn("block text-[11.5px]", text[2] ? "text-warn" : "text-fg-subtle")}>{text[1]}</span></>}
+                {v.openFrom && l.date < v.openFrom && (!p || p.kind === "account" || p.kind === "party") && <span className="block text-[11.5px] text-fg-subtle">Mois validé : sera inscrite au {formatDate(v.openFrom)}</span>}
               </span>
-              {manage && <span className="flex shrink-0 gap-1.5">{p && allowed && <Button size="sm" variant="primary" disabled={one.isPending || every.isPending} onClick={() => one.mutate(l)}>Oui</Button>}<Button size="sm" onClick={() => setOther(l)}>{p ? "Autre" : "Répondre"}</Button></span>}
+              {manage && <span className="flex shrink-0 gap-1.5">{yes && <Button size="sm" variant={p.kind === "entries" && !p.named ? "secondary" : "primary"} disabled={one.isPending || every.isPending} onClick={() => one.mutate(l)}>Oui</Button>}<Button size="sm" variant={p && !yes && allowed ? "primary" : "secondary"} onClick={() => setOther(l)}>{yes ? "Autre" : "Répondre"}</Button></span>}
             </Row>
           );
         })}
@@ -147,36 +152,54 @@ function TodoList({ v, manage }: { v: BankView; manage: boolean }) {
   );
 }
 
-type Answer = "account" | "entries" | "ignore";
+const PAY = { customer: "payments.customer.edit", supplier: "payments.supplier.edit" };
+/** What is proposed, why, and whether to look twice. */
+function answerText(p: Proposal): [string, string, boolean?] {
+  if (p.kind === "account") return [`${p.account} · ${p.accountLabel}`, p.ask ? `${p.text} : recopiez la TVA de la facture` : `${p.text}${p.vat ? `, dont TVA ${formatAmount(p.vat)} (${formatRate(p.vatBp)})` : ""}`];
+  if (p.kind === "instruments") return [p.text, "Encore en portefeuille : sera marqué encaissé ou débité"];
+  if (p.kind === "party") return [p.partyKind === "customer" ? `Règlement de ${p.name}` : `Paiement à ${p.name}`, p.text];
+  return p.named ? [p.text, "Même montant et même nom dans vos écritures"] : [p.text, "Même montant, mais pas le même nom : vérifiez", true];
+}
+
+type Answer = "account" | "party" | "entries" | "ignore";
 function AnswerDialog({ line, v, onClose }: { line: TodoLine; v: BankView; onClose: () => void }) {
-  const navigate = useNavigate();
+  const { can } = useAuth();
+  const kind = line.amount > 0 ? "customer" : "supplier";
+  const mayPay = can(PAY[kind]);
   const p = line.proposal;
   const candidates = v.unseen.filter((e) => Math.sign(e.amount) === Math.sign(line.amount));
-  const [answer, setAnswer] = useState<Answer>("account");
+  const [answer, setAnswer] = useState<Answer>(mayPay && (p?.kind === "party" || (!p && line.amount > 0)) ? "party" : "account");
   const [account, setAccount] = useState<string | null>(p?.kind === "account" ? p.account : null);
-  const [vatBp, setVat] = useState<number | null>(p?.kind === "account" ? p.vatBp : 0);
+  const [vat, setVat] = useState<number | null>(p?.kind === "account" && !p.ask ? p.vat || null : null);
+  const [party, setParty] = useState<number | null>(p?.kind === "party" ? p.partyId : null);
+  const invoices = usePartyInvoices(line.id, answer === "party" ? party : null).data;
+  const [ticked, setTicked] = useState<number[] | null>(null);
+  const paid = ticked ?? (invoices ?? []).filter((d) => d.chosen).map((d) => d.id);
   const [label, setLabel] = useState("");
   const [remember, setRemember] = useState(true);
   const [picked, setPicked] = useState<number[]>([]);
   const [reason, setReason] = useState("");
   const at = `${LEDGER}/bank/lines/${line.id}`;
-  const save = useSave(() => (answer === "account" ? api.post(`${at}/entry`, { account, vatBp: vatBp ?? 0, label: label || null, remember }) : answer === "entries" ? api.post(`${at}/match`, { entryIds: picked }) : api.post(`${at}/ignore`, { reason })), { once: true, invalidate: ALL, success: "Ligne traitée", onSuccess: onClose });
+  const save = useSave(() => (answer === "account" ? api.post(`${at}/entry`, { account, vatBp: 0, vat: vat ?? 0, label: label || null, remember }) : answer === "party" ? api.post(`${at}/payment`, { partyId: party, documentIds: paid }) : answer === "entries" ? api.post(`${at}/match`, { entryIds: picked }) : api.post(`${at}/ignore`, { reason })), { once: true, invalidate: ALL, success: "Ligne traitée", onSuccess: onClose });
   const sum = candidates.filter((e) => picked.includes(e.id)).reduce((n, e) => n + e.amount, 0);
-  const ready = answer === "account" ? !!account : answer === "entries" ? sum === line.amount && picked.length > 0 : !!reason.trim();
+  const ready = answer === "account" ? !!account : answer === "party" ? !!party && !!invoices : answer === "entries" ? sum === line.amount && picked.length > 0 : !!reason.trim();
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} title={line.label} description={`${formatDate(line.date)} · ${line.amount > 0 ? "reçu" : "sorti"} : ${formatAmount(Math.abs(line.amount))} DT`} onSubmit={() => ready && save.mutate(undefined)} className="w-[min(640px,calc(100vw-32px))]"
+    <Dialog open onOpenChange={(o) => !o && onClose()} title={line.label} description={`${formatDate(line.date)} · ${line.amount > 0 ? "reçu" : "sorti"} : ${formatAmount(Math.abs(line.amount))} DT`} dirty={!!label || !!reason || picked.length > 0 || ticked != null} onSubmit={() => ready && save.mutate(undefined)} className="w-[min(680px,calc(100vw-32px))]"
       footer={<><Button variant="ghost" onClick={onClose} shortcut="escape">Annuler</Button><Button variant="primary" type="submit" disabled={!ready} loading={save.isPending} shortcut="mod+enter">Enregistrer</Button></>}>
-      <Tabs<Answer> className="-mt-2 mb-4 border-b border-border px-0" value={answer} onChange={setAnswer} tabs={[{ value: "account", label: "Nouvelle écriture" }, { value: "entries", label: "Écritures existantes", count: candidates.length }, { value: "ignore", label: "Laisser de côté" }]} />
+      <Tabs<Answer> className="-mt-2 mb-4 border-b border-border px-0" value={answer} onChange={setAnswer} tabs={[{ value: "account", label: line.amount < 0 ? "Une dépense" : "Une recette" }, ...(mayPay ? [{ value: "party" as const, label: line.amount > 0 ? "Règlement d'un client" : "Paiement d'un fournisseur" }] : []), { value: "entries", label: "Écritures existantes", count: candidates.length }, { value: "ignore", label: "Laisser de côté" }]} />
       {answer === "account" ? (
         <div className="flex flex-col gap-3">
-          <div className="grid grid-cols-[1fr_110px] gap-3">
-            <Field label={line.amount < 0 ? "À quoi a servi l'argent ?" : "D'où vient l'argent ?"} required><AccountPicker autoFocus value={account} onChange={setAccount} /></Field>
-            <Field label="TVA comprise"><RateInput value={vatBp} suffix="%" onValue={setVat} /></Field>
+          <div className="grid grid-cols-[1fr_190px] gap-3">
+            <Field label={line.amount < 0 ? "À quoi a servi l'argent ?" : "D'où vient l'argent ?"} required><AccountPicker autoFocus={!account} value={account} onChange={setAccount} /></Field>
+            <Field label="dont TVA" hint={<>{vat ? "" : "Vide : pas de TVA. "}{[1900, 700].map((bp) => <button key={bp} type="button" className="mr-2 font-medium text-fg underline underline-offset-2" onClick={() => setVat(vatWithin(Math.abs(line.amount), bp))}>{formatRate(bp)}</button>)}</>}><AmountInput value={vat} suffix="DT" onValue={setVat} /></Field>
           </div>
           <Field label="Libellé"><Input value={label} placeholder={line.label} onChange={(e) => setLabel(e.target.value)} /></Field>
           <Checkbox checked={remember} onChange={setRemember} label="Retenir pour les lignes qui se ressemblent" />
-          <p className="text-[12.5px] text-fg-muted">C'est le règlement d'un client ou d'un fournisseur ? <button type="button" className="font-medium text-fg underline underline-offset-2" onClick={() => navigate(`/payments/new/${line.amount > 0 ? "clients" : "fournisseurs"}`)}>Saisissez-le dans « Règlements »</button> : il se rapprochera ici.</p>
+          {p?.kind === "account" && p.ask && <p className="text-[12.5px] text-fg-muted">Cette facture a plusieurs taux et une part sans TVA : recopiez le total de TVA qui y est écrit.</p>}
+          {v.openFrom && line.date < v.openFrom && <p className="text-[12.5px] text-fg-muted">Le mois est validé : l'écriture sera datée du {formatDate(v.openFrom)}, avec la vraie date dans son libellé.</p>}
         </div>
+      ) : answer === "party" ? (
+        <PartyAnswer line={line} kind={kind} party={party} onParty={(id) => { setParty(id); setTicked(null); }} invoices={invoices} paid={paid} onPaid={setTicked} />
       ) : answer === "entries" ? (
         candidates.length ? (
           <>
@@ -188,6 +211,25 @@ function AnswerDialog({ line, v, onClose }: { line: TodoLine; v: BankView; onClo
         ) : <p className="text-[12.5px] text-fg-muted">Aucune écriture en attente sur ce compte.</p>
       ) : <Field label="Pourquoi ?" hint="Exemple : opération déjà comptée l'année d'avant. Aucune écriture n'est faite." required><Input autoFocus value={reason} onChange={(e) => setReason(e.target.value)} /></Field>}
     </Dialog>
+  );
+}
+
+/** The transfer becomes a payment of the module « Règlements », on the invoices it settles. */
+function PartyAnswer({ line, kind, party, onParty, invoices, paid, onPaid }: { line: TodoLine; kind: "customer" | "supplier"; party: number | null; onParty: (id: number | null) => void; invoices?: PartyInvoice[]; paid: number[]; onPaid: (ids: number[]) => void }) {
+  const parties = useParties(true).data?.[kind] ?? [];
+  const amount = Math.abs(line.amount);
+  const left = amount - (invoices ?? []).filter((d) => paid.includes(d.id)).reduce((n, d) => n + d.remaining, 0);
+  return (
+    <div className="flex flex-col gap-3">
+      <Field label={kind === "customer" ? "Quel client ?" : "Quel fournisseur ?"} required><Combobox autoFocus={!party} value={party} onChange={onParty} placeholder="Nom ou code" options={parties.map((p) => ({ value: p.id, label: p.name, hint: p.code ?? undefined }))} /></Field>
+      {party && invoices && (invoices.length ? <>
+        <ul className="flex max-h-[240px] flex-col gap-2 overflow-auto">
+          {invoices.map((d) => <li key={d.id} className="flex items-start justify-between gap-3"><Checkbox checked={paid.includes(d.id)} onChange={(on) => onPaid(on ? [...paid, d.id] : paid.filter((x) => x !== d.id))} label={d.number} hint={formatDate(d.date)} /><span className="text-[12.5px] tnum">{formatAmount(d.remaining)}</span></li>)}
+        </ul>
+        <p className={cn("text-[12.5px]", left ? "text-fg-muted" : "text-ok")}>{!left ? "Ces factures seront payées en entier." : left > 0 ? `${formatAmount(left)} DT en plus : gardés comme avance.` : `La dernière facture choisie ne sera payée qu'en partie : il y restera ${formatAmount(-left)} DT.`}</p>
+      </> : <p className="text-[12.5px] text-fg-muted">Aucune facture ouverte : le montant sera gardé comme avance.</p>)}
+      <p className="text-[12px] text-fg-subtle">Un règlement par virement est créé dans « Règlements ». Avec une retenue à la source, saisissez-le plutôt là-bas.</p>
+    </div>
   );
 }
 

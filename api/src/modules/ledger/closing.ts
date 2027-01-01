@@ -6,16 +6,17 @@ import { raw } from "../../db/raw";
 import { conflict, validationError } from "../../lib/errors";
 import { frDate, localToday } from "../../lib/http";
 import type { AuthUser } from "../types";
-import { isModuleEnabled } from "../hooks";
-import { depreciationAccount, listAssets } from "./assets";
+import { isModuleEnabled, runHook } from "../hooks";
+import { assetsToCreate, depreciationAccount, listAssets } from "./assets";
+import { bankAccounts, openLines } from "./bank";
 import { creditBefore } from "./declarations";
 import { balanceOf, statements, trialBalance } from "./reports";
 import { checkParties } from "./entries";
 import { ledgerAssets, ledgerEntries, ledgerYears } from "./schema";
-import { assertAccounts, assertOpenEntryDate, closedYears, currentAccount, firstOpenDay, ledgerSettings, proposedVatAccounts, saveLedgerSettings, saveVatSplit, startedOn, vatSplit, type LedgerSettings } from "./settings";
+import { assertAccounts, assertOpenEntryDate, closedYears, currentAccount, firstOpenDay, ledgerSettings, openingDone, proposedVatAccounts, saveLedgerSettings, saveVatSplit, startedOn, vatSplit, type LedgerSettings } from "./settings";
 import { balancesBefore, forgetSync, insertEntry, LineSet, syncLedger, type DraftLine } from "./sync";
 
-const yearEnd = (y: string) => `${y}-12-31`;
+export const yearEnd = (y: string) => `${y}-12-31`;
 const isClosed = (y: string, tx: Tx) => closedYears(tx).some((x) => x.year === y);
 
 /* ───────────────────────────── start and opening balances ───────────────────────────── */
@@ -41,7 +42,7 @@ export function openingView(tx: Tx = db) {
   if (credit) known.push({ account: A.vatCredit, debit: credit, credit: 0 });
   const stock = stockValue(start, true);
   if (stock) known.push({ account: A.stock, debit: stock, credit: 0 });
-  return { startedOn: start, saved, known, locked: !!ledgerSettings(tx).lockedUntil };
+  return { startedOn: start, saved, known, none: ledgerSettings(tx).noOpening, locked: !!ledgerSettings(tx).lockedUntil };
 }
 
 export function saveOpening(lines: DraftLine[], user: AuthUser, tx: Tx = db) {
@@ -57,6 +58,8 @@ export function saveOpening(lines: DraftLine[], user: AuthUser, tx: Tx = db) {
   if (gap) throw validationError({ lines: `Il manque ${formatAmount(Math.abs(gap))} DT au ${gap > 0 ? "crédit" : "débit"} pour que les soldes soient équilibrés.` });
   tx.delete(ledgerEntries).where(eq(ledgerEntries.sourceKey, "opening")).run();
   if (clean.length) insertEntry({ journal: "AN", date: start, label: `Soldes au ${frDate(start)}`, sourceKey: "opening", createdBy: user.id, facts: JSON.stringify(balancesBefore(start, tx)) }, clean);
+  // saved empty: a new company, nothing to take over
+  saveLedgerSettings({ noOpening: !clean.length }, tx);
   forgetSync();
   syncLedger(tx);
 }
@@ -184,11 +187,52 @@ export function stockValue(date: string, before = false): number {
        from stock_movements m left join stock_costs c on c.variant_id = m.variant_id where m.date ${before ? "<" : "<="} ? group by m.variant_id) where q > 0`, date)!.v ?? 0);
 }
 
+/** First day of a period on which the cash box is below zero: impossible, so something is missing. */
+export function negativeCash(account: string, from: string, to: string, opening: number) {
+  let balance = opening;
+  for (const d of raw().all<{ date: string; n: number }>("select e.date, sum(l.debit - l.credit) as n from ledger_lines l join ledger_entries e on e.id = l.entry_id where l.account = ? and e.journal <> 'AN' and e.date between ? and ? group by e.date order by e.date", account, from, to)) {
+    balance += d.n;
+    if (balance < 0) return { date: d.date, balance };
+  }
+  return null;
+}
+
+export interface YearCheck { id: string; text: string; url: string }
+/** What would make the figures of the year wrong: to look at before the closing, never in the way of it. */
+export function yearChecks(year: string, user: AuthUser, tx: Tx = db): YearCheck[] {
+  const s = ledgerSettings(tx);
+  const A = s.accounts;
+  const [from, end] = [`${year}-01-01`, yearEnd(year)];
+  const day = localToday() < end ? localToday() : end;
+  const rows = trialBalance(from, day, false, tx);
+  const out: YearCheck[] = [];
+  const accountUrl = (code: string) => `/ledger/accounts/${code}?from=${from}&to=${end}`;
+  if (s.startedOn!.slice(0, 4) === year && !openingDone(tx)) out.push({ id: "opening", text: "Les soldes de départ ne sont pas enregistrés : le bilan est incomplet.", url: "/ledger/closing?tab=opening" });
+  const reviews = raw().get<{ n: number }>("select count(*) as n from ledger_entries where review is not null and number is null and date between ? and ?", from, end)!.n;
+  if (reviews) out.push({ id: "review", text: `${reviews} écriture${reviews > 1 ? "s" : ""} à confirmer : le compte a été choisi d'après les mots de la facture.`, url: `/ledger/entries?review=1&from=${from}&to=${end}` });
+  for (const b of bankAccounts(tx)) {
+    const left = openLines(b.code).filter((l) => l.date <= end).length;
+    if (left) out.push({ id: `bank-${b.code}`, text: `${b.label} : ${left} ligne${left > 1 ? "s" : ""} du relevé à traiter.`, url: `/ledger/bank?account=${b.code}` });
+    const last = raw().get<{ d: string | null }>("select max(date) as d from ledger_bank_lines where account = ?", b.code)!.d;
+    if (last && day === end && last < `${year}-12-20`) out.push({ id: `statement-${b.code}`, text: `${b.label} : le relevé importé s'arrête au ${frDate(last)}.`, url: `/ledger/bank?account=${b.code}` });
+  }
+  const cash = negativeCash(A.cash, from, day, rows.find((r) => r.account === A.cash)?.opening ?? 0);
+  if (cash) out.push({ id: "cash", text: `Caisse négative le ${frDate(cash.date)} : il manque un encaissement, un retrait de la banque ou un apport.`, url: accountUrl(A.cash) });
+  const suspense = rows.find((r) => r.account === A.suspense)?.closing ?? 0;
+  if (suspense) out.push({ id: "suspense", text: `Compte d'attente : ${formatAmount(suspense)} DT à classer.`, url: accountUrl(A.suspense) });
+  const assets = assetsToCreate().filter((a) => a.date <= end).length;
+  if (assets) out.push({ id: "assets", text: `${assets} immobilisation${assets > 1 ? "s" : ""} à inscrire : sans elles, l'amortissement est trop petit.`, url: "/ledger/assets" });
+  const periods = monthStates(year, tx).map((m) => m.period).filter((p) => p >= s.startedOn!.slice(0, 7) && p < localToday().slice(0, 7));
+  const missing = runHook("declaration.months", tx, periods, user).flat().filter((d) => d.state === "late" || d.state === "due");
+  if (missing.length) out.push({ id: "declarations", text: `${missing.length > 1 ? `${missing.length} déclarations ne sont pas déposées` : "Une déclaration n'est pas déposée"} : ${missing.map((d) => periodLabel(d.period).split(" ")[0]).join(", ")}. Leurs taxes ne sont pas dans les charges.`, url: `/accounting/declarations?year=${year}` });
+  return out;
+}
+
 const keyed = (key: string) => raw().get<{ id: number }>("select id from ledger_entries where source_key = ?", key)?.id ?? null;
 /** What a year-end entry changes, left out: to propose it again. */
 const movedBy = (key: string, account: string) => raw().get<{ n: number | null }>("select sum(l.debit - l.credit) as n from ledger_lines l join ledger_entries e on e.id = l.entry_id where e.source_key = ? and l.account = ?", key, account)!.n ?? 0;
 
-export function yearView(year: string, tx: Tx = db) {
+export function yearView(year: string, user: AuthUser, tx: Tx = db) {
   syncLedger(tx);
   const A = ledgerSettings(tx).accounts;
   const end = yearEnd(year);
@@ -205,7 +249,7 @@ export function yearView(year: string, tx: Tx = db) {
     stock: { entryId: keyed(`stock:${year}`), before: stockBefore, proposed: stockValue(end), booked: keyed(`stock:${year}`) ? stockBefore + movedBy(`stock:${year}`, A.stock) : null },
     depreciation: { entryId: keyed(`depreciation:${year}`), proposed: due.reduce((n, a) => n + a.amount, 0), booked: keyed(`depreciation:${year}`) ? movedBy(`depreciation:${year}`, A.depreciation) : null, assets: due.length },
     tax: { entryId: keyed(`tax:${year}`), booked: keyed(`tax:${year}`) ? taxBooked : null, profit, turnover, ...estimateIncomeTax(profit, turnover) },
-    result: st.result, balanced: st.gap === 0,
+    result: st.result, balanced: st.gap === 0, checks: closed ? [] : yearChecks(year, user, tx),
   };
 }
 

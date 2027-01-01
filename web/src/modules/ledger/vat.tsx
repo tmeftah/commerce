@@ -55,7 +55,7 @@ export function VatByRate({ from, to }: { from: string; to: string }) {
                 {g.rows.map((r) => (
                   <tr key={r.account} className="cursor-pointer hover:bg-hover" onClick={() => navigate(`${accountUrl(r.account)}?from=${from}&to=${to}`)}>
                     <td className={`${cell} pl-3`}>{r.rateBp ? formatRate(r.rateBp) : byRate ? "Sans taux précis" : "Tous les taux"}</td>
-                    <td className={cell}><AccountCode code={r.account} /></td>
+                    <td className={cell}><AccountCode code={r.account} days={{ from, to }} /></td>
                     {COLUMNS.map((k) => <td key={k} className={amount}><Money value={r[k]} /></td>)}
                   </tr>
                 ))}

@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { ArrowRight, Check, CircleAlert, Info, ListTodo, Scale } from "lucide-react";
-import { formatAmount, normalizeSearch, periodEnd, periodLabel, type OperationId, type OperationInput } from "@app/shared";
+import { ArrowRight, Check, CircleAlert, Info, ListTodo, Scale, Search } from "lucide-react";
+import { ASSET_KINDS, EXPENSES, formatAmount, normalizeSearch, periodEnd, periodLabel, type OperationId, type OperationInput } from "@app/shared";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useSave } from "@/lib/form";
 import { useMayOpen } from "@/lib/may-open";
-import { cn, formatDate, todayISO } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { LoadError, loadFailed } from "@/components/load-error";
 import { Button, Spinner } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
@@ -16,17 +16,19 @@ import { LEDGER, LEDGER_SETTINGS, REFRESH, RIGHTS, useLedgerSettings, useOvervie
 import { PayDeclarationDialog } from "./declaration-payment";
 import { EntryDialog } from "./entry";
 import { OPERATION_GROUPS, OperationDialog } from "./operation";
-import { accountUrl, thisYear, yearsFrom } from "./ui";
+import { accountUrl, count, rememberedYear, thisYear, wholeYear, yearsFrom, YearSelect } from "./ui";
 
 type Running = Extract<Overview, { startedOn: string }>;
 
 export function LedgerHomePage() {
-  const q = useOverview();
+  const [year, setYear] = useState(rememberedYear);
+  const q = useOverview(year);
+  const o = q.data?.startedOn ? (q.data as Running) : null;
   return (
     <div className="flex h-full flex-col">
-      <PageHeader title="Accueil comptable" subtitle={q.data?.startedOn ? `Comptabilité tenue depuis le ${formatDate(q.data.startedOn)}${q.data.lockedUntil ? `, validée jusqu'au ${formatDate(q.data.lockedUntil)}` : ""}` : undefined} />
+      <PageHeader title="Accueil comptable" actions={o && <YearSelect value={o.year} onChange={setYear} start={o.startedOn} />} subtitle={q.data?.startedOn ? `Comptabilité tenue depuis le ${formatDate(q.data.startedOn)}${q.data.lockedUntil ? `, validée jusqu'au ${formatDate(q.data.lockedUntil)}` : ""}` : undefined} />
       <div className="min-h-0 flex-1 overflow-auto">
-        {loadFailed(q) ? <LoadError query={q} /> : !q.data ? <div className="flex justify-center py-16"><Spinner /></div> : q.data.startedOn ? <Home o={q.data as Running} /> : <Start first={(q.data as { firstDocument: string | null }).firstDocument} />}
+        {loadFailed(q) ? <LoadError query={q} /> : !q.data ? <div className="flex justify-center py-16"><Spinner /></div> : o ? <Home o={o} /> : <Start first={(q.data as { firstDocument: string | null }).firstDocument} />}
       </div>
     </div>
   );
@@ -66,44 +68,22 @@ function Start({ first }: { first: string | null }) {
 
 /* ───────────────────────────── every day ───────────────────────────── */
 
+type Pick = { id: OperationId; inputs?: Partial<OperationInput> };
+
 function Home({ o }: { o: Running }) {
   const { can } = useAuth();
   const settings = useLedgerSettings().data;
-  const [operation, setOperation] = useState<{ id: OperationId; inputs?: OperationInput } | null>(null);
+  const [operation, setOperation] = useState<Pick | null>(null);
   const [pay, setPay] = useState<string | null>(null);
   const [typing, setTyping] = useState(false);
-  const A = settings?.accounts;
   const edit = can(RIGHTS.edit);
-  const f = o.figures;
-  const figures: { label: string; value: number; to?: string; note?: string }[] = [
-    { label: f.result < 0 ? "Perte de l'année" : "Bénéfice de l'année", value: f.result, to: "/ledger/statements?tab=income", note: "avant stock, amortissements et impôt s'ils restent à enregistrer" },
-    { label: "Banque", value: f.bank, to: "/ledger/bank" },
-    { label: "Caisse", value: f.cash, to: A && accountUrl(A.cash) },
-    { label: "Les clients vous doivent", value: f.customers, to: A && accountUrl(A.customers) },
-    { label: "Vous devez aux fournisseurs", value: f.suppliers, to: A && accountUrl(A.suppliers) },
-    f.vat < 0 ? { label: "Crédit de TVA", value: -f.vat, to: "/ledger/accounts?tab=vat" } : { label: "TVA due à ce jour", value: f.vat, to: "/ledger/accounts?tab=vat" },
-  ];
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_320px] items-start gap-5 p-6">
-      <div className="flex min-w-0 flex-col gap-5">
-        <Card title="À faire" bodyClassName="p-0">
-          {o.todo.length ? <ul className="divide-y divide-border">{o.todo.map((t) => <TodoRow key={t.id} todo={t} edit={edit} run={() => (t.action?.kind === "pay-declaration" ? setPay(t.action.period) : t.action && setOperation({ id: t.action.operation, inputs: t.action.inputs }))} />)}</ul>
-            : <p className="flex items-center gap-2 p-4 text-[13px] text-fg-muted"><Check size={15} className="text-ok" />Tout est à jour.</p>}
-        </Card>
-        {edit && <Operations onPick={(id) => setOperation({ id })} onFree={() => setTyping(true)} />}
-      </div>
-      <div className="flex flex-col gap-5">
-        <Card title={`Au ${formatDate(todayISO())}`} bodyClassName="p-0">
-          <dl className="divide-y divide-border">
-            {figures.map((x) => {
-              const row = <><dt className="min-w-0 text-[12.5px] text-fg-muted">{x.label}{x.note && <span className="block text-[11px] text-fg-subtle">{x.note}</span>}</dt><dd className={cn("shrink-0 text-[13.5px] font-medium tnum", x.value < 0 && "text-danger")}>{formatAmount(x.value)}</dd></>;
-              const box = "flex items-start justify-between gap-3 px-4 py-2.5";
-              return x.to ? <Link key={x.label} to={x.to} className={cn(box, "hover:bg-hover")}>{row}</Link> : <div key={x.label} className={box}>{row}</div>;
-            })}
-          </dl>
-        </Card>
-        <MonthsCard months={o.months} />
-        <p className="px-1 text-[12px] leading-relaxed text-fg-subtle">{o.entries.auto.toLocaleString("fr-FR")} écritures faites par l'application cette année, {o.entries.typed.toLocaleString("fr-FR")} saisies ici.</p>
+    <div className="mx-auto flex max-w-[1400px] flex-col gap-5 p-6">
+      <Result o={o} accounts={settings?.accounts} />
+      <MonthsStrip months={o.months} />
+      <div className={cn("grid items-start gap-5", edit && "grid-cols-[minmax(0,1fr)_minmax(340px,38%)]")}>
+        {edit && <Operations habits={o.habits} onPick={setOperation} onFree={() => setTyping(true)} />}
+        <Todos todo={o.todo} edit={edit} run={(t) => (t.action?.kind === "pay-declaration" ? setPay(t.action.period) : t.action && setOperation({ id: t.action.operation, inputs: t.action.inputs }))} />
       </div>
       {operation && settings && <OperationDialog id={operation.id} initial={operation.inputs} settings={settings} onClose={() => setOperation(null)} />}
       {typing && <EntryDialog id="new" onClose={() => setTyping(false)} />}
@@ -112,47 +92,107 @@ function Home({ o }: { o: Running }) {
   );
 }
 
+/** The year in one sentence, then the few figures an owner asks for. */
+function Result({ o, accounts: A }: { o: Running; accounts?: Record<"cash" | "customers" | "suppliers", string> }) {
+  const f = o.figures;
+  const days = wholeYear(o.year);
+  const over = o.day === `${o.year}-12-31`;
+  const figures: { label: string; value: number; to?: string }[] = [
+    { label: "Banque", value: f.bank, to: "/ledger/bank" },
+    { label: "Caisse", value: f.cash, to: A && accountUrl(A.cash, days) },
+    { label: "Les clients vous doivent", value: f.customers, to: A && accountUrl(A.customers, days) },
+    { label: "Vous devez aux fournisseurs", value: f.suppliers, to: A && accountUrl(A.suppliers, days) },
+    { label: f.vat < 0 ? "Crédit de TVA" : "TVA due", value: Math.abs(f.vat), to: `/ledger/accounts?tab=vat&from=${days.from}&to=${days.to}` },
+  ];
+  return (
+    <section className="rounded-lg border border-border bg-panel shadow-soft">
+      <p className="px-5 py-4 text-[15px] leading-relaxed">
+        {f.income || f.charges ? <>
+          {over ? `En ${o.year}` : `Depuis le 1er janvier ${o.year}`}, votre activité a {f.result < 0 ? "perdu" : "gagné"} <Link to={`/ledger/statements?tab=income&to=${o.day}`} className={cn("font-semibold tnum underline decoration-border-strong underline-offset-4 hover:decoration-fg", f.result < 0 && "text-danger")}>{formatAmount(Math.abs(f.result))} DT</Link>
+          <span className="text-fg-muted">{o.closed ? "." : ", avant ce qui reste à enregistrer : stock, amortissements, impôt."}</span>
+        </> : <span className="text-fg-muted">Aucune vente ni dépense en {o.year} pour l'instant.</span>}
+      </p>
+      <dl className="grid grid-cols-5 divide-x divide-border border-t border-border">
+        {figures.map((x) => {
+          const inner = <><dt className="text-[12px] text-fg-muted">{x.label}</dt><dd className={cn("mt-0.5 text-[15px] font-semibold tnum", x.value < 0 && "text-danger")}>{formatAmount(x.value)}</dd></>;
+          return x.to ? <Link key={x.label} to={x.to} className="px-5 py-3 first:rounded-bl-lg last:rounded-br-lg hover:bg-hover">{inner}</Link> : <div key={x.label} className="px-5 py-3">{inner}</div>;
+        })}
+      </dl>
+    </section>
+  );
+}
+
 const ICONS = { act: <CircleAlert size={15} className="text-danger" />, do: <ListTodo size={15} className="text-fg-muted" />, know: <Info size={15} className="text-fg-subtle" /> };
+const SHOWN = 4;
+function Todos({ todo, edit, run }: { todo: Todo[]; edit: boolean; run: (t: Todo) => void }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? todo : todo.slice(0, SHOWN);
+  return (
+    <Card title="À faire" bodyClassName="p-0">
+      {todo.length ? <ul className="divide-y divide-border">{shown.map((t) => <TodoRow key={t.id} todo={t} edit={edit} run={() => run(t)} />)}</ul>
+        : <p className="flex items-center gap-2 p-4 text-[13px] text-fg-muted"><Check size={15} className="text-ok" />Tout est à jour.</p>}
+      {todo.length > SHOWN && <button type="button" aria-expanded={all} onClick={() => setAll(!all)} className="w-full rounded-b-lg border-t border-border px-4 py-2.5 text-left text-[12.5px] text-fg-muted hover:bg-hover hover:text-fg">{all ? "Voir moins" : `Voir ${count(todo.length - SHOWN, "autre")}`}</button>}
+    </Card>
+  );
+}
 function TodoRow({ todo: t, edit, run }: { todo: Todo; edit: boolean; run: () => void }) {
   const navigate = useNavigate();
   const mayOpen = useMayOpen();
+  const open = t.url && mayOpen(t.url);
   return (
     <li className="flex items-start gap-3 px-4 py-3">
       <span className="mt-0.5 shrink-0">{ICONS[t.level]}</span>
       <div className="min-w-0 flex-1">
         <div className="text-[13px] font-medium">{t.title}</div>
         <div className="text-[12.5px] leading-relaxed text-fg-muted">{t.detail}</div>
+        <div className="mt-2 flex gap-1.5 empty:hidden">
+          {t.action ? edit && <Button size="sm" onClick={run}>{t.action.label}</Button> : open && <Button size="sm" onClick={() => navigate(t.url!)}>Ouvrir<ArrowRight size={13} /></Button>}
+          {t.action && open && <Button size="sm" variant="ghost" onClick={() => navigate(t.url!)}>Voir</Button>}
+        </div>
       </div>
-      {t.action && t.url && mayOpen(t.url) && <Button size="sm" variant="ghost" onClick={() => navigate(t.url!)}>Voir</Button>}
-      {t.action ? edit && <Button size="sm" onClick={run}>{t.action.label}</Button> : t.url && mayOpen(t.url) && <Button size="sm" onClick={() => navigate(t.url!)}>Ouvrir<ArrowRight size={13} /></Button>}
     </li>
   );
 }
 
-function Operations({ onPick, onFree }: { onPick: (id: OperationId) => void; onFree: () => void }) {
+/** A word of everyday life leads to the operation, and to the kind of expense: « steg », « essence », « ordinateur »… */
+function search(q: string): (Pick & { label: string; hint: string })[] {
+  const text = normalizeSearch(q).trim();
+  const words = text.split(" ").filter(Boolean);
+  const says = (hay: string) => { const h = normalizeSearch(hay); return words.every((w) => h.includes(w)); };
+  const kinds = [
+    ...EXPENSES.filter((e) => e.id !== "other" && (says(e.label) || e.match?.test(text))).map((e) => ({ id: "expense" as const, inputs: { kind: e.id }, label: e.label, hint: "Une dépense" })),
+    ...ASSET_KINDS.filter((k) => says(k.label) || k.match?.test(text)).map((k) => ({ id: "asset" as const, inputs: { kind: k.id }, label: k.label, hint: "Un achat qui dure" })),
+  ];
+  const whole = OPERATION_GROUPS.flatMap((g) => g.items).filter((o) => says(`${o.label} ${o.keywords}`) && !(o.id === "expense" && kinds.some((k) => k.id === "expense"))).map((o) => ({ id: o.id, label: o.label, hint: o.hint }));
+  return [...kinds, ...whole];
+}
+
+const choice = "rounded-md border border-border px-3 py-2 text-left transition-colors hover:border-border-strong hover:bg-hover";
+function Operations({ habits, onPick, onFree }: { habits: Running["habits"]; onPick: (p: Pick) => void; onFree: () => void }) {
   const [q, setQ] = useState("");
-  const words = normalizeSearch(q).split(" ").filter(Boolean);
-  const groups = OPERATION_GROUPS.map((g) => ({ ...g, items: g.items.filter((o) => { const hay = normalizeSearch(`${o.label} ${o.keywords}`); return words.every((w) => hay.includes(w)); }) })).filter((g) => g.items.length);
+  const found = q.trim() ? search(q) : null;
   return (
-    <Card title="Que s'est-il passé ?" actions={<Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="loyer, salaire, crédit…" aria-label="Chercher une opération" className="h-7 w-[200px]" onKeyDown={(e) => { if (e.key === "Enter" && words.length && groups[0]) onPick(groups[0].items[0].id); }} />}>
+    <Card title="Que s'est-il passé ?" actions={<button type="button" onClick={onFree} className="text-[12px] text-fg-muted underline-offset-2 hover:text-fg hover:underline">Écriture libre</button>}>
       <div className="flex flex-col gap-4">
-        {groups.map((g) => (
-          <div key={g.group}>
-            <h4 className="mb-1.5 text-[11.5px] font-medium text-fg-subtle">{g.group}</h4>
-            <div className="grid grid-cols-2 gap-2">
-              {g.items.map((o) => (
-                <button key={o.id} type="button" onClick={() => onPick(o.id)} className="rounded-md border border-border px-3 py-2 text-left transition-colors hover:border-border-strong hover:bg-hover">
-                  <span className="block text-[13px] font-medium">{o.label}</span>
-                  <span className="mt-0.5 line-clamp-2 block text-[11.5px] leading-snug text-fg-muted">{o.hint}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        ))}
-        {!groups.length && <p className="text-[12.5px] text-fg-muted">Rien de ce nom : une écriture libre convient à tous les cas.</p>}
-        <p className="border-t border-border pt-3 text-[12.5px] text-fg-muted">
-          Vous connaissez les comptes ? <button type="button" onClick={onFree} className="font-medium text-fg underline underline-offset-2">Écriture libre</button>. Les ventes, achats et règlements se saisissent dans leurs écrans : leur écriture se fait toute seule.
-        </p>
+        <div className="relative">
+          <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-fg-subtle" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="steg, loyer, essence, salaire, crédit…" aria-label="Chercher une opération" className="pl-8" onKeyDown={(e) => { if (e.key === "Enter" && found?.[0]) onPick(found[0]); if (e.key === "Escape" && q) { e.stopPropagation(); setQ(""); } }} />
+        </div>
+        {found ? (
+          found.length ? <div className="grid grid-cols-2 gap-2">{found.map((x, i) => <button key={`${x.id}${x.label}`} type="button" onClick={() => onPick(x)} className={cn(choice, !i && "border-border-strong")}><span className="block text-[13px] font-medium">{x.label}</span><span className="mt-0.5 block truncate text-[11.5px] text-fg-muted">{x.hint}</span></button>)}</div>
+            : <p className="text-[12.5px] text-fg-muted">Rien de ce nom : <button type="button" onClick={onFree} className="font-medium text-fg underline underline-offset-2">l'écriture libre</button> convient à tous les cas.</p>
+        ) : (
+          <>
+            {habits.length > 0 && <div className="flex flex-wrap items-center gap-1.5"><span className="mr-1 text-[11.5px] font-medium text-fg-subtle">Souvent</span>{habits.map((h) => <Button key={h.label} size="sm" onClick={() => onPick({ id: h.operation, inputs: h.kind ? { kind: h.kind } : undefined })}>{h.label}</Button>)}</div>}
+            {OPERATION_GROUPS.map((g) => (
+              <div key={g.group}>
+                <h4 className="mb-1.5 text-[11.5px] font-medium text-fg-subtle">{g.group}</h4>
+                <div className="grid grid-cols-2 gap-2">{g.items.map((o) => <button key={o.id} type="button" title={o.hint} onClick={() => onPick({ id: o.id })} className={choice}><span className="block text-[13px] font-medium">{o.label}</span><span className="mt-0.5 block truncate text-[11.5px] text-fg-muted">{o.hint}</span></button>)}</div>
+              </div>
+            ))}
+          </>
+        )}
+        <p className="border-t border-border pt-3 text-[12px] text-fg-subtle">Les ventes, achats et règlements se saisissent dans leurs écrans : leur écriture se fait toute seule.</p>
       </div>
     </Card>
   );
@@ -160,18 +200,19 @@ function Operations({ onPick, onFree }: { onPick: (id: OperationId) => void; onF
 
 export const MONTH_STATE: Record<Month["state"], string> = { validated: "validé", running: "en cours", open: "à valider", future: "à venir" };
 const SHORT = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
-function MonthsCard({ months }: { months: Month[] }) {
+function MonthsStrip({ months }: { months: Month[] }) {
+  const open = months.some((m) => m.state === "open");
   return (
-    <Card title="Les mois" actions={<Link to="/ledger/closing" className="text-[12px] text-fg-muted underline-offset-2 hover:text-fg hover:underline">Clôture</Link>}>
-      <div className="grid grid-cols-6 gap-1.5">
+    <div className="flex items-center gap-3">
+      <div className="grid flex-1 grid-cols-12 gap-1.5">
         {months.map((m) => (
-          <Link key={m.period} to={`/ledger/entries?from=${m.period}-01&to=${periodEnd(m.period)}`} title={`${periodLabel(m.period)} : ${MONTH_STATE[m.state]}`}
-            className={cn("flex h-8 items-center justify-center rounded-md border text-[11.5px]", m.state === "validated" ? "border-transparent bg-accent text-accent-fg" : m.state === "future" ? "border-dashed border-border text-fg-subtle" : "border-border-strong hover:bg-hover")}>
-            {SHORT[Number(m.period.slice(5)) - 1]}
+          <Link key={m.period} to={`/ledger/entries?from=${m.period}-01&to=${periodEnd(m.period)}`} title={`${periodLabel(m.period)} : ${MONTH_STATE[m.state]}, ${count(m.entries, "écriture")}`}
+            className={cn("flex h-9 items-center justify-center gap-1 rounded-md border text-[12px]", m.state === "future" ? "border-dashed border-border text-fg-subtle" : m.state === "validated" ? "border-border bg-subtle text-fg-muted hover:bg-hover" : "border-border-strong bg-panel font-medium hover:bg-hover")}>
+            {m.state === "validated" && <Check size={12} className="text-ok" />}{SHORT[Number(m.period.slice(5)) - 1]}
           </Link>
         ))}
       </div>
-      <p className="mt-2 text-[11.5px] text-fg-subtle">Foncé : validé, plus rien n'y change.</p>
-    </Card>
+      <Link to={`/ledger/closing?year=${months[0].period.slice(0, 4)}`} className="shrink-0 text-[12.5px] text-fg-muted underline-offset-2 hover:text-fg hover:underline">{open ? "Valider les mois" : "Clôture"}</Link>
+    </div>
   );
 }

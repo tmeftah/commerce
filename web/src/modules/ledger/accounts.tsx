@@ -19,7 +19,7 @@ import { VatByRate } from "./vat";
 import { AccountCode, accountUrl, ExportButtons, Money, PeriodPicker, Started, usePeriod } from "./ui";
 
 const D = (n: number) => Math.max(0, n);
-const money = <T,>(key: string, header: string, of: (r: T) => number): Column<T> => ({ key, header, width: "124px", align: "right", sum: of, cell: (r) => <Money value={of(r)} /> });
+const money = <T,>(key: string, header: string, of: (r: T) => number, width = "124px"): Column<T> => ({ key, header, width, align: "right", sum: of, cell: (r) => <Money value={of(r)} /> });
 type Tab = "balance" | "parties" | "vat" | "chart";
 
 export const AccountsPage = () => <Started title="Comptes">{(s) => <Accounts start={s.startedOn} />}</Started>;
@@ -127,6 +127,7 @@ function AccountDetail({ start }: { start: string }) {
   const [entry, setEntry] = useState<number | null>(null);
   const [picked, setPicked] = useState<Set<string | number>>(new Set());
   const rows = useMemo(() => (d?.lines ?? []).filter((l) => !onlyOpen || !l.letter), [d, onlyOpen]);
+  const unlettered = rows.reduce((n, l) => n + l.debit - l.credit, 0);
   const chosen = (d?.lines ?? []).filter((l) => picked.has(l.id));
   const gap = chosen.reduce((n, l) => n + l.debit - l.credit, 0);
   const clear = () => setPicked(new Set());
@@ -135,14 +136,15 @@ function AccountDetail({ start }: { start: string }) {
   // a third party's account, or one in waiting: where a debit answers a credit
   const letters = /^[45]/.test(code);
   const columns: Column<LedgerLine>[] = [
-    { key: "date", header: "Date", width: "96px", cell: (l) => <span className="tnum text-fg-muted">{formatDate(l.date)}</span> },
-    { key: "journal", header: "Journal", width: "74px", cell: (l) => <span className="font-mono text-[12px] text-fg-muted">{l.journal}</span> },
-    { key: "piece", header: "Pièce", width: "130px", cell: (l) => <span className="font-mono text-[12px]">{l.piece ?? "—"}</span> },
+    { key: "date", header: "Date", width: "88px", cell: (l) => <span className="tnum text-fg-muted">{formatDate(l.date)}</span> },
+    { key: "journal", header: "Jal", label: "Journal", width: "52px", cell: (l) => <span className="font-mono text-[12px] text-fg-muted">{l.journal}</span> },
+    { key: "piece", header: "Pièce", width: "116px", cell: (l) => <span className="block max-w-[116px] truncate font-mono text-[12px]" title={l.piece ?? undefined}>{l.piece ?? "—"}</span> },
     { key: "label", header: "Libellé", cell: (l) => <span className="block min-w-[180px]">{l.label}{l.partyName && !d?.partyName && !l.label.includes(l.partyName) && <span className="text-fg-subtle"> · {l.partyName}</span>}</span> },
-    { key: "counterpart", header: "Contrepartie", width: "130px", cell: (l) => <span className="block max-w-[130px] truncate font-mono text-[12px] text-fg-muted">{(l.counterpart ?? "").split(",").join(" ")}</span> },
-    ...(letters ? [{ key: "letter", header: "Lettre", width: "80px", cell: (l: LedgerLine) => <span className="font-mono text-[12px] text-fg-muted">{l.letter ?? ""}</span> }] : []),
-    money("debit", "Débit", (l) => l.debit), money("credit", "Crédit", (l) => l.credit),
-    { key: "balance", header: "Solde", width: "124px", align: "right", cell: (l) => formatAmount(l.balance) },
+    { key: "counterpart", header: "Contrepartie", width: "108px", cell: (l) => <span title={(l.counterpart ?? "").split(",").join(" ")} className="block max-w-[108px] truncate font-mono text-[12px] text-fg-muted">{(l.counterpart ?? "").split(",").join(" ")}</span> },
+    ...(letters ? [{ key: "letter", header: "Lettre", width: "60px", cell: (l: LedgerLine) => <span className="font-mono text-[12px] text-fg-muted">{l.letter ?? ""}</span> }] : []),
+    money("debit", "Débit", (l) => l.debit, "112px"), money("credit", "Crédit", (l) => l.credit, "112px"),
+    // running balance: it means nothing once lines are hidden
+    ...(onlyOpen ? [] : [{ key: "balance", header: "Solde", width: "112px", align: "right" as const, cell: (l: LedgerLine) => formatAmount(l.balance) }]),
   ];
   return (
     <div className="flex h-full flex-col">
@@ -151,8 +153,9 @@ function AccountDetail({ start }: { start: string }) {
         subtitle={d?.partyName ? d.account.label : undefined} actions={<PeriodPicker period={period} start={start} />}>
         {d && (
           <div className="flex min-h-10 items-center gap-6 border-t border-border px-6 text-[12.5px]">
-            <span><span className="text-fg-muted">Solde de départ </span><span className="tnum">{formatAmount(d.opening)}</span></span>
-            <span><span className="text-fg-muted">Solde final </span><span className="font-semibold tnum">{formatAmount(d.closing)}</span> <span className="text-fg-subtle">{d.closing > 0 ? "débiteur" : d.closing < 0 ? "créditeur" : ""}</span></span>
+            <span><span className="text-fg-muted">Solde de départ </span><span className="tnum">{formatAmount(Math.abs(d.opening))}</span> <span className="text-fg-subtle">{d.opening > 0 ? "débiteur" : d.opening < 0 ? "créditeur" : ""}</span></span>
+            <span><span className="text-fg-muted">Solde final </span><span className="font-semibold tnum">{formatAmount(Math.abs(d.closing))}</span> <span className="text-fg-subtle">{d.closing > 0 ? "débiteur" : d.closing < 0 ? "créditeur" : ""}</span></span>
+            {onlyOpen && <span><span className="text-fg-muted">Lignes non lettrées </span><span className="font-semibold tnum">{formatAmount(Math.abs(unlettered))}</span> <span className="text-fg-subtle">{unlettered > 0 ? "débiteur" : unlettered < 0 ? "créditeur" : ""}</span></span>}
             {letters && <Checkbox checked={onlyOpen} onChange={setOnlyOpen} label="Seulement les lignes non lettrées" />}
             {chosen.length > 0 && can(RIGHTS.edit) && (
               <span className="ml-auto flex items-center gap-2">

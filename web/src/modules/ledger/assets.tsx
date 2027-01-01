@@ -14,14 +14,14 @@ import { AmountInput, Field, Input, RateInput, Textarea } from "@/components/ui/
 import { Badge, EmptyState, PageHeader } from "@/components/ui/misc";
 import { Select } from "@/components/ui/select";
 import { LEDGER, REFRESH, RIGHTS, useAssets, type Asset, type ProposedAsset } from "./api";
-import { AccountPicker, Money, Started, thisYear, TreasurySelect, YearSelect } from "./ui";
+import { AccountPicker, Money, Started, TreasurySelect, useDefaultYear, YearSelect } from "./ui";
 
 export const AssetsPage = () => <Started title="Immobilisations">{(s) => <Assets start={s.startedOn} />}</Started>;
 
 function Assets({ start }: { start: string }) {
   const { can } = useAuth();
   const manage = can(RIGHTS.assets);
-  const [year, setYear] = useState(thisYear());
+  const [year, setYear] = useState(useDefaultYear());
   const q = useAssets(year);
   const [open, setOpen] = useState<{ asset?: Asset; from?: ProposedAsset } | null>(null);
   const money = (key: string, header: string, of: (a: Asset) => number): Column<Asset> => ({ key, header, width: "130px", align: "right", sum: of, cell: (a) => <Money value={of(a)} /> });

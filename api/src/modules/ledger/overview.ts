@@ -1,4 +1,4 @@
-import { formatAmount, monthlyDeadline, OPERATIONS, periodEnd, periodLabel, shiftPeriod, type OperationId, type OperationInput } from "@app/shared";
+import { EXPENSES, formatAmount, monthlyDeadline, OPERATIONS, operationDef, periodEnd, periodLabel, shiftPeriod, type OperationId, type OperationInput } from "@app/shared";
 import { db, type Tx } from "../../db/client";
 import { raw } from "../../db/raw";
 import { frDate, localToday } from "../../lib/http";
@@ -6,10 +6,10 @@ import type { AuthUser } from "../types";
 import { runHook } from "../hooks";
 import { assetsToCreate, assetsWithoutPurchase, listAssets } from "./assets";
 import { bankAccounts } from "./bank";
-import { monthStates, openingChanged } from "./closing";
+import { monthStates, negativeCash, openingChanged, yearEnd } from "./closing";
 import { unpaidDeclarations } from "./declarations";
 import { trialBalance } from "./reports";
-import { closedYears, ledgerSettings } from "./settings";
+import { ledgerSettings, openingDone, workYear } from "./settings";
 import { syncLedger } from "./sync";
 
 export interface Todo {
@@ -24,16 +24,6 @@ export interface Todo {
 
 const many = (n: number, one: string, more: string) => `${n} ${n > 1 ? more : one}`;
 
-/** First day of a period on which the cash box is below zero: impossible, so something is missing. */
-function negativeCash(account: string, from: string, to: string, opening: number) {
-  let balance = opening;
-  for (const d of raw().all<{ date: string; n: number }>("select e.date, sum(l.debit - l.credit) as n from ledger_lines l join ledger_entries e on e.id = l.entry_id where l.account = ? and e.journal <> 'AN' and e.date between ? and ? group by e.date order by e.date", account, from, to)) {
-    balance += d.n;
-    if (balance < 0) return { date: d.date, balance };
-  }
-  return null;
-}
-
 /** Rent, salaries…: made last month and not this one. Proposed again with the same amounts. */
 function habits(month: string) {
   const monthly = new Set<string>(OPERATIONS.filter((o) => o.monthly).map((o) => o.id));
@@ -43,7 +33,14 @@ function habits(month: string) {
   return of(shiftPeriod(month, -1)).filter((r) => !now.has(key(r)));
 }
 
-export function overview(user: AuthUser, tx: Tx = db) {
+/** What this company types most, to offer it first. */
+function usual(): { operation: OperationId; kind: string | null; label: string }[] {
+  const rows = raw().all<{ operation: string; kind: string | null }>(
+    "select operation, json_extract(inputs, '$.kind') as kind from ledger_entries where operation is not null group by 1, 2 order by count(*) desc, max(date) desc limit 5");
+  return rows.map((r) => ({ operation: r.operation as OperationId, kind: r.operation === "expense" ? r.kind : null, label: (r.operation === "expense" && EXPENSES.find((e) => e.id === r.kind)?.label) || operationDef(r.operation)?.label || "" })).filter((r, i, all) => r.label && all.findIndex((x) => x.label === r.label) === i);
+}
+
+export function overview(user: AuthUser, asked?: string, tx: Tx = db) {
   const s = ledgerSettings(tx);
   if (!s.startedOn) {
     const first = raw().get<{ d: string | null }>("select min(d) as d from (select min(date) as d from sales_documents where status = 'validated' union all select min(date) from purchase_documents where status = 'validated' union all select min(date) from payments)")!.d;
@@ -52,23 +49,22 @@ export function overview(user: AuthUser, tx: Tx = db) {
   syncLedger(tx);
   const today = localToday();
   const thisMonth = today.slice(0, 7);
-  const closed = closedYears(tx);
-  // the exercise at work: the oldest one not closed
-  let year = s.startedOn.slice(0, 4);
-  while (closed.some((c) => c.year === year)) year = String(Number(year) + 1);
-  const current = today.slice(0, 4);
-  const rows = trialBalance(`${current}-01-01`, today, false, tx);
+  // the exercise at work, whatever the year on screen
+  const year = workYear(tx);
+  const current = asked && asked >= s.startedOn.slice(0, 4) && asked <= today.slice(0, 4) ? asked : year;
+  const day = current === today.slice(0, 4) ? today : yearEnd(current);
+  const rows = trialBalance(`${current}-01-01`, day, false, tx);
   const sum = (test: RegExp) => rows.filter((r) => test.test(r.account)).reduce((n, r) => n + r.closing, 0);
   const A = s.accounts;
   const months = monthStates(current, tx);
   const todo: Todo[] = [];
 
-  if (!raw().get("select 1 from ledger_entries where source_key = 'opening'")) {
+  if (!openingDone(tx)) {
     todo.push({ id: "opening", level: "do", title: "Reprendre les soldes de départ", detail: `Banque, stock, capital, dettes au ${frDate(s.startedOn)} : importez la balance de votre ancien logiciel ou saisissez-les. Sans eux, le bilan est incomplet. Une société neuve n'a rien à reprendre.`, url: "/ledger/closing?tab=opening" });
   }
   else if (openingChanged(tx)) todo.push({ id: "opening-changed", level: "do", title: "Un document d'avant le départ a changé", detail: `Les soldes au ${frDate(s.startedOn)} ne disent plus la même chose que vos clients et fournisseurs. Ouvrez-les, reprenez les montants proposés et enregistrez.`, url: "/ledger/closing?tab=opening" });
-  const cash = negativeCash(A.cash, `${current}-01-01`, today, rows.find((r) => r.account === A.cash)?.opening ?? 0);
-  if (cash) todo.push({ id: "cash", level: "act", title: `Caisse négative le ${frDate(cash.date)}`, detail: `La caisse ne peut pas contenir ${formatAmount(cash.balance)} DT. Il manque un encaissement en espèces, un retrait de la banque ou un apport.`, url: `/ledger/accounts/${A.cash}` });
+  const cash = negativeCash(A.cash, `${current}-01-01`, day, rows.find((r) => r.account === A.cash)?.opening ?? 0);
+  if (cash) todo.push({ id: "cash", level: "act", title: `Caisse négative le ${frDate(cash.date)}`, detail: `La caisse ne peut pas contenir ${formatAmount(cash.balance)} DT. Il manque un encaissement en espèces, un retrait de la banque ou un apport.`, url: `/ledger/accounts/${A.cash}?from=${current}-01-01&to=${current}-12-31` });
 
   // the taxes, when they are followed here too: the last months over
   const over = [3, 2, 1].map((n) => shiftPeriod(thisMonth, -n)).filter((p) => p >= s.startedOn!.slice(0, 7));
@@ -76,7 +72,8 @@ export function overview(user: AuthUser, tx: Tx = db) {
     todo.push({ id: `declare-${d.period}`, level: d.state === "late" ? "act" : "do", title: `Déclaration de ${periodLabel(d.period)} ${d.state === "late" ? "non déposée" : "à déposer"}`, detail: `${formatAmount(d.total)} DT à payer d'après vos documents. Date limite : ${frDate(d.deadline)}.`, url: `/accounting/declarations/${d.period}` });
   }
   const unpaid = unpaidDeclarations(tx);
-  for (const d of unpaid.slice(-3)) {
+  if (unpaid.length > 2) todo.push({ id: "pay-all", level: "do", title: `${unpaid.length} déclarations dont le paiement n'est pas enregistré`, detail: `${formatAmount(unpaid.reduce((n, d) => n + d.amount, 0))} DT en tout, de ${periodLabel(unpaid[0].period)} à ${periodLabel(unpaid.at(-1)!.period)}. Dans Clôture, chaque mois a son bouton.`, url: `/ledger/closing?year=${unpaid[0].period.slice(0, 4)}` });
+  else for (const d of unpaid) {
     todo.push({ id: `pay-${d.period}`, level: "do", title: `Enregistrer le paiement de la déclaration de ${periodLabel(d.period)}`, detail: `${formatAmount(d.amount)} DT déclarés. L'écriture est prête : il ne manque que la date et le compte.`, url: `/accounting/declarations/${d.period}`, action: { label: "Enregistrer le paiement", kind: "pay-declaration", period: d.period } });
   }
   const reviews = raw().get<{ n: number }>("select count(*) as n from ledger_entries where review is not null")!.n;
@@ -84,7 +81,7 @@ export function overview(user: AuthUser, tx: Tx = db) {
   const banks = bankAccounts(tx);
   for (const b of banks.filter((x) => x.todo)) todo.push({ id: `bank-${b.code}`, level: "do", title: `${b.label} : ${many(b.todo, "ligne du relevé à traiter", "lignes du relevé à traiter")}`, detail: "Une proposition accompagne chaque ligne reconnue.", url: `/ledger/bank?account=${b.code}` });
   const suspense = rows.find((r) => r.account === A.suspense)?.closing ?? 0;
-  if (suspense) todo.push({ id: "suspense", level: "do", title: `Compte d'attente : ${formatAmount(suspense)} DT à classer`, detail: "Ce compte doit être vide avant la clôture.", url: `/ledger/accounts/${A.suspense}` });
+  if (suspense) todo.push({ id: "suspense", level: "do", title: `Compte d'attente : ${formatAmount(suspense)} DT à classer`, detail: "Ce compte doit être vide avant la clôture.", url: `/ledger/accounts/${A.suspense}?from=${current}-01-01&to=${current}-12-31` });
   const assets = assetsToCreate();
   if (assets.length) todo.push({ id: "assets", level: "do", title: many(assets.length, "immobilisation à inscrire", "immobilisations à inscrire"), detail: "Un achat durable s'amortit : confirmez sa durée, le calcul se fait ensuite chaque année.", url: "/ledger/assets" });
   for (const a of assetsWithoutPurchase()) todo.push({ id: `asset-${a.id}`, level: "act", title: `${a.label} : son achat a été annulé`, detail: "Le bien continue de s'amortir. Supprimez-le, ou cédez-le si des amortissements sont déjà enregistrés.", url: "/ledger/assets" });
@@ -98,15 +95,15 @@ export function overview(user: AuthUser, tx: Tx = db) {
   const open = months.filter((m) => m.state === "open" && m.period >= s.startedOn!.slice(0, 7));
   // a month is ready to validate once its declaration had to be filed, by the latest of the legal dates
   const late = open.filter((m) => monthlyDeadline(m.period, "company") < today);
-  if (year === current && late.length) todo.push({ id: "months", level: "know", title: `${many(late.length, "mois à valider", "mois à valider")}`, detail: `Depuis ${periodLabel(late[0].period)}. Valider numérote les écritures et les protège.`, url: "/ledger/closing" });
-  if (year < current) todo.push({ id: "year", level: Number(current) - Number(year) > 1 || today.slice(5) > "03-25" ? "act" : "do", title: `Clôturer l'exercice ${year}`, detail: "Stock, amortissements, impôt : l'assistant prépare chaque écriture. Les états financiers sont à déposer avant le 25 mars.", url: `/ledger/closing?tab=year&year=${year}` });
+  if (late.length) todo.push({ id: "months", level: "know", title: `${many(late.length, "mois à valider", "mois à valider")}`, detail: `Depuis ${periodLabel(late[0].period)}. Valider numérote les écritures et les protège.`, url: "/ledger/closing" });
+  if (year < today.slice(0, 4)) todo.push({ id: "year", level: Number(today.slice(0, 4)) - Number(year) > 1 || today.slice(5) > "03-25" ? "act" : "do", title: `Clôturer l'exercice ${year}`, detail: "Stock, amortissements, impôt : l'assistant prépare chaque écriture. Les états financiers sont à déposer avant le 25 mars.", url: `/ledger/closing?tab=year&year=${year}` });
   if (today.slice(5) >= "12-01" && listAssets(current, tx).some((a) => a.amount) && !raw().get("select 1 from ledger_entries where source_key = ?", `depreciation:${current}`)) {
     todo.push({ id: "depreciation", level: "know", title: `Amortissements ${current} à enregistrer`, detail: "Le montant est calculé : un clic dans l'assistant de clôture.", url: `/ledger/closing?tab=year&year=${current}` });
   }
 
   const order = { act: 0, do: 1, know: 2 };
   return {
-    startedOn: s.startedOn, lockedUntil: s.lockedUntil, year, months, banks,
+    startedOn: s.startedOn, lockedUntil: s.lockedUntil, year: current, workYear: year, closed: current < year, day, months, banks, habits: usual(),
     todo: todo.sort((a, b) => order[a.level] - order[b.level]),
     figures: {
       income: -sum(/^7/), charges: sum(/^6/), result: -sum(/^[67]/), cash: sum(/^54/), bank: sum(/^532/), customers: sum(new RegExp(`^${A.customers}`)), suppliers: -sum(new RegExp(`^${A.suppliers}`)),

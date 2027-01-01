@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { Check, FileUp, LockKeyhole, LockKeyholeOpen, Plus, X } from "lucide-react";
 import { formatAmount, nearestAccount, periodLabel, readTrialBalance, type DeclarationInBooks, type DeclarationMonth, type DeclarationStatus } from "@app/shared";
 import { api, errorMessage } from "@/lib/api";
@@ -16,7 +16,7 @@ import { FileFormatError, readImportFile } from "@/modules/products/import-file"
 import { LEDGER, LEDGER_SETTINGS, REFRESH, RIGHTS, useAccounts, useLedgerSettings, useMonths, useOpening, useParties, useYear, type OpeningView, type YearView } from "./api";
 import { DeclarationPayment } from "./declaration-payment";
 import { MONTH_STATE } from "./home";
-import { AccountPicker, capital, ExportButtons, Money, Started, thisYear, YearSelect } from "./ui";
+import { AccountPicker, capital, count, ExportButtons, Money, rememberYear, Started, useDefaultYear, YearSelect } from "./ui";
 
 type Tab = "months" | "year" | "opening";
 const LOCKED = [...REFRESH, [LEDGER_SETTINGS]];
@@ -26,7 +26,8 @@ export const ClosingPage = () => <Started title="Clôture">{(s) => <Closing star
 function Closing({ start }: { start: string }) {
   const [params, setParams] = useSearchParams();
   const tab = (["months", "year", "opening"] as const).find((t) => t === params.get("tab")) ?? "months";
-  const year = /^20\d{2}$/.test(params.get("year") ?? "") ? params.get("year")! : thisYear();
+  const usual = useDefaultYear();
+  const year = /^20\d{2}$/.test(params.get("year") ?? "") ? params.get("year")! : usual;
   const change = (x: { tab?: Tab; year?: string }) => setParams({ tab: x.tab ?? tab, year: x.year ?? year }, { replace: true });
   return (
     <div className="flex h-full flex-col">
@@ -46,10 +47,27 @@ function Months({ year }: { year: string }) {
   const { can } = useAuth();
   const confirm = useConfirm();
   const q = useMonths(year);
-  const validate = useSave((p: string) => api.post<{ validated: number }>(`${LEDGER}/closing/months/${p}/validate`), { once: true, invalidate: LOCKED, success: (r) => `${r.validated} écritures validées` });
+  const validate = useSave((p: string) => api.post<{ validated: number }>(`${LEDGER}/closing/months/${p}/validate`), { once: true, invalidate: LOCKED, success: (r) => (r.validated > 1 ? `${r.validated} écritures validées` : `${r.validated} écriture validée`) });
+  const navigate = useNavigate();
   const reopen = useSave((x: { period: string; reason: string }) => api.post(`${LEDGER}/closing/months/${x.period}/reopen`, { reason: x.reason }), { once: true, invalidate: LOCKED, success: "Mois rouvert" });
   if (!q.data) return <Loading q={q} />;
-  const { months, startedOn, declarations } = q.data;
+  const { months, startedOn, declarations, openingDone } = q.data;
+  /** This month and the open ones before it. */
+  const ask = async (m: (typeof months)[number]) => {
+    const part = months.filter((x) => x.state === "open" && x.period >= startedOn.slice(0, 7) && x.period <= m.period);
+    const [n, reviews] = [part.reduce((s, x) => s + x.entries, 0), part.reduce((s, x) => s + x.reviews, 0)];
+    const answer = await confirm({
+      title: part.length > 1 ? `Valider de ${periodLabel(part[0].period)} à ${periodLabel(m.period)} ?` : `Valider ${periodLabel(m.period)} ?`, confirmLabel: "Valider",
+      message: <>
+        {n > 1 ? `${n} écritures seront numérotées et ne changeront plus.` : n ? "Une écriture sera numérotée et ne changera plus." : "Aucune écriture : le mois sera seulement fermé."}
+        {reviews > 0 && <> <b className="text-warn">{count(reviews, "reste", "restent")} à confirmer</b> : leur compte ne pourra plus être changé.</>}
+        {!openingDone && <b className="mt-2 block text-warn">Les soldes de départ ne sont pas enregistrés. Après la validation, ils ne pourront plus l'être.</b>}
+      </>,
+      ...(!openingDone && { danger: true, other: { label: "Ouvrir les soldes de départ" } }),
+    });
+    if (answer === "other") navigate("/ledger/closing?tab=opening");
+    else if (answer !== false) validate.mutate(m.period);
+  };
   const next = months.find((m) => m.state === "open" && m.period >= startedOn.slice(0, 7));
   const last = [...months].reverse().find((m) => m.state === "validated");
   const cell = "border-b border-border/70 px-4 py-2.5";
@@ -69,8 +87,9 @@ function Months({ year }: { year: string }) {
                 {declarations && <td className={cn(cell, "py-1.5")}><Declared d={declarations.find((d) => d.period === m.period)} /></td>}
                 <td className={cell}>
                   <span className="flex h-7 items-center justify-end gap-2">
-                    {m.reviews > 0 && m.state !== "validated" && <Link to="/ledger/entries?review=1"><Badge tone="warn">{m.reviews} à confirmer</Badge></Link>}
-                    {m === next && can(RIGHTS.close) ? <Button size="sm" variant="primary" icon={<LockKeyhole size={13} />} loading={validate.isPending} onClick={async () => { if (await confirm({ title: `Valider ${periodLabel(m.period)} ?`, message: <>{m.entries} écritures seront numérotées et ne changeront plus.{m.reviews > 0 && <> <b className="text-warn">{m.reviews} restent à confirmer</b> : leur compte ne pourra plus être changé.</>}</>, confirmLabel: "Valider" })) validate.mutate(m.period); }}>Valider</Button>
+                    {m.reviews > 0 && m.state !== "validated" && <Link to={`/ledger/entries?review=1&from=${year}-01-01&to=${year}-12-31`}><Badge tone="warn">{m.reviews} à confirmer</Badge></Link>}
+                    {m === next && can(RIGHTS.close) ? <Button size="sm" variant="primary" icon={<LockKeyhole size={13} />} loading={validate.isPending} onClick={() => void ask(m)}>Valider</Button>
+                      : m.state === "open" && next && m.period > next.period && can(RIGHTS.close) ? <Button size="sm" variant="ghost" disabled={validate.isPending} title={`Valide aussi les mois d'avant, depuis ${periodLabel(next.period)}`} onClick={() => void ask(m)}>Valider jusqu'ici</Button>
                       : m === last && can(RIGHTS.reopen) ? <Button size="sm" variant="ghost" icon={<LockKeyholeOpen size={13} />} onClick={async () => { const reason = await confirm({ title: `Rouvrir ${periodLabel(m.period)} ?`, message: "Ses écritures perdent leur numéro. Ne le faites pas si les livres ou les états ont déjà été remis à quelqu'un.", danger: true, confirmLabel: "Rouvrir", prompt: { label: "Motif", required: true } }); if (reason) reopen.mutate({ period: m.period, reason }); }}>Rouvrir</Button> : null}
                     <Badge tone={m.state === "validated" ? "ok" : "neutral"}>{m.period < startedOn.slice(0, 7) ? "avant le départ" : MONTH_STATE[m.state]}</Badge>
                   </span>
@@ -123,35 +142,41 @@ function YearSteps({ y }: { y: YearView }) {
   const stock = typed.stock === undefined ? y.stock.booked ?? y.stock.proposed : typed.stock;
   const tax = typed.tax === undefined ? y.tax.booked ?? y.tax.estimate : typed.tax;
   const put = useSave((x: { step: "stock" | "depreciation" | "tax"; amount?: number; remove?: boolean }) => api.put<YearView>(`${LEDGER}/closing/years/${y.year}/${x.step}`, { amount: x.amount, remove: x.remove }), { once: true, invalidate: REFRESH, success: "C'est enregistré", onSuccess: () => setTyped({}) });
-  const close = useSave(() => api.post(`${LEDGER}/closing/years/${y.year}/close`), { once: true, invalidate: LOCKED, success: `L'exercice ${y.year} est clôturé` });
-  const reviews = y.months.reduce((n, m) => n + m.reviews, 0);
+  const close = useSave(() => api.post(`${LEDGER}/closing/years/${y.year}/close`), { once: true, invalidate: LOCKED, success: `L'exercice ${y.year} est clôturé`, onSuccess: () => rememberYear(null) });
+  const mayOpen = useMayOpen();
+  const points = y.checks.length;
   const row = "mt-2.5 flex items-center gap-2";
   const undo = (step: "stock" | "depreciation" | "tax") => edit && <Button variant="ghost" onClick={() => put.mutate({ step, remove: true })}>Retirer</Button>;
   return (
     <>
       {y.closed ? <p className="mb-4 flex items-center gap-2 text-[13px]"><LockKeyhole size={14} className="text-ok" />L'exercice {y.year} est clôturé, avec {y.result < 0 ? "une perte" : "un bénéfice"} de {formatAmount(Math.abs(y.result))} DT. Ses soldes sont repris au 1er janvier {Number(y.year) + 1}.</p>
-        : <p className="mb-4 text-[13px] leading-relaxed text-fg-muted">{y.over ? "Quatre étapes, dans l'ordre. Chacune se refait tant que l'exercice n'est pas clôturé." : `L'année ${y.year} n'est pas terminée : vous pouvez préparer ces étapes, la clôture viendra en janvier.`}</p>}
+        : <p className="mb-4 text-[13px] leading-relaxed text-fg-muted">{y.over ? "Cinq étapes, dans l'ordre. Chacune se refait tant que l'exercice n'est pas clôturé." : `L'année ${y.year} n'est pas terminée : vous pouvez préparer ces étapes, la clôture viendra en janvier.`}</p>}
       <ol className="divide-y divide-border rounded-lg border border-border bg-panel shadow-soft">
-        <Step n={1} title="Compter le stock" done={y.stock.booked != null}>
+        <Step n={1} title="Vérifier" done={!points}>
+          {points ? <>
+            {points > 1 ? `${points} points peuvent fausser` : "Un point peut fausser"} le résultat ou le bilan.
+            <ul className="mt-2 flex flex-col gap-1.5">{y.checks.map((c) => <li key={c.id} className="flex items-baseline justify-between gap-4"><span className="text-warn">{c.text}</span>{mayOpen(c.url) && <Link to={c.url} className="shrink-0 text-fg underline underline-offset-2">Ouvrir</Link>}</li>)}</ul>
+          </> : "Soldes de départ, relevés de banque, caisse, déclarations : rien ne manque."}
+        </Step>
+        <Step n={2} title="Compter le stock" done={y.stock.booked != null}>
           Au départ de l'année : <span className="tnum">{formatAmount(y.stock.before)}</span> DT. L'application évalue le stock du 31 décembre à <span className="tnum text-fg">{formatAmount(y.stock.proposed)}</span> DT, au coût moyen. Remplacez par la valeur de votre inventaire si elle diffère.
           {edit && <div className={row}><div className="w-[180px]"><AmountInput aria-label="Valeur du stock" value={stock} suffix="DT" onValue={(n) => setTyped((t) => ({ ...t, stock: n }))} /></div><Button variant={y.stock.booked == null ? "primary" : "secondary"} disabled={stock == null || stock === y.stock.booked} loading={put.isPending} onClick={() => put.mutate({ step: "stock", amount: stock ?? 0 })}>Enregistrer le stock</Button>{y.stock.booked != null && undo("stock")}</div>}
         </Step>
-        <Step n={2} title="Amortir les immobilisations" done={y.depreciation.booked != null || !y.depreciation.assets}>
+        <Step n={3} title="Amortir les immobilisations" done={y.depreciation.booked != null || !y.depreciation.assets}>
           {y.depreciation.assets ? <>{y.depreciation.assets} bien{y.depreciation.assets > 1 ? "s" : ""} : <span className="tnum text-fg">{formatAmount(y.depreciation.proposed)}</span> DT de charge pour l'année.{y.depreciation.booked != null && y.depreciation.booked !== y.depreciation.proposed && <span className="text-warn"> Enregistré : {formatAmount(y.depreciation.booked)}. La liste a changé depuis.</span>}</> : "Aucun bien à amortir cette année."} <Link to="/ledger/assets" className="text-fg underline underline-offset-2">Voir la liste</Link>
           {edit && y.depreciation.assets > 0 && <div className={row}><Button variant={y.depreciation.booked == null ? "primary" : "secondary"} disabled={y.depreciation.booked === y.depreciation.proposed} loading={put.isPending} onClick={() => put.mutate({ step: "depreciation" })}>Enregistrer les amortissements</Button>{y.depreciation.booked != null && undo("depreciation")}</div>}
         </Step>
-        <Step n={3} title="Compter l'impôt sur les bénéfices" done={y.tax.booked != null}>
+        <Step n={4} title="Compter l'impôt sur les bénéfices" done={y.tax.booked != null}>
           {y.tax.profit < 0 ? "Perte" : "Bénéfice"} avant impôt : <span className="tnum text-fg">{formatAmount(Math.abs(y.tax.profit))}</span> DT. Estimation pour une société au taux de 20 % : <span className="tnum text-fg">{formatAmount(y.tax.estimate)}</span> DT{y.tax.minimum && ", c'est l'impôt minimum"}, dont {formatAmount(y.tax.solidarity)} de contribution sociale de solidarité. Le montant exact dépend de votre régime et des charges que le fisc n'accepte pas : demandez-le à votre expert-comptable.
           {!y.closed && y.tax.booked != null && y.tax.booked !== y.tax.estimate && <span className="block text-warn">Enregistré : {formatAmount(y.tax.booked)}. L'estimation d'aujourd'hui est différente : vérifiez si le résultat a changé depuis.</span>}
           {edit && <div className={row}><div className="w-[180px]"><AmountInput aria-label="Impôt de l'année" value={tax} suffix="DT" onValue={(n) => setTyped((t) => ({ ...t, tax: n }))} /></div><Button variant={y.tax.booked == null ? "primary" : "secondary"} disabled={tax == null || tax === y.tax.booked} loading={put.isPending} onClick={() => put.mutate({ step: "tax", amount: tax ?? 0 })}>Enregistrer l'impôt</Button>{y.tax.booked != null && undo("tax")}</div>}
         </Step>
-        <Step n={4} title="Clôturer l'exercice" done={y.closed}>
+        <Step n={5} title="Clôturer l'exercice" done={y.closed}>
           Résultat : <span className={cn("font-medium tnum", y.result < 0 ? "text-danger" : "text-fg")}>{formatAmount(y.result)}</span> DT. <Link to={`/ledger/statements?to=${y.year}-12-31`} className="text-fg underline underline-offset-2">Relire le bilan et le résultat</Link> avant de clôturer.
-          {reviews > 0 && !y.closed && <span className="block text-warn">{reviews} écriture{reviews > 1 ? "s" : ""} à confirmer. <Link to="/ledger/entries?review=1" className="underline underline-offset-2">Les voir</Link></span>}
-          {edit && y.over && <div className={row}><Button variant="primary" icon={<LockKeyhole size={14} />} loading={close.isPending} onClick={async () => {
+          {edit && y.over && <div className={row}><Button variant={points ? "secondary" : "primary"} icon={<LockKeyhole size={14} />} loading={close.isPending} onClick={async () => {
             const missing = [y.stock.booked == null && "le stock", y.depreciation.assets > 0 && y.depreciation.booked == null && "les amortissements", y.tax.booked == null && "l'impôt"].filter(Boolean).join(", ");
-            if (await confirm({ title: `Clôturer l'exercice ${y.year} ?`, message: <>Les douze mois seront validés et les soldes repris au 1er janvier {Number(y.year) + 1}. Seul un administrateur pourra revenir en arrière.{missing && <b className="mt-2 block text-warn">Pas encore enregistré : {missing}.</b>}</>, danger: true, confirmLabel: "Clôturer" })) close.mutate(undefined);
-          }}>Clôturer {y.year}</Button></div>}
+            if (await confirm({ title: `Clôturer l'exercice ${y.year} ?`, message: <>Les douze mois seront validés et les soldes repris au 1er janvier {Number(y.year) + 1}. Seul un administrateur pourra revenir en arrière.{missing && <b className="mt-2 block text-warn">Pas encore enregistré : {missing}.</b>}{y.checks.length > 0 && <ul className="mt-2 flex list-disc flex-col gap-1 pl-4 text-warn">{y.checks.map((c) => <li key={c.id}>{c.text}</li>)}</ul>}</>, danger: true, confirmLabel: "Clôturer" })) close.mutate(undefined);
+          }}>{points ? `Clôturer ${y.year} malgré ${count(points, "point")}` : `Clôturer ${y.year}`}</Button></div>}
         </Step>
       </ol>
     </>
@@ -168,7 +193,7 @@ function Opening() {
   const q = useOpening();
   const accounts = useAccounts();
   const settings = useLedgerSettings().data;
-  return q.data && accounts.data && settings ? <OpeningEditor key={JSON.stringify(q.data.saved)} o={q.data} codes={new Set(accounts.data.map((a) => a.code))} suspense={settings.accounts.suspense} /> : <Loading q={loadFailed(accounts) ? accounts : q} />;
+  return q.data && accounts.data && settings ? <OpeningEditor key={JSON.stringify([q.data.saved, q.data.none])} o={q.data} codes={new Set(accounts.data.map((a) => a.code))} suspense={settings.accounts.suspense} /> : <Loading q={loadFailed(accounts) ? accounts : q} />;
 }
 function OpeningEditor({ o, codes, suspense }: { o: OpeningView; codes: Set<string>; suspense: string }) {
   const { can } = useAuth();
@@ -185,6 +210,7 @@ function OpeningEditor({ o, codes, suspense }: { o: OpeningView; codes: Set<stri
   const save = useSave(() => api.put<OpeningView>(`${LEDGER}/closing/opening`, { lines: lines.filter((l) => l.account && (l.debit || l.credit)).map((l) => ({ account: l.account, partyKind: l.partyKind, partyId: l.partyId, label: null, debit: l.debit ?? 0, credit: l.credit ?? 0 })) }), { form: f, invalidate: REFRESH, success: "Soldes de départ enregistrés" });
 
   /** What the application knows in detail (each customer, each supplier) stays; the rest comes from the file. */
+  const nothing = useSave(() => api.put<OpeningView>(`${LEDGER}/closing/opening`, { lines: [] }), { once: true, invalidate: REFRESH, success: "Noté : rien à reprendre" });
   const read = async (file: File | undefined) => {
     if (!file) return;
     try {
@@ -213,7 +239,8 @@ function OpeningEditor({ o, codes, suspense }: { o: OpeningView; codes: Set<stri
     <>
       <p className="text-[13px] leading-relaxed text-fg-muted">Ce que l'entreprise possédait et devait le {formatDate(o.startedOn)} au matin. Demandez la balance de clôture de l'année d'avant à votre expert-comptable, ou exportez-la de votre ancien logiciel (Ciel, Sage…) en Excel ou CSV. {o.saved.length === 0 && o.known.length > 0 && "Les lignes déjà remplies viennent de vos documents."}</p>
       {o.locked && <p className="mt-2 text-[12.5px] text-warn">Des mois sont validés : ces soldes ne changent plus.</p>}
-      {edit && <div className="mt-4 flex gap-2"><Button icon={<FileUp size={14} />} onClick={() => picker.current?.click()}>Importer une balance</Button><input ref={picker} type="file" accept=".csv,.txt,.xlsx" className="hidden" aria-label="Balance de l'ancien logiciel" onChange={(e) => { void read(e.target.files?.[0]); e.target.value = ""; }} /></div>}
+      {o.none && <p className="mt-2 flex items-center gap-2 text-[12.5px]"><Check size={13} className="text-ok" />Société neuve : rien à reprendre. Vous pouvez encore ajouter des soldes tant qu'aucun mois n'est validé.</p>}
+      {edit && <div className="mt-4 flex gap-2"><Button icon={<FileUp size={14} />} onClick={() => picker.current?.click()}>Importer une balance</Button>{!o.saved.length && !o.known.length && !o.none && !lines.length && <Button loading={nothing.isPending} onClick={() => nothing.mutate(undefined)}>Société neuve, rien à reprendre</Button>}<input ref={picker} type="file" accept=".csv,.txt,.xlsx" className="hidden" aria-label="Balance de l'ancien logiciel" onChange={(e) => { void read(e.target.files?.[0]); e.target.value = ""; }} /></div>}
       {notes.length > 0 && <ul className="mt-3 flex flex-col gap-1 rounded-md border border-border bg-panel px-4 py-3 text-[12.5px]">{notes.map((n, i) => <li key={i} className={i ? "text-warn" : undefined}>{n}</li>)}</ul>}
       <Card className="mt-4">
         <div className="grid grid-cols-[minmax(0,1fr)_140px_140px_24px] items-center gap-2">
@@ -236,7 +263,7 @@ function OpeningEditor({ o, codes, suspense }: { o: OpeningView; codes: Set<stri
       {error && <p role="alert" className="mt-3 text-[12.5px] text-danger">{error}</p>}
       {edit && (
         <div className="mt-4 flex items-center gap-3">
-          <Button variant="primary" disabled={!!gap || (!f.dirty && o.saved.length > 0)} loading={save.isPending} onClick={() => (lines.some((l) => !l.account && (l.debit || l.credit)) ? f.setErrors({ lines: "Une ligne avec un montant n'a pas de compte." }) : save.mutate(undefined))}>Enregistrer les soldes</Button>
+          <Button variant="primary" disabled={!!gap || !lines.length || (!f.dirty && o.saved.length > 0)} loading={save.isPending} onClick={() => (lines.some((l) => !l.account && (l.debit || l.credit)) ? f.setErrors({ lines: "Une ligne avec un montant n'a pas de compte." }) : save.mutate(undefined))}>Enregistrer les soldes</Button>
           {gap ? <span className="flex items-center gap-2 text-[12.5px] text-warn">Il manque {formatAmount(Math.abs(gap))} au {gap > 0 ? "crédit" : "débit"}. Souvent : le capital ou les bénéfices gardés.<Button size="sm" title="À classer plus tard, avec votre expert-comptable" onClick={() => setLines([...lines, toLine({ account: suspense, debit: gap < 0 ? -gap : 0, credit: gap > 0 ? gap : 0 })])}>Mettre en attente</Button></span> : debit > 0 && <span className="text-[12.5px] text-ok">Équilibrés</span>}
         </div>
       )}

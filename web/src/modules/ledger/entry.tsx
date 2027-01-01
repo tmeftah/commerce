@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { ExternalLink, Pencil, Plus, Trash2, Undo2, X } from "lucide-react";
+import { Copy, ExternalLink, Pencil, Plus, Trash2, Undo2, X } from "lucide-react";
 import { formatAmount, JOURNALS, type JournalCode } from "@app/shared";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -23,13 +23,16 @@ const WIDE = "w-[min(860px,calc(100vw-32px))]";
 /** One entry: read, then changed when that is allowed. "new": an empty one, for who knows the accounts. */
 export function EntryDialog({ id, onClose }: { id: number | "new"; onClose: () => void }) {
   const [editing, setEditing] = useState(id === "new");
+  /** Typed again from this one: a copy, or the right version of what was just reversed. */
+  const [like, setLike] = useState<{ entry: Entry; date?: string } | null>(null);
   const q = useEntry(id === "new" ? null : id);
+  if (like) return <EntryEditor entry={null} like={like.entry} date={like.date} onClose={onClose} />;
   if (editing) return <EntryEditor entry={q.data ?? null} onClose={() => (id === "new" ? onClose() : setEditing(false))} />;
   if (!q.data) return <Dialog open onOpenChange={(o) => !o && onClose()} title="Écriture">{loadFailed(q) ? <LoadError query={q} notFound="Écriture introuvable" /> : <div className="flex justify-center py-10"><Spinner /></div>}</Dialog>;
-  return <EntryDetail e={q.data} onEdit={() => setEditing(true)} onClose={onClose} />;
+  return <EntryDetail e={q.data} onEdit={() => setEditing(true)} onCopy={(date) => setLike({ entry: q.data, date })} onClose={onClose} />;
 }
 
-function EntryDetail({ e, onEdit, onClose }: { e: Entry; onEdit: () => void; onClose: () => void }) {
+function EntryDetail({ e, onEdit, onCopy, onClose }: { e: Entry; onEdit: () => void; onCopy: (date?: string) => void; onClose: () => void }) {
   const navigate = useNavigate();
   // shown on the document itself: nowhere to go
   const { pathname } = useLocation();
@@ -37,7 +40,7 @@ function EntryDetail({ e, onEdit, onClose }: { e: Entry; onEdit: () => void; onC
   const confirm = useConfirm();
   const { can } = useAuth();
   const edit = can(RIGHTS.edit);
-  const [reversing, setReversing] = useState(false);
+  const [reversing, setReversing] = useState<"undo" | "fix" | null>(null);
   const remove = useSave(() => api.del(`${ENTRIES}/${e.id}`), { once: true, invalidate: REFRESH, success: "Écriture supprimée", onSuccess: onClose });
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()} title={e.label} className={WIDE}
@@ -47,7 +50,9 @@ function EntryDetail({ e, onEdit, onClose }: { e: Entry; onEdit: () => void; onC
           {e.url && e.url !== pathname && mayOpen(e.url) && <Button icon={<ExternalLink size={14} />} className="mr-auto" onClick={() => navigate(e.url!)}>Ouvrir le document</Button>}
           {edit && e.editable && <Button variant="danger" icon={<Trash2 size={14} />} onClick={async () => { if (await confirm({ title: "Supprimer cette écriture ?", message: "Elle n'est pas encore validée : elle disparaît sans laisser d'autre écriture.", danger: true, confirmLabel: "Supprimer" })) remove.mutate(undefined); }}>Supprimer</Button>}
           {edit && e.editable && <Button icon={<Pencil size={14} />} onClick={onEdit}>Modifier</Button>}
-          {edit && e.number && !e.automatic && <Button icon={<Undo2 size={14} />} onClick={() => setReversing(true)}>Écriture inverse</Button>}
+          {edit && !e.automatic && <Button icon={<Copy size={14} />} title="Une nouvelle écriture avec les mêmes lignes, à la date d'aujourd'hui" onClick={() => onCopy()}>Copier</Button>}
+          {edit && e.number && !e.automatic && <Button icon={<Undo2 size={14} />} onClick={() => setReversing("undo")}>Écriture inverse</Button>}
+          {edit && e.number && !e.automatic && <Button icon={<Pencil size={14} />} onClick={() => setReversing("fix")}>Corriger</Button>}
           <Button variant="primary" onClick={onClose}>Fermer</Button>
         </>
       }>
@@ -58,9 +63,9 @@ function EntryDetail({ e, onEdit, onClose }: { e: Entry; onEdit: () => void; onC
       </div>
       {!e.number && e.supplier && edit && <ChooseAccount key={e.id} e={e} />}
       {e.review && !(e.supplier && !e.number) && <p className="mb-3 text-[12.5px] text-warn">{e.review}</p>}
-      <EntryLines lines={e.lines} link />
+      <EntryLines lines={e.lines} link year={e.date.slice(0, 4)} />
       {e.automatic && <p className="mt-3 text-[12px] text-fg-subtle">{e.number ? "Validée : si le document change, l'application fait une écriture d'annulation et une nouvelle." : "Cette écriture suit son document : corrigez le document, elle changera avec lui."}</p>}
-      {reversing && <ReverseDialog e={e} onClose={() => setReversing(false)} onDone={onClose} />}
+      {reversing && <ReverseDialog e={e} fix={reversing === "fix"} onClose={() => setReversing(null)} onDone={(date) => (reversing === "fix" ? onCopy(date) : onClose())} />}
     </Dialog>
   );
 }
@@ -88,12 +93,12 @@ function ChooseAccount({ e }: { e: Entry }) {
   );
 }
 
-function ReverseDialog({ e, onClose, onDone }: { e: Entry; onClose: () => void; onDone: () => void }) {
+function ReverseDialog({ e, fix, onClose, onDone }: { e: Entry; fix: boolean; onClose: () => void; onDone: (date: string) => void }) {
   const f = useForm({ date: todayISO() });
-  const save = useSave(() => api.post<Entry>(`${ENTRIES}/${e.id}/reverse`, f.values), { form: f, invalidate: REFRESH, success: "Écriture inverse enregistrée", onSuccess: onDone });
+  const save = useSave(() => api.post<Entry>(`${ENTRIES}/${e.id}/reverse`, f.values), { form: f, invalidate: REFRESH, success: fix ? "Écriture annulée : saisissez la bonne" : "Écriture inverse enregistrée", onSuccess: () => onDone(f.values.date) });
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} title="Écriture inverse" description="Une écriture validée ne se change pas : on l'annule par son contraire." onSubmit={() => save.mutate(undefined)} className="w-[min(420px,calc(100vw-32px))]"
-      footer={<><Button variant="ghost" onClick={onClose} shortcut="escape">Annuler</Button><Button variant="primary" type="submit" loading={save.isPending}>Enregistrer</Button></>}>
+    <Dialog open onOpenChange={(o) => !o && onClose()} title={fix ? "Corriger l'écriture" : "Écriture inverse"} description={fix ? "Elle est validée : on l'annule par son contraire, puis vous saisissez la bonne, déjà remplie." : "Une écriture validée ne se change pas : on l'annule par son contraire."} onSubmit={() => save.mutate(undefined)} className="w-[min(440px,calc(100vw-32px))]"
+      footer={<><Button variant="ghost" onClick={onClose} shortcut="escape">Annuler</Button><Button variant="primary" type="submit" loading={save.isPending}>{fix ? "Annuler l'ancienne et continuer" : "Enregistrer"}</Button></>}>
       <Field label="Date" error={f.errors.date} required><DateInput autoFocus value={f.values.date} onValue={(d) => f.set("date", d)} /></Field>
     </Dialog>
   );
@@ -105,46 +110,62 @@ interface Line { key: number; account: string | null; partyId: number | null; la
 let keys = 0;
 const line = (l: Partial<Line> = {}): Line => ({ key: ++keys, account: null, partyId: null, label: "", debit: null, credit: null, ...l });
 
-function EntryEditor({ entry: e, onClose }: { entry: Entry | null; onClose: () => void }) {
+/** Always one empty line waiting at the end. */
+const waiting = (lines: Line[]) => { const last = lines.at(-1); return !last || last.account || last.debit || last.credit ? [...lines, line()] : lines; };
+
+function EntryEditor({ entry: e, like, date, onClose }: { entry: Entry | null; like?: Entry; date?: string; onClose: () => void }) {
   const A = useLedgerSettings().data?.accounts;
+  const from = e ?? like;
+  const [round, setRound] = useState(0);
   const f = useForm({
-    journal: (e?.journal ?? "OD") as JournalCode, date: e?.date ?? todayISO(), label: e?.label ?? "", piece: e?.piece ?? "",
-    lines: e ? e.lines.map((l) => line({ account: l.account, partyId: l.partyId, label: l.label ?? "", debit: l.debit || null, credit: l.credit || null })) : [line(), line()],
+    journal: (from?.journal ?? "OD") as JournalCode, date: e?.date ?? date ?? todayISO(), label: from?.label ?? "", piece: e?.piece ?? "",
+    lines: waiting(from ? from.lines.map((l) => line({ account: l.account, partyId: l.partyId, label: l.label ?? "", debit: l.debit || null, credit: l.credit || null })) : [line(), line()]),
   });
   const v = f.values;
   const kindOf = (account: string | null): PartyKind | null => (!A || !account ? null : account === A.customers ? "customer" : account === A.suppliers ? "supplier" : null);
   const parties = useParties(v.lines.some((l) => kindOf(l.account))).data;
   const [debit, credit] = [v.lines.reduce((n, l) => n + (l.debit ?? 0), 0), v.lines.reduce((n, l) => n + (l.credit ?? 0), 0)];
   const gap = debit - credit;
-  const change = (key: number, patch: Partial<Line>) => f.set("lines", v.lines.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+  const change = (key: number, patch: Partial<Line>) => f.set("lines", waiting(v.lines.map((l) => (l.key === key ? { ...l, ...patch } : l))));
   /** Puts what is missing on the first line without an amount, or on a new one. */
   const balance = () => {
     const missing = { debit: gap < 0 ? -gap : null, credit: gap > 0 ? gap : null };
     const empty = v.lines.find((l) => !l.debit && !l.credit);
-    f.set("lines", empty ? v.lines.map((l) => (l === empty ? { ...l, ...missing } : l)) : [...v.lines, line(missing)]);
+    f.set("lines", waiting(empty ? v.lines.map((l) => (l === empty ? { ...l, ...missing } : l)) : [...v.lines, line(missing)]));
   };
   const body = () => ({
     journal: v.journal, date: v.date, label: v.label, piece: v.piece || null,
     lines: v.lines.filter((l) => l.account && (l.debit || l.credit)).map((l) => ({ account: l.account, partyKind: kindOf(l.account), partyId: kindOf(l.account) ? l.partyId : null, label: l.label || null, debit: l.debit ?? 0, credit: l.credit ?? 0 })),
   });
-  const save = useSave(() => (e ? api.put<Entry>(`${ENTRIES}/${e.id}`, body()) : api.post<Entry>(ENTRIES, body())), { form: f, invalidate: REFRESH, success: "Écriture enregistrée", onSuccess: onClose });
-  const submit = () => {
+  const save = useSave(() => (e ? api.put<Entry>(`${ENTRIES}/${e.id}`, body()) : api.post<Entry>(ENTRIES, body())), {
+    form: f, invalidate: REFRESH, success: "Écriture enregistrée",
+    onSuccess: () => {
+      if (!next.current) return onClose();
+      // same day, same journal: the pile of papers goes on
+      f.reset({ ...v, label: "", piece: "", lines: [line(), line()] });
+      setRound((n) => n + 1);
+    },
+  });
+  const next = useRef(false);
+  const submit = (more = false) => {
+    next.current = more;
     if (v.lines.some((l) => !l.account && (l.debit || l.credit))) return f.setErrors({ lines: "Une ligne avec un montant n'a pas de compte." });
     save.mutate(undefined);
   };
   const lineError = f.errors.lines ?? f.errors.account ?? Object.entries(f.errors).find(([k]) => k.startsWith("lines."))?.[1];
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} title={e ? "Modifier l'écriture" : "Écriture libre"} className={WIDE} onSubmit={submit}
+    <Dialog open onOpenChange={(o) => !o && onClose()} title={e ? "Modifier l'écriture" : "Écriture libre"} className={WIDE} dirty={f.dirty} onSubmit={() => submit()}
       footer={
         <>
           <span className="mr-auto text-[12.5px]">{gap ? <span className="flex items-center gap-2 text-warn">Il manque {formatAmount(Math.abs(gap))} au {gap > 0 ? "crédit" : "débit"}<Button size="sm" onClick={balance}>Équilibrer</Button></span> : debit > 0 && <span className="text-ok">Équilibrée</span>}</span>
           <Button variant="ghost" onClick={onClose} shortcut="escape">Annuler</Button>
+          {!e && <Button disabled={!!gap || !debit || save.isPending} title="Garde la date et le journal" onClick={() => submit(true)}>Enregistrer et saisir la suivante</Button>}
           <Button variant="primary" type="submit" disabled={!!gap || !debit} loading={save.isPending} shortcut="mod+enter">Enregistrer</Button>
         </>
       }>
       <div className="grid grid-cols-[150px_1fr_150px_170px] gap-3">
         <Field label="Date" error={f.errors.date} required><DateInput value={v.date} onValue={(d) => f.set("date", d)} /></Field>
-        <Field label="Libellé" error={f.errors.label} required><Input autoFocus value={v.label} onChange={(x) => f.set("label", x.target.value)} /></Field>
+        <Field label="Libellé" error={f.errors.label} required><Input key={round} autoFocus value={v.label} onChange={(x) => f.set("label", x.target.value)} /></Field>
         <Field label="N° de pièce" error={f.errors.piece}><Input value={v.piece} onChange={(x) => f.set("piece", x.target.value)} /></Field>
         <Field label="Journal"><Select value={v.journal} onChange={(x) => f.set("journal", x.target.value as JournalCode)}>{Object.entries(JOURNALS).filter(([k]) => k !== "AN").map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select></Field>
       </div>
@@ -160,7 +181,7 @@ function EntryEditor({ entry: e, onClose }: { entry: Entry | null; onClose: () =
               </div>
               <AmountInput aria-label={`Débit, ligne ${i + 1}`} value={l.debit} onValue={(n) => change(l.key, { debit: n, ...(n && { credit: null }) })} />
               <AmountInput aria-label={`Crédit, ligne ${i + 1}`} value={l.credit} onValue={(n) => change(l.key, { credit: n, ...(n && { debit: null }) })} />
-              <button type="button" tabIndex={-1} aria-label={`Retirer la ligne ${i + 1}`} className="flex h-8 items-center justify-center rounded text-fg-subtle hover:text-fg" onClick={() => f.set("lines", v.lines.filter((x) => x !== l))}><X size={14} /></button>
+              <button type="button" tabIndex={-1} aria-label={`Retirer la ligne ${i + 1}`} className="flex h-8 items-center justify-center rounded text-fg-subtle hover:text-fg" onClick={() => f.set("lines", waiting(v.lines.filter((x) => x !== l)))}><X size={14} /></button>
             </div>
           );
         })}
