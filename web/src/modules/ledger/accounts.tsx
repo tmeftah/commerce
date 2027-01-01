@@ -15,17 +15,18 @@ import { Checkbox, Field, Input } from "@/components/ui/input";
 import { Badge, EmptyState, PageHeader, Tabs } from "@/components/ui/misc";
 import { LEDGER, REFRESH, RIGHTS, useAccountLedger, useAccounts, useBalance, type Account, type LedgerLine, type TrialRow } from "./api";
 import { EntryDialog } from "./entry";
+import { VatByRate } from "./vat";
 import { AccountCode, accountUrl, ExportButtons, Money, PeriodPicker, Started, usePeriod } from "./ui";
 
 const D = (n: number) => Math.max(0, n);
 const money = <T,>(key: string, header: string, of: (r: T) => number): Column<T> => ({ key, header, width: "124px", align: "right", sum: of, cell: (r) => <Money value={of(r)} /> });
-type Tab = "balance" | "parties" | "chart";
+type Tab = "balance" | "parties" | "vat" | "chart";
 
 export const AccountsPage = () => <Started title="Comptes">{(s) => <Accounts start={s.startedOn} />}</Started>;
 
 function Accounts({ start }: { start: string }) {
   const [params, setParams] = useSearchParams();
-  const tab = (["balance", "parties", "chart"] as const).find((t) => t === params.get("tab")) ?? "balance";
+  const tab = (["balance", "parties", "vat", "chart"] as const).find((t) => t === params.get("tab")) ?? "balance";
   const period = usePeriod();
   const [q, setQ] = useState("");
   const [adding, setAdding] = useState(false);
@@ -36,11 +37,11 @@ function Accounts({ start }: { start: string }) {
       <PageHeader title="Comptes" subtitle="La balance : ce que contient chaque compte. Ouvrez-en un pour voir son détail (grand livre)."
         actions={tab === "chart" ? can(RIGHTS.accounts) && <Button variant="primary" icon={<Plus size={14} />} onClick={() => setAdding(true)}>Nouveau compte</Button> : <><PeriodPicker period={period} start={start} /><ExportButtons from={period.from} to={period.to} /></>}>
         <div className="flex items-center justify-between pr-6">
-          <Tabs<Tab> value={tab} onChange={setTab} tabs={[{ value: "balance", label: "Balance" }, { value: "parties", label: "Clients et fournisseurs" }, { value: "chart", label: "Plan comptable" }]} />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="N° ou nom…" aria-label="Chercher un compte" className="mb-1.5 h-7 w-[220px]" />
+          <Tabs<Tab> value={tab} onChange={setTab} tabs={[{ value: "balance", label: "Balance" }, { value: "parties", label: "Clients et fournisseurs" }, { value: "vat", label: "TVA" }, { value: "chart", label: "Plan comptable" }]} />
+          {tab !== "vat" && <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="N° ou nom…" aria-label="Chercher un compte" className="mb-1.5 h-7 w-[220px]" />}
         </div>
       </PageHeader>
-      <div className="min-h-0 flex-1 overflow-auto">{tab === "chart" ? <Chart q={q} /> : <Balance key={tab} parties={tab === "parties"} q={q} from={period.from} to={period.to} />}</div>
+      <div className="min-h-0 flex-1 overflow-auto">{tab === "chart" ? <Chart q={q} /> : tab === "vat" ? <VatByRate from={period.from} to={period.to} /> : <Balance key={tab} parties={tab === "parties"} q={q} from={period.from} to={period.to} />}</div>
       {adding && <AccountDialog onClose={() => setAdding(false)} />}
     </div>
   );

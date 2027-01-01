@@ -6,7 +6,7 @@ import { conflict, notFound, validationError } from "../../lib/errors";
 import { frDate } from "../../lib/http";
 import type { AuthUser } from "../types";
 import { ledgerEntries, ledgerLines, ledgerRules } from "./schema";
-import { assertAccounts, assertOpenEntryDate, ledgerSettings } from "./settings";
+import { assertAccounts, assertOpenEntryDate, ensureVatAccounts, vatSplit, ledgerSettings } from "./settings";
 import { forgetSync, insertEntry, letters, MANUAL, syncLedger, type DraftLine } from "./sync";
 
 /* ───────────────────────────── entries typed here ───────────────────────────── */
@@ -80,7 +80,8 @@ export function reverseEntry(id: number, date: string, user: AuthUser | null, tx
 export function recordOperation(id: OperationId, input: OperationInput, user: AuthUser | null, tx: Tx = db, more: { bankLineId?: number } = {}): number {
   const def = OPERATIONS.find((o) => o.id === id);
   if (!def) throw notFound("Opération inconnue.");
-  const built = buildOperation(id, input, ledgerSettings(tx).accounts);
+  const s = ensureVatAccounts(tx);
+  const built = buildOperation(id, input, s.accounts, vatSplit(s));
   if (built.error) throw validationError({ [built.error.field]: built.error.message });
   return createEntry({ ...built.entry, date: input.date, piece: input.piece ?? null }, user, tx, { ...more, operation: id, inputs: input });
 }

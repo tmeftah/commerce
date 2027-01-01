@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { bankRuleKey, BP, formatAmount, guessBankLine, normalizeSearch, roundHalfUp, shiftDate } from "@app/shared";
+import { bankRuleKey, BP, formatAmount, formatRate, guessBankLine, normalizeSearch, roundHalfUp, shiftDate } from "@app/shared";
 import { db, type Tx } from "../../db/client";
 import { raw } from "../../db/raw";
 import { conflict, notFound, validationError } from "../../lib/errors";
@@ -10,7 +10,7 @@ import { accountLabels } from "./accounts";
 import { createEntry, setRule } from "./entries";
 import { balanceOf } from "./reports";
 import { ledgerBankLines, ledgerEntries } from "./schema";
-import { assertAccounts, bankAccount, ledgerSettings } from "./settings";
+import { assertAccounts, bankAccount, ensureVatAccounts, ledgerSettings, vatAccount } from "./settings";
 import { forgetSync, syncLedger } from "./sync";
 
 /**
@@ -202,16 +202,19 @@ export function settleInstruments(lineId: number, ids: number[], user: AuthUser,
 /** Makes the entry of a line the books did not know: bank charges, a bill paid by direct debit… */
 export function bookLine(lineId: number, input: { account: string; vatBp: number; label: string | null; remember: boolean }, user: AuthUser, tx: Tx = db): number {
   const line = lineRow(lineId, tx);
-  const { accounts: A } = ledgerSettings(tx);
+  const s = ensureVatAccounts(tx);
+  const A = s.accounts;
   if (input.account === A.customers || input.account === A.suppliers) throw conflict("Un règlement de client ou de fournisseur se saisit dans « Règlements » : son écriture se fait toute seule, puis se rapproche ici.");
   if (input.account === line.account) throw validationError({ account: "C'est le compte de cette banque : choisissez l'autre compte." });
   const amount = Math.abs(line.amount);
   const net = roundHalfUp((amount * BP) / (BP + input.vatBp));
   const out = line.amount < 0;
-  const side = (account: string, n: number, debit: boolean) => ({ account, partyKind: null, partyId: null, label: null, debit: debit ? n : 0, credit: debit ? 0 : n });
+  const side = (account: string, n: number, debit: boolean, label: string | null = null) => ({ account, partyKind: null, partyId: null, label, debit: debit ? n : 0, credit: debit ? 0 : n });
+  const kind = out ? "vatDeductible" : "vatCollected";
+  const vat = vatAccount(s, kind, input.vatBp, line.date);
   const id = createEntry({
     journal: "BQ", date: line.date, label: input.label ?? line.label, piece: null,
-    lines: [side(input.account, net, out), side(out ? A.vatDeductible : A.vatCollected, amount - net, out), side(line.account, amount, !out)],
+    lines: [side(input.account, net, out), side(vat, amount - net, out, vat === A[kind] ? null : `TVA ${formatRate(input.vatBp)}`), side(line.account, amount, !out)],
   }, user, tx, { bankLineId: lineId });
   if (input.remember) setRule("bank", bankRuleKey(line.label), input.account, tx);
   return id;

@@ -1,7 +1,8 @@
 import { eq, inArray } from "drizzle-orm";
-import { chartLabel, DEFAULT_LEDGER_ACCOUNTS, LEDGER_CHART, normalizeSearch, type LedgerRole } from "@app/shared";
+import { chartLabel, DEFAULT_LEDGER_ACCOUNTS, formatRate, LEDGER_CHART, normalizeSearch, proposeVatAccounts, shiftDate, splitRates, VAT_KIND_LABELS, VAT_KINDS, vatAccountOf, vatRateOf, type LedgerRole, type VatAccounts, type VatKind, type VatSplit } from "@app/shared";
 import { getSetting, setSetting } from "../../core/services";
 import { db, type Tx } from "../../db/client";
+import { raw } from "../../db/raw";
 import { conflict, validationError } from "../../lib/errors";
 import { frDate } from "../../lib/http";
 import { paymentSettings } from "../payments/service";
@@ -16,8 +17,11 @@ export interface LedgerSettings {
   accounts: Record<LedgerRole, string>;
   /** Account of each bank of « Paramètres → Banques ». */
   banks: Record<string, string>;
+  /** When the TVA has one account per rate. `to` null: still the case. Validated months keep what they had. */
+  vatPeriods: { from: string; to: string | null }[];
+  vatAccounts: VatAccounts;
 }
-const DEFAULTS: LedgerSettings = { startedOn: null, lockedUntil: null, accounts: DEFAULT_LEDGER_ACCOUNTS, banks: {} };
+const DEFAULTS: LedgerSettings = { startedOn: null, lockedUntil: null, accounts: DEFAULT_LEDGER_ACCOUNTS, banks: {}, vatPeriods: [], vatAccounts: { vatCollected: {}, vatDeductible: {}, vatAssets: {} } };
 
 export function ledgerSettings(tx: Tx = db): LedgerSettings {
   const s = getSetting<LedgerSettings>("ledger", DEFAULTS, tx);
@@ -74,6 +78,105 @@ export function ensureBankAccounts(tx: Tx): LedgerSettings {
 }
 
 export const bankAccount = (s: LedgerSettings, name: string | null | undefined) => (name ? s.banks[key(name)] : undefined) ?? s.accounts.bank;
+
+/* ───────────────────────────── TVA by rate ───────────────────────────── */
+
+const firstOpenDay = (s: LedgerSettings) => (s.lockedUntil ? shiftDate(s.lockedUntil, 1) : "2000-01-01");
+
+/** The split in force for what is entered now. */
+export function vatSplit(s: LedgerSettings): VatSplit | null {
+  const p = s.vatPeriods.find((x) => !x.to);
+  return p ? { from: p.from, accounts: s.vatAccounts } : null;
+}
+/** Account of the TVA of a document, by its own date: a month validated before the split keeps the single account. */
+export function vatAccount(s: LedgerSettings, kind: VatKind, rateBp: number | null, date: string): string {
+  const p = s.vatPeriods.find((x) => date >= x.from && (!x.to || date <= x.to));
+  return vatAccountOf(s.accounts, p && { from: p.from, accounts: s.vatAccounts }, kind, rateBp, date);
+}
+
+const TAX_ROLES: LedgerRole[] = [...VAT_KINDS, "vatDue", "vatCredit", "vatAdjust", "fodecCollected", "stampCollected"];
+/** Which type of TVA an account belongs to, whatever its rate. */
+export function vatKindOf(s: LedgerSettings, code: string): VatKind | null {
+  const role = TAX_ROLES.filter((r) => code.startsWith(s.accounts[r])).sort((a, b) => s.accounts[b].length - s.accounts[a].length)[0];
+  return VAT_KINDS.find((k) => k === role) ?? null;
+}
+export const vatRateOfAccount = (s: LedgerSettings, code: string): number | null => {
+  for (const k of VAT_KINDS) for (const [rate, c] of Object.entries(s.vatAccounts[k])) if (c === code) return Number(rate);
+  return null;
+};
+
+/** The accounts by rate as they are, or as they would be. */
+export function proposedVatAccounts(s: LedgerSettings, tx: Tx = db): VatAccounts {
+  const rates = raw().all<{ r: number }>(
+    `select rate_bp as r from tax_rates where is_active = 1
+     union select json_extract(g.value, '$.rateBp') from sales_documents d, json_each(d.tax_groups) g where d.status = 'validated'
+     union select json_extract(g.value, '$.rateBp') from purchase_documents d, json_each(d.tax_groups) g where d.status = 'validated'`).map((x) => x.r);
+  const roles = new Set(Object.values(s.accounts));
+  return proposeVatAccounts(s.accounts, rates, s.vatAccounts, (code) => roles.has(code) || accountExists(code, tx));
+}
+
+/** Every rate in use has its account, a rate that appears later included. */
+export function ensureVatAccounts(tx: Tx): LedgerSettings {
+  const s = ledgerSettings(tx);
+  if (!s.vatPeriods.length) return s;
+  const vatAccounts = proposedVatAccounts(s, tx);
+  for (const k of VAT_KINDS) for (const [rate, code] of Object.entries(vatAccounts[k])) {
+    if (!accountExists(code, tx)) tx.insert(ledgerAccounts).values({ code, label: `${VAT_KIND_LABELS[k]} ${formatRate(Number(rate))}`, isCustom: true }).run();
+  }
+  if (JSON.stringify(vatAccounts) !== JSON.stringify(s.vatAccounts)) saveLedgerSettings({ vatAccounts }, tx);
+  return ledgerSettings(tx);
+}
+
+/**
+ * Turns the split on or off and changes its numbers, for the months still open. The entries of documents follow by
+ * themselves; those typed here are moved when their rate is known or can be told from their amounts.
+ */
+export function saveVatSplit(input: { on: boolean; accounts: VatAccounts }, before: LedgerSettings, tx: Tx = db) {
+  let s = ledgerSettings(tx);
+  const first = firstOpenDay(s);
+  const was = !!vatSplit(before);
+  const vatPeriods = input.on === was ? s.vatPeriods
+    : input.on ? [...s.vatPeriods, { from: first, to: null }]
+    : s.vatPeriods.flatMap((p) => (p.to ? [p] : p.from >= first ? [] : [{ from: p.from, to: s.lockedUntil }]));
+  const old = proposedVatAccounts(before, tx);
+  const seen = new Map<string, string>();
+  const roles = new Set(Object.values(s.accounts));
+  for (const k of VAT_KINDS) for (const [rate, code] of Object.entries(input.accounts[k])) {
+    const field = `vatAccounts.${k}.${rate}`;
+    if (!old[k][rate]) throw validationError({ [field]: "Ce taux n'est pas utilisé." });
+    // the account of the type was changed along with it: the numbers follow
+    if (code === old[k][rate] && !code.startsWith(s.accounts[k])) continue;
+    if (!code.startsWith(s.accounts[k]) || code === s.accounts[k]) throw validationError({ [field]: `Commencez par ${s.accounts[k]}, puis au moins un chiffre.` });
+    if (seen.has(code) || roles.has(code)) throw validationError({ [field]: `Le compte ${code} sert déjà à autre chose.` });
+    seen.set(code, k);
+  }
+  saveLedgerSettings({ vatPeriods, vatAccounts: input.accounts }, tx);
+  // off and never used: the numbers stay a proposal
+  s = ensureVatAccounts(tx);
+
+  const split = vatSplit(s);
+  if (!was && !split) return;
+  const rates = split ? splitRates(split) : [];
+  const lines = raw().all<{ id: number; entryId: number; account: string; label: string | null; amount: number; date: string; net: number }>(
+    `select l.id, l.entry_id as entryId, l.account, l.label, abs(l.debit - l.credit) as amount, e.date,
+       (select coalesce(sum(abs(x.debit - x.credit)), 0) from ledger_lines x where x.entry_id = e.id and substr(x.account, 1, 1) in ('2', '6', '7')) as net
+     from ledger_lines l join ledger_entries e on e.id = l.entry_id where e.source_key is null and e.number is null and e.date >= ?`, first);
+  const taxes = new Map<number, number>();
+  for (const l of lines) if (vatKindOf(before, l.account)) taxes.set(l.entryId, (taxes.get(l.entryId) ?? 0) + 1);
+  for (const l of lines) {
+    const kind = vatKindOf(before, l.account);
+    if (!kind) continue;
+    const known = was ? vatRateOfAccount(before, l.account) : null;
+    const rate = known ?? (split && !was && l.account === before.accounts[kind] && taxes.get(l.entryId) === 1 ? vatRateOf(l.net, l.amount, rates) : null);
+    if (!rate) continue;
+    const account = vatAccount(s, kind, rate, l.date);
+    if (account === l.account) continue;
+    const own = `TVA ${formatRate(rate)}`;
+    const label = account === s.accounts[kind] ? (l.label === own ? null : l.label) : l.label ?? own;
+    raw().run("update ledger_lines set account = ?, label = ? where id = ?", account, label, l.id);
+    raw().run("update ledger_entries set updated_at = ? where id = ?", Date.now(), l.entryId);
+  }
+}
 
 export const closedYears = (tx: Tx = db) => tx.select().from(ledgerYears).orderBy(ledgerYears.year).all();
 export { chartLabel };

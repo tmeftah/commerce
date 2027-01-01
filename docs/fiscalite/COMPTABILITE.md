@@ -37,6 +37,21 @@ La loi 96-112 demande aussi un journal général et un livre d'inventaire cotés
 
 Un avoir fait l'écriture contraire. Chaque compte se change dans Paramètres → Automatismes.
 
+### TVA par taux (option)
+
+Désactivée au départ. Une fois activée, chaque taux a son compte sous celui de son type :
+
+| Taux | Collectée | Déductible | Immobilisations |
+|---|---|---|---|
+| 19 % | 436711 | 436661 | 436621 |
+| 13 % | 436712 | 436662 | 436622 |
+| 7 % | 436713 | 436663 | 436623 |
+
+- Les numéros se changent dans les paramètres. Un autre taux reçoit son compte dès sa première facture.
+- Les mois validés gardent le compte unique. Un document de ces mois corrigé plus tard y revient aussi.
+- Une dépense saisie à la main prend le taux trouvé d'après ses montants, ou celui choisi. Avec plusieurs taux, elle reste sur 43666.
+- La déclaration déposée solde chaque compte du mois, y compris 43662 pour les immobilisations achetées sur facture.
+
 Une facture fournisseur reçue en retard est inscrite au mois de sa réception, comme dans la déclaration.
 
 ## Validation et corrections

@@ -81,7 +81,7 @@ function Home({ o }: { o: Running }) {
     { label: "Caisse", value: f.cash, to: A && accountUrl(A.cash) },
     { label: "Les clients vous doivent", value: f.customers, to: A && accountUrl(A.customers) },
     { label: "Vous devez aux fournisseurs", value: f.suppliers, to: A && accountUrl(A.suppliers) },
-    f.vat < 0 ? { label: "Crédit de TVA", value: -f.vat } : { label: "TVA due à ce jour", value: f.vat },
+    f.vat < 0 ? { label: "Crédit de TVA", value: -f.vat, to: "/ledger/accounts?tab=vat" } : { label: "TVA due à ce jour", value: f.vat, to: "/ledger/accounts?tab=vat" },
   ];
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_320px] items-start gap-5 p-6">

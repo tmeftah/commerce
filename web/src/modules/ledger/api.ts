@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import type { AssetPlan, DeclarationInBooks, DeclarationMonth, JournalCode, LedgerRole, OperationId, OperationInput, Statements } from "@app/shared";
+import type { AssetPlan, DeclarationInBooks, DeclarationMonth, JournalCode, LedgerRole, OperationId, OperationInput, Statements, VatAccounts, VatKind } from "@app/shared";
 import { api } from "@/lib/api";
 
 export const LEDGER = "/ledger";
@@ -13,7 +13,7 @@ export const RIGHTS = {
   accounts: "ledger.accounts.manage", close: "ledger.books.close", export: "ledger.books.export", reopen: "ledger.books.reopen",
 };
 
-export interface LedgerSettings { accounts: Record<LedgerRole, string>; startedOn: string | null; lockedUntil: string | null }
+export interface LedgerSettings { accounts: Record<LedgerRole, string>; startedOn: string | null; lockedUntil: string | null; vatByRate: boolean; vatFrom: string | null; vatAccounts: VatAccounts }
 export interface Account { code: string; label: string; isCustom: boolean; used: boolean }
 export interface Party { id: number; code: string | null; name: string }
 export type PartyKind = "customer" | "supplier";
@@ -50,6 +50,8 @@ export interface LedgerLine {
   debit: number; credit: number; letter: string | null; balance: number; counterpart: string | null;
 }
 export interface AccountLedger { from: string; to: string; account: Account; partyName: string | null; opening: number; lines: LedgerLine[]; closing: number }
+export interface VatRow { account: string; label: string; rateBp: number | null; opening: number; added: number; declared: number; closing: number }
+export interface VatReport { from: string; to: string; byRate: boolean; groups: { kind: VatKind; rows: VatRow[] }[] }
 export type StatementsView = Statements & { to: string; provisional: boolean; previousYear: string | null };
 
 export type Proposal =
@@ -90,6 +92,7 @@ export const useAccounts = () => useQuery(read<Account[]>("/accounts"));
 export const useParties = (enabled: boolean) => useQuery(read<Record<PartyKind, Party[]>>("/parties", undefined, enabled));
 export const useEntry = (id: number | null) => useQuery(read<Entry>(`/entries/${id}`, undefined, id != null));
 export const useBalance = (from: string, to: string, parties: boolean) => useQuery(read<{ items: TrialRow[] }>("/balance", { from, to, parties: parties ? "1" : undefined }));
+export const useVat = (from: string, to: string) => useQuery(read<VatReport>("/vat", { from, to }));
 export const useAccountLedger = (code: string, from: string, to: string, partyKind: string | null, partyId: string | null) => useQuery(read<AccountLedger>(`/account/${code}`, { from, to, partyKind, partyId }));
 export const useStatements = (to: string) => useQuery(read<StatementsView>("/statements", { to }));
 export const useBanks = () => useQuery(read<BankAccount[]>("/bank"));

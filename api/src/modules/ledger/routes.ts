@@ -18,8 +18,8 @@ import { chooseAccount, createEntry, deleteEntry, letterLines, loadEntry, markRe
 import { entriesCsv, ledgerWorkbook } from "./export";
 import { declarationEntries, declarationsInBooks, payDeclaration, unpayDeclaration } from "./declarations";
 import { overview } from "./overview";
-import { accountLedger, statements, trialBalance } from "./reports";
-import { assertAccounts, ledgerSettings, saveLedgerSettings, startedOn } from "./settings";
+import { accountLedger, statements, trialBalance, vatReport } from "./reports";
+import { assertAccounts, ledgerSettings, proposedVatAccounts, saveLedgerSettings, saveVatSplit, startedOn, vatSplit } from "./settings";
 import { forgetSync, syncLedger } from "./sync";
 
 export const LG = {
@@ -35,6 +35,8 @@ export const LG = {
 const ENTRY = "ledger.entry";
 
 const zAccount = z.string().trim().regex(/^[1-7]\d{1,9}$/, "Un compte a de 2 à 10 chiffres et commence par 1 à 7.");
+const byRate = z.record(z.string().regex(/^\d{1,5}$/), zAccount);
+const vatCodes = z.object({ vatCollected: byRate, vatDeductible: byRate, vatAssets: byRate });
 const zMonth = z.string().regex(/^20\d{2}-(0[1-9]|1[0-2])$/, "Mois invalide.");
 const zYear = z.string().regex(/^20\d{2}$/, "Année invalide.");
 const zAmount = zInt().max(10_000_000_000_000, "Montant trop élevé.");
@@ -53,6 +55,12 @@ function range(q: Record<string, string | undefined>): [string, string] {
   if (from.slice(0, 4) !== to.slice(0, 4)) throw validationError({ to: "Choisissez deux dates de la même année : les charges et produits repartent à zéro au 1er janvier." });
   if (from > to) throw validationError({ to: "La fin est avant le début." });
   return [from < start && to >= start ? start : from, to];
+}
+
+function settingsView() {
+  const s = ledgerSettings();
+  const split = vatSplit(s);
+  return { accounts: s.accounts, startedOn: s.startedOn, lockedUntil: s.lockedUntil, vatByRate: !!split, vatFrom: split?.from ?? null, vatAccounts: proposedVatAccounts(s) };
 }
 
 const file = (data: string | Buffer<ArrayBuffer>, name: string, type: string) => new Response(data, { headers: { "Content-Type": type, "Content-Disposition": `attachment; filename="${name}"`, "Cache-Control": "no-store" } });
@@ -353,21 +361,26 @@ export const ledgerRoutes = () => new Hono<AppEnv>()
     });
     return c.json({ ok: true });
   })
-  .get("/settings", requirePerm(LG.view, LG.accounts), (c) => {
-    const { accounts, startedOn, lockedUntil } = ledgerSettings();
-    return c.json({ accounts, startedOn, lockedUntil });
-  })
+  .get("/settings", requirePerm(LG.view, LG.accounts), (c) => c.json(settingsView()))
   .put("/settings", requirePerm(LG.accounts), async (c) => {
-    const { accounts } = await body(c, z.object({ accounts: roles }));
+    const input = await body(c, z.object({ accounts: roles, vatByRate: z.boolean().optional(), vatAccounts: vatCodes.optional() }));
     db.transaction((tx) => {
-      assertAccounts(Object.values(accounts), tx);
-      const before = ledgerSettings(tx).accounts;
-      saveLedgerSettings({ accounts }, tx);
-      audit(c.get("user"), "update", "ledger.settings", null, "Comptes des écritures automatiques", { before, after: accounts }, tx);
+      assertAccounts(Object.values(input.accounts), tx);
+      const before = ledgerSettings(tx);
+      const was = { accounts: before.accounts, vatByRate: !!vatSplit(before), vatAccounts: proposedVatAccounts(before, tx) };
+      const after = { ...was, ...input };
+      saveLedgerSettings({ accounts: input.accounts }, tx);
+      saveVatSplit({ on: after.vatByRate, accounts: after.vatAccounts }, before, tx);
+      audit(c.get("user"), "update", "ledger.settings", null, after.vatByRate === was.vatByRate ? "Comptes des écritures automatiques" : after.vatByRate ? "TVA séparée par taux" : "TVA sur un seul compte par type", { before: was, after }, tx);
     });
     forgetSync();
-    const { startedOn, lockedUntil } = ledgerSettings();
-    return c.json({ accounts, startedOn, lockedUntil });
+    return c.json(settingsView());
+  })
+  /** TVA by type and rate: in the accounts, declared, left. */
+  .get("/vat", requirePerm(LG.view), (c) => {
+    const [from, to] = range(c.req.query());
+    syncLedger();
+    return c.json({ from, to, ...vatReport(from, to) });
   })
   .route("/entries", entries)
   .post("/operations/:id", requirePerm(LG.edit), async (c) => {

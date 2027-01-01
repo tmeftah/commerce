@@ -117,13 +117,14 @@ describe("demo data", () => {
     expect(open).toBe(0);
     // the TVA of a month: the accounts and the declaration
     const month = today.slice(0, 7);
+    // on the first days of a month there may be nothing yet: zero on both sides
     const d = (await get(`/accounting/declarations/${month}`)).figures;
     const vat = (list: any[]) => list.reduce((n, x) => n + x.vat, 0);
-    const moved = raw().get<{ out: number; back: number }>("select sum(case when l.account = '43671' then l.credit - l.debit else 0 end) as out, sum(case when l.account in ('43666', '43662') then l.debit - l.credit else 0 end) as back from ledger_lines l join ledger_entries e on e.id = l.entry_id where e.journal in ('VT', 'AC') and e.date like ?", `${month}%`)!;
+    const moved = raw().get<{ out: number; back: number }>("select coalesce(sum(case when l.account = '43671' then l.credit - l.debit else 0 end), 0) as out, coalesce(sum(case when l.account in ('43666', '43662') then l.debit - l.credit else 0 end), 0) as back from ledger_lines l join ledger_entries e on e.id = l.entry_id where e.journal in ('VT', 'AC') and e.date like ?", `${month}%`)!;
     expect([moved.out, moved.back]).toEqual([vat(d.sales.invoiced) - vat(d.sales.credited), vat(d.purchases.invoiced) - vat(d.purchases.credited)]);
     const st = await get(`${L}/statements`);
     expect(st.gap).toBe(0);
-    expect(st.result).toBe(-of(/^[67]/));
+    expect(st.result + of(/^[67]/)).toBe(0);
     // every screen opens
     for (const url of ["/overview", "/bank", "/assets", "/closing/months", "/closing/opening", `/closing/years/${today.slice(0, 4)}`]) await get(L + url);
     // reading twice writes nothing

@@ -619,6 +619,10 @@ Rules, choice of the accounts, sources and what the expert-comptable has to conf
     new entry go to the first open day.
   - `source_key` says where an entry comes from (`sales:12`, `payment:7`, `declaration:2026-03`, `stock:2026`…). Null:
     typed by a user. `#` in it: history.
+- **TVA by rate** (option, off by default; `shared/src/ledger/vat.ts`, `saveVatSplit` in `ledger/settings.ts`): one account
+  per rate under the account of its type (436711 = collected, 19 %). `vatPeriods` keeps from when to when it applied, and a
+  document takes its account by its own date: validated months never change, and a late correction goes back where it came
+  from. A filed declaration empties each account of its month, TVA typed by hand included. Report: `/ledger/vat`.
 - **Guided operations** (`shared/src/ledger/operations.ts`): the screen and the API build the entry with the same function.
 - **It learns** (`ledger_rules`): the account of a supplier, the account of a kind of bank line. A guessed account is
   marked « À confirmer ».
@@ -805,7 +809,7 @@ default passwords, rights given by managers, login limits, hidden costs and back
 closing, reopening, the TEJ file, the Excel file and rights. `api/src/radar.test.ts` covers the dashboard, and that it shows nobody more than their rights.
 
 `api/src/ledger.test.ts` covers the books: automatic entries, corrections after validation, bank, assets, year end, rights.
-`shared/src/ledger/files.test.ts` covers the files read. `api/src/modules.test.ts` switches the books, then the
+`api/src/vat-rates.test.ts` covers the TVA accounts by rate. `shared/src/ledger/files.test.ts` covers the files read. `api/src/modules.test.ts` switches the books, then the
 taxes off on the same data: the rest keeps working, and nothing is lost when they come back. The demo test compares the books with the payments and the declarations.
 
 `api/src/handbook.test.ts` keeps the handbook true to the app (see [Handbook](#handbook-le-manuel-intégré)).

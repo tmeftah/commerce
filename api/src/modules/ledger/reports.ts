@@ -1,7 +1,7 @@
-import { chartLabel, computeStatements, shiftDate, type AccountBalance, type JournalCode, type Statements } from "@app/shared";
+import { chartLabel, computeStatements, shiftDate, VAT_KINDS, type AccountBalance, type JournalCode, type Statements, type VatKind } from "@app/shared";
 import { raw } from "../../db/raw";
 import { db, type Tx } from "../../db/client";
-import { ledgerSettings } from "./settings";
+import { ledgerSettings, vatKindOf, vatRateOfAccount, vatSplit } from "./settings";
 import { accountLabels } from "./accounts";
 
 /**
@@ -101,6 +101,32 @@ export function statements(to: string, tx: Tx = db): Statements & { previousYear
   const s = ledgerSettings(tx);
   const known = !!s.startedOn && before >= s.startedOn;
   return { ...computeStatements(at(to), known ? at(before) : null), previousYear: known ? before.slice(0, 4) : null };
+}
+
+export interface VatRow { account: string; label: string; rateBp: number | null; opening: number; added: number; declared: number; closing: number }
+/**
+ * TVA type by type and rate by rate. It is read from the accounts, so it always agrees with the balance: what was
+ * there, what invoices and expenses added, what the filed declarations took away, what is left. TVA collected is
+ * counted as what is owed, the others as what is recovered.
+ */
+export function vatReport(from: string, to: string, tx: Tx = db): { byRate: boolean; groups: { kind: VatKind; rows: VatRow[] }[] } {
+  const s = ledgerSettings(tx);
+  const declared = new Map(raw().all<{ account: string; n: number }>(
+    `select l.account, sum(l.debit - l.credit) as n from ledger_lines l join ledger_entries e on e.id = l.entry_id
+     where e.source_key like 'declaration:%' and e.journal <> 'AN' and e.date between ? and ? group by 1`, from, to).map((r) => [r.account, r.n]));
+  const trial = trialBalance(from, to, false, tx);
+  return {
+    byRate: !!vatSplit(s),
+    groups: VAT_KINDS.map((kind) => {
+      const sign = kind === "vatCollected" ? -1 : 1;
+      const rows = trial.filter((r) => vatKindOf(s, r.account) === kind).map((r): VatRow => {
+        const taken = declared.get(r.account) ?? 0;
+        const of = (n: number) => sign * n || 0;
+        return { account: r.account, label: r.label, rateBp: vatRateOfAccount(s, r.account), opening: of(r.opening), added: of(r.debit - r.credit - taken), declared: of(-taken), closing: of(r.closing) };
+      });
+      return { kind, rows: rows.sort((a, b) => (b.rateBp ?? -1) - (a.rateBp ?? -1)) };
+    }),
+  };
 }
 
 /** Balance of accounts starting with a prefix, at a day of its year. */

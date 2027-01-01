@@ -3,7 +3,7 @@ import { db, type Tx } from "../../db/client";
 import { raw } from "../../db/raw";
 import { conflict, notFound, validationError } from "../../lib/errors";
 import { ledgerAccounts } from "./schema";
-import { ledgerSettings, saveLedgerSettings } from "./settings";
+import { ledgerSettings, saveLedgerSettings, vatRateOfAccount, vatSplit } from "./settings";
 
 export const accountLabels = (tx: Tx = db) => new Map(tx.select({ code: ledgerAccounts.code, label: ledgerAccounts.label }).from(ledgerAccounts).all().map((a) => [a.code, a.label]));
 
@@ -29,7 +29,7 @@ export function deleteAccount(code: string, tx: Tx = db) {
   const a = accountOf(code, tx);
   if (!a.isCustom) throw conflict("Ce compte fait partie du plan comptable : il ne se supprime pas.");
   const s = ledgerSettings(tx);
-  if (Object.values(s.accounts).includes(code)) throw conflict("Ce compte sert aux écritures automatiques : choisissez-en un autre dans les paramètres d'abord.");
+  if (Object.values(s.accounts).includes(code) || (vatSplit(s) && vatRateOfAccount(s, code))) throw conflict("Ce compte sert aux écritures automatiques : choisissez-en un autre dans les paramètres d'abord.");
   if (raw().get("select 1 from ledger_lines where account = ? union select 1 from ledger_rules where account = ? union select 1 from ledger_assets where account = ? union select 1 from ledger_bank_lines where account = ? limit 1", code, code, code, code)) {
     throw conflict("Ce compte a déjà servi : il ne peut plus être supprimé.");
   }

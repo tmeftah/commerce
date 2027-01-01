@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { formatRate, guessAccount, periodEnd, periodLabel, shiftDate, type JournalCode, type PaymentMethod } from "@app/shared";
+import { formatRate, guessAccount, periodEnd, periodLabel, shiftDate, type JournalCode, type PaymentMethod, type VatKind } from "@app/shared";
 import { db, type Tx } from "../../db/client";
 import { raw } from "../../db/raw";
 import type { FiledSnapshot } from "../accounting/schema";
 import { DEDUCTED_ON } from "../purchases/service";
-import { bankAccount, ensureBankAccounts, ledgerSettings, type LedgerSettings } from "./settings";
+import { bankAccount, ensureBankAccounts, ensureVatAccounts, ledgerSettings, vatAccount, vatKindOf, vatRateOfAccount, type LedgerSettings } from "./settings";
 
 /**
  * Writes the entries of what the application already knows: invoices, credit notes, payments, cheques and
@@ -92,7 +92,7 @@ function salesDrafts(s: LedgerSettings, rules: Rules, from: string): Draft[] {
       if (p.net > largest) [largest, main] = [p.net, account];
     }
     set.add(main, -sign * left);
-    for (const g of JSON.parse(d.taxGroups) as { rateBp: number; amount: number }[]) set.add(A.vatCollected, -sign * g.amount, undefined, `TVA ${formatRate(g.rateBp)}`);
+    for (const g of JSON.parse(d.taxGroups) as { rateBp: number; amount: number }[]) set.add(vatAccount(s, "vatCollected", g.rateBp, d.date), -sign * g.amount, undefined, `TVA ${formatRate(g.rateBp)}`);
     set.add(A.fodecCollected, -sign * d.fodec).add(A.stampCollected, -sign * d.stamp);
     const what = d.type === "invoice" ? "Facture" : "Avoir";
     return {
@@ -133,8 +133,8 @@ function purchaseDrafts(s: LedgerSettings, rules: Rules, from: string): Draft[] 
       if (cost > largest) [largest, main] = [cost, account];
     }
     set.add(main, sign * left);
-    const vat = fixed * 2 > d.net + d.fodec ? A.vatAssets : A.vatDeductible;
-    for (const g of JSON.parse(d.taxGroups) as { rateBp: number; amount: number }[]) set.add(vat, sign * g.amount, undefined, `TVA ${formatRate(g.rateBp)}`);
+    const vat = fixed * 2 > d.net + d.fodec ? "vatAssets" : "vatDeductible";
+    for (const g of JSON.parse(d.taxGroups) as { rateBp: number; amount: number }[]) set.add(vatAccount(s, vat, g.rateBp, d.date), sign * g.amount, undefined, `TVA ${formatRate(g.rateBp)}`);
     set.add(A.stampPaid, sign * d.stamp);
     set.add(A.suppliers, -sign * d.total, { kind: "supplier", id: d.partyId });
     const what = d.type === "invoice" ? "Facture" : "Avoir";
@@ -212,24 +212,52 @@ export function declarationDebts(s: LedgerSettings, { declaration: d }: FiledSna
   ].filter((x) => x.amount);
 }
 
-function declarationDrafts(s: LedgerSettings, from: string): Draft[] {
+/** TVA typed here during a month, account by account: a declaration takes it from where it was put. */
+const typedVat = (s: LedgerSettings, kind: VatKind, period: string) => raw().all<{ account: string; amount: number }>(
+  `select l.account, sum(l.debit - l.credit) as amount from ledger_lines l join ledger_entries e on e.id = l.entry_id
+   where e.source_key is null and e.date between ? and ? and l.account like '4%' group by 1 having amount > 0 order by amount desc`, `${period}-01`, periodEnd(period)).filter((x) => vatKindOf(s, x.account) === kind);
+
+function declarationDrafts(s: LedgerSettings, from: string, purchases: Draft[]): Draft[] {
   const A = s.accounts;
   return raw().all<{ period: string; snapshot: string; inputs: string }>("select period, snapshot, inputs from tax_declarations where status = 'filed' and period >= ?", from.slice(0, 7)).flatMap((row): Draft[] => {
     const { figures: f, declaration: d } = JSON.parse(row.snapshot) as FiledSnapshot;
     const i = JSON.parse(row.inputs) as Record<string, any>;
-    const vat = (list: { vat: number }[]) => list.reduce((n, x) => n + x.vat, 0);
     const typed = (...keys: string[]) => keys.reduce((n, k) => n + (i[k]?.vat ?? 0), 0);
     const due = Object.fromEntries(d.sections.map((x) => [x.key, x.due]));
-    const set = new LineSet()
-      .add(A.vatCollected, vat(f.sales.invoiced) - vat(f.sales.credited))
-      .add(A.vatDeductible, -(vat(f.purchases.invoiced) - vat(f.purchases.credited) + typed("otherLocal", "otherImport")))
-      .add(A.vatAssets, -typed("realEstate", "equipmentLocal", "equipmentImport"))
+    const set = new LineSet();
+    const day = `${row.period}-01`;
+    const take = (kind: VatKind, rateBp: number, amount: number) => {
+      const account = vatAccount(s, kind, rateBp, day);
+      set.add(account, amount, undefined, account === A[kind] ? undefined : `TVA ${formatRate(rateBp)}`);
+    };
+    for (const g of f.sales.invoiced) take("vatCollected", g.rateBp, g.vat);
+    for (const g of f.sales.credited) take("vatCollected", g.rateBp, -g.vat);
+    for (const g of f.purchases.invoiced) take("vatDeductible", g.rateBp, -g.vat);
+    for (const g of f.purchases.credited) take("vatDeductible", g.rateBp, g.vat);
+    // the declaration has the invoices of an immobilisation with the other purchases, the books on their own account
+    for (const p of purchases) if (p.date.startsWith(row.period)) for (const l of p.lines) {
+      if (vatKindOf(s, l.account) !== "vatAssets") continue;
+      const rate = vatRateOfAccount(s, l.account);
+      set.add(l.account, l.credit - l.debit, undefined, rate ? `TVA ${formatRate(rate)}` : undefined);
+      take("vatDeductible", rate ?? 0, l.debit - l.credit);
+    }
+    const takeTyped = (kind: VatKind, amount: number) => {
+      for (const x of typedVat(s, kind, row.period)) {
+        const n = Math.min(x.amount, amount);
+        const rate = vatRateOfAccount(s, x.account);
+        set.add(x.account, -n, undefined, rate ? `TVA ${formatRate(rate)}` : undefined);
+        amount -= n;
+      }
+      set.add(A[kind], -amount);
+    };
+    takeTyped("vatDeductible", typed("otherLocal", "otherImport"));
+    takeTyped("vatAssets", typed("realEstate", "equipmentLocal", "equipmentImport"));
+    set
       .add(A.vatCredit, d.vat.credit - d.vat.opening)
       .add(A.vatAdjust, (i.vatRepayOther ?? 0) - (i.vatDeductionOther ?? 0) - (i.vatWithheld ?? 0))
       .add(A.vatDue, -d.vat.due)
       .add(A.tclExpense, due.tcl ?? 0).add(A.tfpExpense, due.tfp ?? 0).add(A.foprolosExpense, due.foprolos ?? 0).add(A.otherTaxes, (due.other ?? 0) + d.minimumTopUp);
     set.add(A.taxesDue, -((due.tcl ?? 0) + (due.tfp ?? 0) + (due.foprolos ?? 0) + (due.other ?? 0) + d.minimumTopUp));
-    // invoices of an immobilisation carry their TVA on its own account, the declaration has them with the other purchases
     const lines = set.lines;
     if (!lines.length) return [];
     return [{
@@ -279,10 +307,12 @@ export function syncLedger(tx: Tx = db): void {
   if (!ledgerSettings(tx).startedOn) return;
   if (seen === fingerprint()) return;
   tx.transaction((t) => {
-    const s = ensureBankAccounts(t);
+    ensureBankAccounts(t);
+    const s = ensureVatAccounts(t);
     const from = s.startedOn!;
     const rules = loadRules();
-    const drafts = [...salesDrafts(s, rules, from), ...purchaseDrafts(s, rules, from), ...paymentDrafts(s, from), ...declarationDrafts(s, from)].filter((d) => d.lines.length);
+    const purchases = purchaseDrafts(s, rules, from);
+    const drafts = [...salesDrafts(s, rules, from), ...purchases, ...paymentDrafts(s, from), ...declarationDrafts(s, from, purchases)].filter((d) => d.lines.length);
     // `#` marks the entries that a later change of the document has reversed: they are history
     const stored = new Map(raw().all<Stored>("select id, source_key as key, number, hash, facts, review from ledger_entries where source_key is not null and source_key not like '%#%' and hash is not null").map((e) => [e.key, e]));
     const firstOpen = s.lockedUntil ? shiftDate(s.lockedUntil, 1) : from;

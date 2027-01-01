@@ -1,5 +1,6 @@
-import { formatAmount, roundHalfUp, BP } from "../money";
+import { formatAmount, formatRate, roundHalfUp, BP } from "../money";
 import { ASSET_KINDS, EXPENSES, type JournalCode, type LedgerRole } from "./chart";
+import { splitRates, vatAccountOf, vatRateOf, type VatKind, type VatSplit } from "./vat";
 
 /**
  * Guided operations: what happened, in everyday words, becomes a balanced entry. The screen shows the entry
@@ -16,6 +17,8 @@ export interface OperationInput {
   to?: string | null;
   amount?: number | null;
   vat?: number | null;
+  /** Rate of that TVA. Not given: worked out from the amounts. 0: several rates. */
+  vatBp?: number | null;
   [key: string]: string | number | boolean | null | undefined;
 }
 export interface OperationField {
@@ -78,7 +81,7 @@ export type BuiltOperation =
   | { error: { field: string; message: string }; entry?: undefined }
   | { error?: undefined; entry: { journal: JournalCode; label: string; lines: BuiltLine[] }; /** The same thing in a sentence. */ says: string };
 
-export function buildOperation(id: OperationId, x: OperationInput, A: Record<LedgerRole, string>): BuiltOperation {
+export function buildOperation(id: OperationId, x: OperationInput, A: Record<LedgerRole, string>, split?: VatSplit | null): BuiltOperation {
   const def = operationDef(id)!;
   for (const f of def.fields) {
     if (f.optional) continue;
@@ -91,6 +94,11 @@ export function buildOperation(id: OperationId, x: OperationInput, A: Record<Led
     if (amount) lines.push({ account, partyKind: null, partyId: null, label, debit: Math.max(0, amount), credit: Math.max(0, -amount) });
   };
   const amount = n("amount");
+  const addVat = (kind: VatKind, vat: number) => {
+    const rate = split ? x.vatBp ?? vatRateOf(amount - vat, vat, splitRates(split)) : null;
+    const account = vatAccountOf(A, split, kind, rate, x.date);
+    add(account, vat, account === A[kind] ? null : `TVA ${formatRate(rate)}`);
+  };
   const t = x.treasury ?? "";
   const extra = typeof x.label === "string" && x.label.trim() ? x.label.trim() : "";
   const journal: JournalCode = t === A.cash ? "CA" : t.startsWith("53") ? "BQ" : "OD";
@@ -104,7 +112,7 @@ export function buildOperation(id: OperationId, x: OperationInput, A: Record<Led
       const vat = n("vat");
       if (vat >= amount) return { error: { field: "vat", message: "La TVA est plus grande que le montant payé." } };
       add(e.account, amount - vat);
-      add(A.vatDeductible, vat);
+      addVat("vatDeductible", vat);
       add(t, -amount);
       return done(extra ? `${e.label} · ${extra}` : e.label, `${dt(amount - vat)} de charge${vat ? `, ${dt(vat)} de TVA à récupérer` : ""}. L'argent sort.`);
     }
@@ -155,7 +163,7 @@ export function buildOperation(id: OperationId, x: OperationInput, A: Record<Led
       const vat = n("vat");
       if (vat >= amount) return { error: { field: "vat", message: "La TVA est plus grande que le montant payé." } };
       add(k.account, amount - vat);
-      add(A.vatAssets, vat);
+      addVat("vatAssets", vat);
       add(t, -amount);
       return done(`Achat : ${extra}`, `Un bien de ${dt(amount - vat)}. Sa charge se répartit sur ${k.rateBp ? `${Math.round(BP / k.rateBp)} ans` : "aucune année : un terrain ne s'amortit pas"}.`);
     }

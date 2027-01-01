@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { buildOperation, cnssOf, EXPENSES, formatAmount, formatRate, LOW_VALUE_ASSET, OPERATIONS, operationDef, roundHalfUp, type OperationField, type OperationId, type OperationInput } from "@app/shared";
+import { buildOperation, cnssOf, EXPENSES, formatAmount, formatRate, LOW_VALUE_ASSET, OPERATIONS, operationDef, roundHalfUp, splitRates, vatRateOf, type OperationField, type OperationId, type OperationInput } from "@app/shared";
 import { api } from "@/lib/api";
 import { useForm, useSave } from "@/lib/form";
 import { todayISO } from "@/lib/utils";
@@ -9,6 +9,7 @@ import { DateInput } from "@/components/ui/date-input";
 import { Dialog } from "@/components/ui/dialog";
 import { AmountInput, Field, Input } from "@/components/ui/input";
 import { LEDGER, REFRESH, type Entry, type LedgerSettings } from "./api";
+import { Select } from "@/components/ui/select";
 import { EntryLines, TreasurySelect } from "./ui";
 
 const VAT_BP = 1900;
@@ -21,7 +22,8 @@ export function OperationDialog({ id, initial, settings, onClose }: { id: Operat
   const v = f.values;
   /** Typed by hand: no longer worked out. */
   const [own, setOwn] = useState<Set<string>>(() => new Set(Object.keys(initial ?? {})));
-  const built = useMemo(() => buildOperation(id, v, settings.accounts), [id, v, settings]);
+  const split = useMemo(() => (settings.vatFrom ? { from: settings.vatFrom, accounts: settings.vatAccounts } : null), [settings]);
+  const built = useMemo(() => buildOperation(id, v, settings.accounts, split), [id, v, settings, split]);
   const save = useSave(() => api.post<Entry>(`${LEDGER}/operations/${id}`, v), { form: f, invalidate: REFRESH, success: (e) => `Écriture enregistrée : ${e.label}`, onSuccess: onClose });
 
   const set = (key: string, value: string | number | null) => {
@@ -52,6 +54,9 @@ export function OperationDialog({ id, initial, settings, onClose }: { id: Operat
     if (x.type !== "vat" || !amount || !usual || v.vat) return x.hint;
     return <>{x.hint} <button type="button" className="font-medium text-fg underline underline-offset-2" onClick={() => set("vat", vatWithin(amount, usual))}>Compter {formatRate(usual)} : {formatAmount(vatWithin(amount, usual))}</button></>;
   };
+  const vat = Number(v.vat ?? 0);
+  const rates = split && vat > 0 ? splitRates(split) : null;
+  const found = rates && vatRateOf(amount - vat, vat, rates);
   const small = id === "asset" && amount > 0 && amount - Number(v.vat ?? 0) < LOW_VALUE_ASSET;
 
   return (
@@ -63,6 +68,14 @@ export function OperationDialog({ id, initial, settings, onClose }: { id: Operat
         {def.fields.map((x, i) => (
           <Field key={x.key} label={x.label} hint={hint(x)} error={f.errors[x.key]} required={!x.optional} className={x.type === "kind" ? "col-span-2" : undefined}>{control(x, i)}</Field>
         ))}
+        {rates && (
+          <Field label="Taux de la TVA" hint={v.vatBp != null ? undefined : found ? "Trouvé d'après les montants." : "Aucun taux ne correspond aux montants."}>
+            <Select value={String(v.vatBp ?? found ?? 0)} onChange={(e) => f.set("vatBp", Number(e.target.value))}>
+              {rates.map((r) => <option key={r} value={r}>{formatRate(r)}</option>)}
+              <option value={0}>Plusieurs taux, ou autre</option>
+            </Select>
+          </Field>
+        )}
         <Field label="Date" error={f.errors.date} required><DateInput value={v.date} onValue={(d) => f.set("date", d)} /></Field>
         <Field label="N° de pièce" hint="Facture, bordereau, fiche de paie…"><Input value={v.piece ?? ""} onChange={(e) => f.set("piece", e.target.value)} /></Field>
       </div>

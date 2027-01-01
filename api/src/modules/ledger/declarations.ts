@@ -1,11 +1,11 @@
 import { and, eq, inArray } from "drizzle-orm";
-import { periodEnd, periodLabel, shiftPeriod, type DeclarationInBooks, type TypedInBooks } from "@app/shared";
+import { periodEnd, periodLabel, shiftPeriod, type DeclarationInBooks, type TypedInBooks, type VatKind } from "@app/shared";
 import { db, type Tx } from "../../db/client";
 import { raw } from "../../db/raw";
 import { conflict } from "../../lib/errors";
 import { taxDeclarations } from "../accounting/schema";
 import type { AuthUser } from "../types";
-import { assertOpenEntryDate, ledgerSettings } from "./settings";
+import { assertOpenEntryDate, ledgerSettings, vatKindOf } from "./settings";
 import { declarationDebts, insertEntry, LineSet } from "./sync";
 
 /**
@@ -73,9 +73,15 @@ export function typedInBooks(tx: Tx, period: string): TypedInBooks | null {
   const [from, to] = [`${period}-01`, periodEnd(period)];
   if (!s.startedOn || from < s.startedOn) return null;
   const A = s.accounts;
-  const net = (test: string, account: string, having = account) => Math.max(0, raw().get<{ n: number }>(
-    `select coalesce(sum(l.debit - l.credit), 0) as n from ledger_lines l join ledger_entries e on e.id = l.entry_id
-     where e.source_key is null and e.date between ? and ? and l.account ${test} ? and exists (select 1 from ledger_lines x where x.entry_id = e.id and x.account = ?)`, from, to, account, having)!.n);
+  const codes = raw().all<{ code: string }>("select code from ledger_accounts where code like '4%'").map((a) => a.code);
+  // one account, or one per rate
+  const vatOf = (kind: VatKind) => JSON.stringify(codes.filter((c) => vatKindOf(s, c) === kind));
+  const sum = (test: string, args: string[]) => Math.max(0, raw().get<{ n: number }>(
+    `select coalesce(sum(l.debit - l.credit), 0) as n from ledger_lines l join ledger_entries e on e.id = l.entry_id where e.source_key is null and e.date between ? and ? and ${test}`, from, to, ...args)!.n);
+  const taxed = (prefix: string, kind: VatKind) => ({
+    base: sum("l.account like ? and exists (select 1 from ledger_lines x where x.entry_id = e.id and x.account in (select value from json_each(?)))", [prefix, vatOf(kind)]),
+    vat: sum("l.account in (select value from json_each(?))", [vatOf(kind)]),
+  });
   const css = raw().get<{ n: number }>(
     `select coalesce(sum(json_extract(e.inputs, '$.css')), 0) as n from ledger_entries e where e.source_key is null and e.operation = 'salaries' and e.date between ? and ?`, from, to)!.n;
   const withheld = raw().get<{ n: number }>(
@@ -83,9 +89,9 @@ export function typedInBooks(tx: Tx, period: string): TypedInBooks | null {
      where e.source_key is null and e.date between ? and ? and l.account = ? and exists (select 1 from ledger_lines x where x.entry_id = e.id and x.account = ?)`, from, to, A.withheldByUs, A.salaries)!.n;
   const held = Math.max(0, withheld);
   return {
-    expenses: { base: net("like", "6%", A.vatDeductible), vat: net("=", A.vatDeductible) },
-    assets: { base: net("like", "2%", A.vatAssets), vat: net("=", A.vatAssets) },
-    salaries: { gross: net("=", A.salaries), tax: Math.max(0, held - css), css: Math.min(css, held) },
+    expenses: taxed("6%", "vatDeductible"),
+    assets: taxed("2%", "vatAssets"),
+    salaries: { gross: sum("l.account = ?", [A.salaries]), tax: Math.max(0, held - css), css: Math.min(css, held) },
     url: `/ledger/entries?origin=typed&from=${from}&to=${to}`,
   };
 }

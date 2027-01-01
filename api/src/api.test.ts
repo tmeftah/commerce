@@ -762,7 +762,7 @@ describe("purchases", () => {
     const draft = await convert(order.data.id, "receipt");
     await admin.put(`/purchases/documents/${draft.id}`, { ...draft, lines: draft.lines.map((l: any) => ({ ...l, quantity: 4_000 })) });
     const rec = await validate(draft.id);
-    expect(rec.number).toMatch(/^BR26-/);
+    expect(rec.number).toMatch(new RegExp(`^BR${String(new Date().getFullYear()).slice(2)}-`));
     expect(rec.pricesUpdated).toBe(1);
     const after = await level("MART-500");
     expect(after.onHand).toBe(before.onHand + 4_000);
