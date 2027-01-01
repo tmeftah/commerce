@@ -21,3 +21,4 @@ export * from "./ledger/cashflow";
 export * from "./ledger/taxresult";
 export * from "./ledger/files";
 export * from "./ledger/vat";
+export * from "./ask";

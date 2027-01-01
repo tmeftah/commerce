@@ -176,6 +176,13 @@
       "when": 1798803372078,
       "tag": "0024_ledger_asset_lines",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "6",
+      "when": 1798828958855,
+      "tag": "0025_second_cerveau",
+      "breakpoints": true
     }
   ]
 }
