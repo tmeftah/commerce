@@ -42,12 +42,14 @@ interface Def { key: string; label: string; kind?: "title" | "total"; test?: Tes
 
 const CUSTOMERS = on("411", "413", "416", "417", "418");
 const SUPPLIERS = on("401", "403", "404", "405", "408");
-const TREASURY = on("53", "54", "55", "58");
+// 56, 57 and 76 are not in the standard: an account opened there is still counted
+const TREASURY = on("53", "54", "55", "56", "57", "58");
 const ASSETS: Def[] = [
   { key: "nca", label: "Actifs non courants", kind: "title" },
   { key: "intangible", label: "Immobilisations incorporelles", test: on("21", "231", "237"), less: on("281", "291") },
   { key: "tangible", label: "Immobilisations corporelles", test: but(on("22", "23", "24"), on("231", "237")), less: but(on("28", "29"), on("281", "291", "295", "296")) },
   { key: "financial", label: "Immobilisations financières", test: on("25", "26"), less: on("295", "296") },
+  { key: "totalFixed", label: "Total des actifs immobilisés", kind: "total", sum: ["intangible", "tangible", "financial"] },
   { key: "otherNca", label: "Autres actifs non courants", test: on("27", "20") },
   { key: "totalNca", label: "Total des actifs non courants", kind: "total", sum: ["intangible", "tangible", "financial", "otherNca"] },
   { key: "ca", label: "Actifs courants", kind: "title" },
@@ -78,13 +80,14 @@ const LIABILITIES: Def[] = [
   { key: "otherCl", label: "Autres passifs courants", test: credit(but(on("4"), (r) => SUPPLIERS(r) || r.account.startsWith("49"))) },
   { key: "overdraft", label: "Concours bancaires et autres passifs financiers", test: (r) => on("50")(r) || credit(TREASURY)(r) },
   { key: "totalCl", label: "Total des passifs courants", kind: "total", sum: ["suppliers", "otherCl", "overdraft"] },
+  { key: "totalDebts", label: "Total des passifs", kind: "total", sum: ["totalNcl", "totalCl"] },
   { key: "total", label: "Total des capitaux propres et des passifs", kind: "total", sum: ["totalEquity", "totalNcl", "totalCl"] },
 ];
 // amounts of the income statement: income above zero, charges below
 const INCOME: Def[] = [
   { key: "operating", label: "Produits d'exploitation", kind: "title" },
   { key: "revenue", label: "Revenus", test: on("70") },
-  { key: "otherIncome", label: "Autres produits d'exploitation", test: but(on("73", "74", "78", "79"), on("736", "786")) },
+  { key: "otherIncome", label: "Autres produits d'exploitation", test: but(on("73", "74", "76", "78", "79"), on("736", "786")) },
   { key: "capitalised", label: "Production immobilisée", test: on("72") },
   { key: "totalIncome", label: "Total des produits d'exploitation", kind: "total", sum: ["revenue", "otherIncome", "capitalised"] },
   { key: "costs", label: "Charges d'exploitation", kind: "title" },
@@ -184,13 +187,13 @@ export function writtenOffBefore(cost: number, rateBp: number, startDate: string
 
 /**
  * A first idea of the tax of a trading company: 20 % of the profit, never less than 0.2 % of the turnover TTC
- * (500 DT), plus the contribution sociale de solidarité (1 %, 200 DT at least). The taxable profit differs from
+ * (500 DT), plus the contribution sociale de solidarité (1 %, 400 DT at least for a company taxed at 20 %). The taxable profit differs from
  * the accounting one (fines, gifts, private car…): the expert-comptable has the last word.
  */
 export function estimateIncomeTax(profit: number, turnover: number): { estimate: number; minimum: boolean; solidarity: number } {
   const base = Math.max(0, profit);
   const least = Math.max(500_000, roundHalfUp(turnover * 0.002));
   const tax = roundHalfUp(base * 0.2);
-  const solidarity = Math.max(200_000, roundHalfUp(base * 0.01));
+  const solidarity = Math.max(400_000, roundHalfUp(base * 0.01));
   return { estimate: Math.max(tax, least) + solidarity, minimum: tax < least, solidarity };
 }

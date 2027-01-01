@@ -4,9 +4,9 @@ import { raw } from "../../db/raw";
 import { frDate, localToday } from "../../lib/http";
 import type { AuthUser } from "../types";
 import { runHook } from "../hooks";
-import { assetsToCreate, listAssets } from "./assets";
+import { assetsToCreate, assetsWithoutPurchase, listAssets } from "./assets";
 import { bankAccounts } from "./bank";
-import { monthStates } from "./closing";
+import { monthStates, openingChanged } from "./closing";
 import { unpaidDeclarations } from "./declarations";
 import { trialBalance } from "./reports";
 import { closedYears, ledgerSettings } from "./settings";
@@ -66,6 +66,7 @@ export function overview(user: AuthUser, tx: Tx = db) {
   if (!raw().get("select 1 from ledger_entries where source_key = 'opening'")) {
     todo.push({ id: "opening", level: "do", title: "Reprendre les soldes de départ", detail: `Banque, stock, capital, dettes au ${frDate(s.startedOn)} : importez la balance de votre ancien logiciel ou saisissez-les. Sans eux, le bilan est incomplet. Une société neuve n'a rien à reprendre.`, url: "/ledger/closing?tab=opening" });
   }
+  else if (openingChanged(tx)) todo.push({ id: "opening-changed", level: "do", title: "Un document d'avant le départ a changé", detail: `Les soldes au ${frDate(s.startedOn)} ne disent plus la même chose que vos clients et fournisseurs. Ouvrez-les, reprenez les montants proposés et enregistrez.`, url: "/ledger/closing?tab=opening" });
   const cash = negativeCash(A.cash, `${current}-01-01`, today, rows.find((r) => r.account === A.cash)?.opening ?? 0);
   if (cash) todo.push({ id: "cash", level: "act", title: `Caisse négative le ${frDate(cash.date)}`, detail: `La caisse ne peut pas contenir ${formatAmount(cash.balance)} DT. Il manque un encaissement en espèces, un retrait de la banque ou un apport.`, url: `/ledger/accounts/${A.cash}` });
 
@@ -86,6 +87,7 @@ export function overview(user: AuthUser, tx: Tx = db) {
   if (suspense) todo.push({ id: "suspense", level: "do", title: `Compte d'attente : ${formatAmount(suspense)} DT à classer`, detail: "Ce compte doit être vide avant la clôture.", url: `/ledger/accounts/${A.suspense}` });
   const assets = assetsToCreate();
   if (assets.length) todo.push({ id: "assets", level: "do", title: many(assets.length, "immobilisation à inscrire", "immobilisations à inscrire"), detail: "Un achat durable s'amortit : confirmez sa durée, le calcul se fait ensuite chaque année.", url: "/ledger/assets" });
+  for (const a of assetsWithoutPurchase()) todo.push({ id: `asset-${a.id}`, level: "act", title: `${a.label} : son achat a été annulé`, detail: "Le bien continue de s'amortir. Supprimez-le, ou cédez-le si des amortissements sont déjà enregistrés.", url: "/ledger/assets" });
   // the month before, once it is over; the current one from its last days would be too early to blame
   const last = shiftPeriod(thisMonth, -1);
   if (last >= s.startedOn.slice(0, 7) && (!s.lockedUntil || s.lockedUntil < periodEnd(last))) {

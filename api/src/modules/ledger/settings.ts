@@ -20,8 +20,10 @@ export interface LedgerSettings {
   /** When the TVA has one account per rate. `to` null: still the case. Validated months keep what they had. */
   vatPeriods: { from: string; to: string | null }[];
   vatAccounts: VatAccounts;
+  /** Accounts replaced after entries on them were validated, oldest first. */
+  moves: { from: string; to: string }[];
 }
-const DEFAULTS: LedgerSettings = { startedOn: null, lockedUntil: null, accounts: DEFAULT_LEDGER_ACCOUNTS, banks: {}, vatPeriods: [], vatAccounts: { vatCollected: {}, vatDeductible: {}, vatAssets: {} } };
+const DEFAULTS: LedgerSettings = { startedOn: null, lockedUntil: null, accounts: DEFAULT_LEDGER_ACCOUNTS, banks: {}, vatPeriods: [], vatAccounts: { vatCollected: {}, vatDeductible: {}, vatAssets: {} }, moves: [] };
 
 export function ledgerSettings(tx: Tx = db): LedgerSettings {
   const s = getSetting<LedgerSettings>("ledger", DEFAULTS, tx);
@@ -56,6 +58,9 @@ export function seedChart(tx: Tx = db) {
   tx.insert(ledgerAccounts).values(LEDGER_CHART.map(([code, label]) => ({ code, label }))).onConflictDoNothing().run();
 }
 
+/** The account that took over from this one, or itself. */
+export const currentAccount = (s: LedgerSettings, code: string) => s.moves.reduce((c, m) => (m.from === c ? m.to : c), code);
+
 const key = (name: string) => normalizeSearch(name).trim();
 
 /** A bank of the settings that has no account yet gets one: 53211, 53212… */
@@ -81,7 +86,7 @@ export const bankAccount = (s: LedgerSettings, name: string | null | undefined) 
 
 /* ───────────────────────────── TVA by rate ───────────────────────────── */
 
-const firstOpenDay = (s: LedgerSettings) => (s.lockedUntil ? shiftDate(s.lockedUntil, 1) : "2000-01-01");
+export const firstOpenDay = (s: LedgerSettings) => (s.lockedUntil ? shiftDate(s.lockedUntil, 1) : "2000-01-01");
 
 /** The split in force for what is entered now. */
 export function vatSplit(s: LedgerSettings): VatSplit | null {
@@ -127,17 +132,25 @@ export function ensureVatAccounts(tx: Tx): LedgerSettings {
   return ledgerSettings(tx);
 }
 
+/** Validated months keep what they had; every open one follows the choice of today, a month opened again included. */
+function periodsOf(s: LedgerSettings, on: boolean): LedgerSettings["vatPeriods"] {
+  const first = firstOpenDay(s);
+  const kept = s.vatPeriods.filter((p) => p.from < first).map((p) => ({ from: p.from, to: p.to && p.to < first ? p.to : s.lockedUntil }));
+  const last = kept.at(-1);
+  // the same stretch goes on
+  if (on && last && last.to === s.lockedUntil) return [...kept.slice(0, -1), { from: last.from, to: null }];
+  return on ? [...kept, { from: first, to: null }] : kept;
+}
+
 /**
  * Turns the split on or off and changes its numbers, for the months still open. The entries of documents follow by
  * themselves; those typed here are moved when their rate is known or can be told from their amounts.
  */
-export function saveVatSplit(input: { on: boolean; accounts: VatAccounts }, before: LedgerSettings, tx: Tx = db) {
+export function saveVatSplit(input: { on: boolean; accounts: VatAccounts }, before: LedgerSettings, tx: Tx = db, reopened = false) {
   let s = ledgerSettings(tx);
   const first = firstOpenDay(s);
   const was = !!vatSplit(before);
-  const vatPeriods = input.on === was ? s.vatPeriods
-    : input.on ? [...s.vatPeriods, { from: first, to: null }]
-    : s.vatPeriods.flatMap((p) => (p.to ? [p] : p.from >= first ? [] : [{ from: p.from, to: s.lockedUntil }]));
+  const vatPeriods = periodsOf(s, input.on);
   const old = proposedVatAccounts(before, tx);
   const seen = new Map<string, string>();
   const roles = new Set(Object.values(s.accounts));
@@ -155,7 +168,7 @@ export function saveVatSplit(input: { on: boolean; accounts: VatAccounts }, befo
   s = ensureVatAccounts(tx);
 
   const split = vatSplit(s);
-  if (!was && !split) return;
+  if (!was && !split && !reopened) return;
   const rates = split ? splitRates(split) : [];
   const lines = raw().all<{ id: number; entryId: number; account: string; label: string | null; amount: number; date: string; net: number }>(
     `select l.id, l.entry_id as entryId, l.account, l.label, abs(l.debit - l.credit) as amount, e.date,
@@ -166,8 +179,8 @@ export function saveVatSplit(input: { on: boolean; accounts: VatAccounts }, befo
   for (const l of lines) {
     const kind = vatKindOf(before, l.account);
     if (!kind) continue;
-    const known = was ? vatRateOfAccount(before, l.account) : null;
-    const rate = known ?? (split && !was && l.account === before.accounts[kind] && taxes.get(l.entryId) === 1 ? vatRateOf(l.net, l.amount, rates) : null);
+    const known = was || reopened ? vatRateOfAccount(before, l.account) : null;
+    const rate = known ?? (split && (!was || reopened) && l.account === before.accounts[kind] && taxes.get(l.entryId) === 1 ? vatRateOf(l.net, l.amount, rates) : null);
     if (!rate) continue;
     const account = vatAccount(s, kind, rate, l.date);
     if (account === l.account) continue;

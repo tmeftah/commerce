@@ -10,7 +10,7 @@ import { accountLabels } from "./accounts";
 import { createEntry, setRule } from "./entries";
 import { balanceOf } from "./reports";
 import { ledgerBankLines, ledgerEntries } from "./schema";
-import { assertAccounts, bankAccount, ensureVatAccounts, ledgerSettings, vatAccount } from "./settings";
+import { assertAccounts, bankAccount, ensureVatAccounts, firstOpenDay, ledgerSettings, vatAccount } from "./settings";
 import { forgetSync, syncLedger } from "./sync";
 
 /**
@@ -34,7 +34,7 @@ const openLines = (account: string) => raw().all<BankLine>(`select b.id, b.accou
 const openEntries = (account: string) => raw().all<OpenEntry>(
   `select e.id, e.date, e.label, e.piece, sum(l.debit - l.credit) as amount, e.source_key as key, p.instrument_number as instrument, coalesce(c.name, s.name) as name, p.deposit_id as depositId, d.number as deposit
    from ledger_entries e join ledger_lines l on l.entry_id = e.id
-     left join payments p on (e.source_key = 'payment:' || p.id or e.source_key = 'paid:' || p.id)
+     left join payments p on (e.source_key = 'payment:' || p.id or e.source_key = 'paid:' || p.id or e.source_key = 'rejected:' || p.id)
      left join customers c on c.id = p.customer_id left join suppliers s on s.id = p.supplier_id left join payment_deposits d on d.id = p.deposit_id
    where l.account = ? and e.bank_line_id is null and e.journal <> 'AN' group by e.id having amount <> 0 order by e.date, e.id`, account);
 
@@ -94,7 +94,7 @@ export function bankView(account: string, tx: Tx = db) {
     let proposal: Proposal | null = entryProposal(line, open) ?? instrumentProposal(line, waiting, s);
     if (!proposal) {
       const learned = rules.get(bankRuleKey(line.label));
-      const guess = guessBankLine(line.label, line.amount);
+      const guess = guessBankLine(line.label, line.amount, line.date);
       const to = learned ?? guess?.account;
       if (to && labels.has(to)) proposal = { kind: "account", account: to, accountLabel: labels.get(to)!, vatBp: guess?.vatBp && (!learned || learned === guess.account) ? guess.vatBp : 0, text: learned ? "Comme la dernière fois" : guess!.why, learned: !!learned };
     }
@@ -102,7 +102,7 @@ export function bankView(account: string, tx: Tx = db) {
   });
   const last = raw().get<{ d: string | null; first: string | null; n: number }>("select max(date) as d, min(date) as first, count(*) as n from ledger_bank_lines where account = ?", account)!;
   const until = last.d ?? new Date().toLocaleDateString("sv-SE");
-  const book = balanceOf(account, until, tx);
+  const book = balanceOf(account, until, tx, true);
   // before the first statement imported, nothing could be matched: those entries are not "missing"
   const unseen = open.filter((e) => last.first && e.date >= last.first && e.date <= until);
   return {
@@ -202,7 +202,11 @@ export function settleInstruments(lineId: number, ids: number[], user: AuthUser,
 /** Makes the entry of a line the books did not know: bank charges, a bill paid by direct debit… */
 export function bookLine(lineId: number, input: { account: string; vatBp: number; label: string | null; remember: boolean }, user: AuthUser, tx: Tx = db): number {
   const line = lineRow(lineId, tx);
+  if (!openLines(line.account).some((l) => l.id === lineId)) throw conflict("Cette ligne du relevé est déjà traitée : défaites-la d'abord.");
   const s = ensureVatAccounts(tx);
+  // the month is validated: the bank keeps its date, the books take the first open day
+  const date = line.date < firstOpenDay(s) ? firstOpenDay(s) : line.date;
+  const late = date === line.date ? "" : ` (du ${frDate(line.date)}, enregistré après validation)`;
   const A = s.accounts;
   if (input.account === A.customers || input.account === A.suppliers) throw conflict("Un règlement de client ou de fournisseur se saisit dans « Règlements » : son écriture se fait toute seule, puis se rapproche ici.");
   if (input.account === line.account) throw validationError({ account: "C'est le compte de cette banque : choisissez l'autre compte." });
@@ -211,9 +215,9 @@ export function bookLine(lineId: number, input: { account: string; vatBp: number
   const out = line.amount < 0;
   const side = (account: string, n: number, debit: boolean, label: string | null = null) => ({ account, partyKind: null, partyId: null, label, debit: debit ? n : 0, credit: debit ? 0 : n });
   const kind = out ? "vatDeductible" : "vatCollected";
-  const vat = vatAccount(s, kind, input.vatBp, line.date);
+  const vat = vatAccount(s, kind, input.vatBp, date);
   const id = createEntry({
-    journal: "BQ", date: line.date, label: input.label ?? line.label, piece: null,
+    journal: "BQ", date, label: `${input.label ?? line.label}${late}`, piece: null,
     lines: [side(input.account, net, out), side(vat, amount - net, out, vat === A[kind] ? null : `TVA ${formatRate(input.vatBp)}`), side(line.account, amount, !out)],
   }, user, tx, { bankLineId: lineId });
   if (input.remember) setRule("bank", bankRuleKey(line.label), input.account, tx);

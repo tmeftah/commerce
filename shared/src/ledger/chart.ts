@@ -130,7 +130,7 @@ const CHART = `
 607 Achats de marchandises
 609 Rabais, remises et ristournes obtenus
 611 Sous-traitance générale
-612 Redevances de crédit-bail
+612 Redevances pour utilisation d'immobilisations concédées
 613 Locations
 614 Charges locatives
 615 Entretien et réparations
@@ -264,7 +264,9 @@ export const EXPENSES = [
   { id: "small", label: "Petit matériel, produits d'entretien", account: "6068", vatBp: 1900, match: /outillage|petit materiel|produits? d.entretien/ },
   { id: "repair", label: "Entretien et réparation", account: "615", vatBp: 1900, match: /entretien|reparation|maintenance|vidange|\bpneus?\b|nettoyage/ },
   { id: "insurance", label: "Assurance", account: "616", vatBp: 0, match: /assurance|\bstar\b|\bcomar\b|\bgat\b|\bmaghrebia\b|\bcarte assur/ },
-  { id: "fees", label: "Honoraires : comptable, avocat, huissier", account: "622", vatBp: 1900, match: /honoraire|comptable|avocat|huissier|notaire|consult|commission sur vente/ },
+  // loi de finances 2027, art. 66: 7 % from that day, 19 % before
+  { id: "legal", label: "Avocat, notaire, huissier", account: "622", vatBp: 700, vatBefore: { day: "2027-01-01", bp: 1900 }, match: /avocat|notaire|huissier/ },
+  { id: "fees", label: "Honoraires : comptable, conseil", account: "622", vatBp: 1900, match: /honoraire|comptable|consult|commission sur vente/ },
   { id: "ads", label: "Publicité", account: "623", vatBp: 1900, match: /publicite|\bfacebook\b|\bmeta\b|affiche|enseigne|flyer/ },
   { id: "transport", label: "Transport, livraison", account: "624", vatBp: 700, match: /transport|livraison|\bfret\b|messagerie|aramex|rapid.?poste/ },
   { id: "travel", label: "Déplacement, restaurant, hôtel", account: "625", vatBp: 0, match: /deplacement|restaurant|hotel|\bmissions?\b|voyage|peage|taxi/ },
@@ -274,6 +276,8 @@ export const EXPENSES = [
   { id: "study", label: "Formation, documentation", account: "617", vatBp: 1900, match: /formation|documentation|etude/ },
   { id: "other", label: "Autre dépense", account: "6068", vatBp: 0, match: null },
 ] as const;
+/** Rate usually written on the bill of that day. */
+export const expenseVat = (e: { vatBp: number; vatBefore?: { day: string; bp: number } } | undefined, date: string) => (e?.vatBefore && date < e.vatBefore.day ? e.vatBefore.bp : e?.vatBp ?? 0);
 export type ExpenseId = (typeof EXPENSES)[number]["id"];
 
 const plain = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
@@ -303,7 +307,7 @@ export type AssetKindId = (typeof ASSET_KINDS)[number]["id"];
 export const LOW_VALUE_ASSET = 500_000;
 
 /** What a line of a bank statement probably is. */
-export function guessBankLine(label: string, amount: number): { account: string; vatBp: number; why: string } | null {
+export function guessBankLine(label: string, amount: number, date = "9999"): { account: string; vatBp: number; why: string } | null {
   const t = plain(label);
   if (/versement (d.)?especes?|\bvers\.? ?esp/.test(t) && amount > 0) return { account: "541", vatBp: 0, why: "Versement d'espèces : l'argent vient de la caisse" };
   if (/retrait|\bdab\b|\bgab\b/.test(t) && amount < 0) return { account: "541", vatBp: 0, why: "Retrait : l'argent va dans la caisse" };
@@ -313,7 +317,7 @@ export function guessBankLine(label: string, amount: number): { account: string;
   if (/interet|\bagios?\b/.test(t)) return { account: "651", vatBp: 0, why: "Intérêts ou agios de la banque" };
   if (/echeance (de )?(pret|credit)|remboursement (de )?(pret|credit)|\bpret\b/.test(t)) return { account: "162", vatBp: 0, why: "Échéance de crédit : séparez les intérêts si la banque les détaille" };
   const e = EXPENSES.find((x) => x.id === "bank" && x.match?.test(t)) ?? EXPENSES.find((x) => x.match?.test(t));
-  return e ? { account: e.account, vatBp: e.vatBp, why: e.label } : null;
+  return e ? { account: e.account, vatBp: expenseVat(e, date), why: e.label } : null;
 }
 /** The words of a statement line that come back each time: numbers and dates left out. */
 export const bankRuleKey = (label: string) => plain(label).replace(/[^a-z]+/g, " ").split(" ").filter((w) => w.length > 2 && !/^(janv?|fev|mars|avr|mai|juin|juil|aout|sept?|oct|nov|dec)/.test(w)).slice(0, 5).join(" ") || plain(label).trim();

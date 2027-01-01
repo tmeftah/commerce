@@ -49,7 +49,7 @@ describe("shared rules", () => {
     expect([of(st.assets, "customers"), of(st.liabilities, "otherCl"), st.result, st.gap]).toEqual([700, 200, 500, 0]);
   });
 
-  it("asks the least tax of a loss", () => expect(estimateIncomeTax(-5_000_000, 0)).toMatchObject({ estimate: 700_000, minimum: true }));
+  it("asks the least tax of a loss", () => expect(estimateIncomeTax(-5_000_000, 0)).toMatchObject({ estimate: 900_000, minimum: true }));
 });
 
 const today = new Date().toLocaleDateString("sv-SE");

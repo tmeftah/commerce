@@ -129,6 +129,6 @@ export function vatReport(from: string, to: string, tx: Tx = db): { byRate: bool
   };
 }
 
-/** Balance of accounts starting with a prefix, at a day of its year. */
-export const balanceOf = (prefix: string, to: string, tx: Tx = db) =>
-  trialBalance(`${to.slice(0, 4)}-01-01`, to, false, tx).filter((r) => r.account.startsWith(prefix)).reduce((n, r) => n + r.closing, 0);
+/** Balance of accounts starting with a prefix, at a day of its year. `only`: that very account. */
+export const balanceOf = (prefix: string, to: string, tx: Tx = db, only = false) =>
+  trialBalance(`${to.slice(0, 4)}-01-01`, to, false, tx).filter((r) => (only ? r.account === prefix : r.account.startsWith(prefix))).reduce((n, r) => n + r.closing, 0);

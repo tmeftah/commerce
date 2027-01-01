@@ -101,6 +101,10 @@ export const ledgerAssets = sqliteTable("ledger_assets", {
   salePrice: integer("sale_price"),
   /** Purchase it comes from, so that it is not proposed twice. */
   entryId: integer("entry_id").references(() => ledgerEntries.id, { onDelete: "set null" }),
+  /** `sourceKey` of that entry: says when the invoice was cancelled since. */
+  origin: text("origin"),
+  /** Entered after its first years were closed: what they missed is written off in this one. */
+  bookedFrom: text("booked_from"),
   notes: text("notes"),
   ...timestamps(),
 });

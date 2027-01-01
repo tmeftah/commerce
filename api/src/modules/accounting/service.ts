@@ -304,6 +304,7 @@ export function taxChecks(period: string, f: MonthFigures, inputs: DeclarationIn
   if (books) {
     const link = [{ label: "Voir les écritures saisies", url: books.url }];
     if (books.expenses.vat > inputs.otherLocal.vat + inputs.otherImport.vat) add("warn", `Comptabilité : ${formatAmount(books.expenses.vat)} DT de TVA sur des dépenses`, "Ces dépenses n'ont pas de facture dans « Achats ». Cliquez sur « Reprendre » dans « TVA sur les achats hors application », sinon vous ne la récupérez pas.", link);
+    if (books.income.vat > inputs.vatRepayOther) add("warn", `Comptabilité : ${formatAmount(books.income.vat)} DT de TVA sur d'autres recettes`, "Ces recettes n'ont pas de facture dans « Ventes » : leur TVA est à déclarer. Cliquez sur « Reprendre » dans « Autres éléments ».", link);
     if (books.assets.vat > inputs.realEstate.vat + inputs.equipmentLocal.vat + inputs.equipmentImport.vat) add("warn", `Comptabilité : ${formatAmount(books.assets.vat)} DT de TVA sur des immobilisations`, "Cliquez sur « Reprendre » dans « TVA sur les achats hors application », sinon vous ne la récupérez pas.", link);
     if (books.salaries.gross && books.salaries.gross !== inputs.payrollGross) add("warn", `Comptabilité : ${formatAmount(books.salaries.gross)} DT de salaires bruts`, "Le montant saisi dans la déclaration est différent. La TFP, le FOPROLOS et l'impôt retenu en dépendent. « Reprendre », dans « Salaires », met les mêmes montants.", link);
   }

@@ -5,8 +5,8 @@ import { raw } from "../../db/raw";
 import { conflict, notFound, validationError } from "../../lib/errors";
 import type { AuthUser } from "../types";
 import { createEntry } from "./entries";
-import { accountExists, assertAccounts, ledgerSettings } from "./settings";
-import { ledgerAssets } from "./schema";
+import { accountExists, assertAccounts, closedYears, ledgerSettings } from "./settings";
+import { ledgerAssets, ledgerEntries } from "./schema";
 import { LineSet } from "./sync";
 
 export type AssetRow = typeof ledgerAssets.$inferSelect;
@@ -17,7 +17,14 @@ export function depreciationAccount(account: string, tx: Tx = db): string {
   for (let c = `28${account.slice(1)}`; c.length > 2; c = c.slice(0, -1)) if (accountExists(c, tx)) return c;
   return "28";
 }
-export const planOf = (a: AssetRow, tx: Tx = db): AssetPlan => depreciationPlan({ cost: a.cost, rateBp: a.rateBp, startDate: a.startDate, disposedOn: a.disposedOn, opening: a.openingDepreciation, keptFrom: ledgerSettings(tx).startedOn ?? a.startDate });
+export function planOf(a: AssetRow, tx: Tx = db): AssetPlan {
+  const { years } = depreciationPlan({ cost: a.cost, rateBp: a.rateBp, startDate: a.startDate, disposedOn: a.disposedOn, opening: a.openingDepreciation, keptFrom: ledgerSettings(tx).startedOn ?? a.startDate });
+  const from = a.bookedFrom;
+  const missed = from ? years.filter((y) => y.year < from).reduce((n, y) => n + y.amount, 0) : 0;
+  if (!from || !missed) return { years };
+  const rest = years.filter((y) => y.year > from);
+  return { years: [{ year: from, amount: missed + (years.find((y) => y.year === from)?.amount ?? 0) }, ...rest] };
+}
 
 export function listAssets(year: string, tx: Tx = db) {
   return tx.select().from(ledgerAssets).orderBy(ledgerAssets.startDate, ledgerAssets.id).all().map((a) => {
@@ -34,7 +41,7 @@ function check(input: AssetInput, tx: Tx) {
   if (!/^2[1-4]/.test(input.account)) throw validationError({ account: "Choisissez un compte d'immobilisation (21 à 24)." });
   if (input.openingDepreciation > input.cost) throw validationError({ openingDepreciation: "Plus que le prix du bien." });
 }
-const booked = (a: AssetRow) => raw().get<{ year: string }>("select substr(source_key, 14) as year from ledger_entries where source_key like 'depreciation:%' and substr(source_key, 14) >= ? order by 1 desc", a.startDate.slice(0, 4))?.year ?? null;
+const booked = (a: AssetRow) => raw().get<{ year: string }>("select substr(source_key, 14) as year from ledger_entries where source_key like 'depreciation:%' and substr(source_key, 14) >= ? order by 1 desc", a.bookedFrom ?? a.startDate.slice(0, 4))?.year ?? null;
 const assetRow = (id: number, tx: Tx) => {
   const a = tx.select().from(ledgerAssets).where(eq(ledgerAssets.id, id)).get();
   if (!a) throw notFound("Immobilisation introuvable.");
@@ -47,11 +54,17 @@ function assertNotBooked(a: AssetRow) {
 
 export function saveAsset(input: AssetInput, id: number | null, tx: Tx = db): number {
   check(input, tx);
-  if (!id) return tx.insert(ledgerAssets).values(input).returning({ id: ledgerAssets.id }).get().id;
+  const last = closedYears(tx).at(-1)?.year;
+  const more = {
+    bookedFrom: last && last >= input.startDate.slice(0, 4) ? String(Number(last) + 1) : null,
+    origin: input.entryId ? tx.select({ k: ledgerEntries.sourceKey }).from(ledgerEntries).where(eq(ledgerEntries.id, input.entryId)).get()?.k ?? null : null,
+  };
+  if (!id) return tx.insert(ledgerAssets).values({ ...input, ...more }).returning({ id: ledgerAssets.id }).get().id;
   const a = assetRow(id, tx);
   // the name and the notes may always change
-  if (a.cost !== input.cost || a.rateBp !== input.rateBp || a.startDate !== input.startDate || a.account !== input.account || a.openingDepreciation !== input.openingDepreciation) assertNotBooked(a);
-  tx.update(ledgerAssets).set(input).where(eq(ledgerAssets.id, id)).run();
+  const changed = a.cost !== input.cost || a.rateBp !== input.rateBp || a.startDate !== input.startDate || a.account !== input.account || a.openingDepreciation !== input.openingDepreciation;
+  if (changed) assertNotBooked(a);
+  tx.update(ledgerAssets).set(changed ? { ...input, bookedFrom: more.bookedFrom } : input).where(eq(ledgerAssets.id, id)).run();
   return id;
 }
 export function deleteAsset(id: number, tx: Tx = db) {
@@ -61,6 +74,10 @@ export function deleteAsset(id: number, tx: Tx = db) {
   tx.delete(ledgerAssets).where(eq(ledgerAssets.id, id)).run();
   return a;
 }
+
+/** Assets whose purchase was cancelled since: they would go on being written off. */
+export const assetsWithoutPurchase = () => raw().all<{ id: number; label: string }>(
+  "select a.id, a.label from ledger_assets a where a.origin is not null and a.disposed_on is null and not exists (select 1 from ledger_entries e where e.source_key = a.origin)");
 
 /** Purchases put on an account of immobilisation that no asset covers yet. */
 export const assetsToCreate = () => raw().all<{ entryId: number; date: string; label: string; account: string; cost: number; url: string | null }>(

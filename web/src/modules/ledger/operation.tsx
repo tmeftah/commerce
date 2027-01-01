@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { buildOperation, cnssOf, EXPENSES, formatAmount, formatRate, LOW_VALUE_ASSET, OPERATIONS, operationDef, roundHalfUp, splitRates, vatRateOf, type OperationField, type OperationId, type OperationInput } from "@app/shared";
+import { buildOperation, cnssOf, expenseVat, EXPENSES, formatAmount, formatRate, LOW_VALUE_ASSET, OPERATIONS, operationDef, roundHalfUp, splitRates, vatRateOf, type OperationField, type OperationId, type OperationInput } from "@app/shared";
 import { api } from "@/lib/api";
 import { useForm, useSave } from "@/lib/form";
 import { todayISO } from "@/lib/utils";
@@ -49,7 +49,7 @@ export function OperationDialog({ id, initial, settings, onClose }: { id: Operat
     return <AmountInput autoFocus={!i} value={value as number} invalid={invalid} suffix="DT" onValue={(n) => set(x.key, n)} />;
   };
   const amount = Number(v.amount ?? 0);
-  const usual = id === "expense" ? EXPENSES.find((e) => e.id === v.kind)?.vatBp ?? 0 : VAT_BP;
+  const usual = id === "expense" ? expenseVat(EXPENSES.find((e) => e.id === v.kind), v.date) : VAT_BP;
   const hint = (x: OperationField) => {
     if (x.type !== "vat" || !amount || !usual || v.vat) return x.hint;
     return <>{x.hint} <button type="button" className="font-medium text-fg underline underline-offset-2" onClick={() => set("vat", vatWithin(amount, usual))}>Compter {formatRate(usual)} : {formatAmount(vatWithin(amount, usual))}</button></>;

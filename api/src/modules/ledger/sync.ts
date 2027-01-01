@@ -4,7 +4,7 @@ import { db, type Tx } from "../../db/client";
 import { raw } from "../../db/raw";
 import type { FiledSnapshot } from "../accounting/schema";
 import { DEDUCTED_ON } from "../purchases/service";
-import { bankAccount, ensureBankAccounts, ensureVatAccounts, ledgerSettings, vatAccount, vatKindOf, vatRateOfAccount, type LedgerSettings } from "./settings";
+import { bankAccount, currentAccount, ensureBankAccounts, firstOpenDay, ensureVatAccounts, ledgerSettings, vatAccount, vatKindOf, vatRateOfAccount, type LedgerSettings } from "./settings";
 
 /**
  * Writes the entries of what the application already knows: invoices, credit notes, payments, cheques and
@@ -62,21 +62,31 @@ type Rules = Map<string, string>;
 const loadRules = (): Rules => new Map(raw().all<{ kind: string; key: string; account: string }>("select kind, key, account from ledger_rules").map((r) => [`${r.kind}:${r.key}`, r.account]));
 
 interface DocRow { id: number; type: string; number: string; date: string; partyId: number; name: string; ref: string | null; net: number; fodec: number; tax: number; stamp: number; total: number; taxGroups: string }
-interface PartRow { id: number; productType: string | null; categoryId: number | null; description: string; net: number; fodec: number }
+/** What the lines of a document say, whatever the accounts: another article at the same price is another fact. */
+const contentOf = (table: "sales" | "purchase", from: string) => new Map(raw().all<{ id: number; content: string }>(
+  `select id, group_concat(part, ' ') as content from (select l.document_id as id, coalesce(l.product_id, 0) || ':' || l.net as part from ${table}_document_lines l join ${table}_documents d on d.id = l.document_id
+   where d.type in ('invoice', 'credit_note') and d.status = 'validated' and ${table === "purchase" ? DEDUCTED_ON : "d.date"} >= ? order by l.document_id, l.position) group by id`, from).map((r) => [r.id, r.content]));
+/** Invoice behind each supplier credit note: its goods go back where they came from. */
+const creditedInvoices = () => new Map(raw().all<{ id: number; source: number }>(
+  `select distinct l.document_id as id, x.document_id as source from purchase_document_lines l join purchase_documents d on d.id = l.document_id join purchase_document_lines x on x.id = l.source_line_id
+   where d.type = 'credit_note'`).map((r) => [r.id, r.source]));
+
+interface PartRow { taxBp: number; id: number; productType: string | null; categoryId: number | null; description: string; net: number; fodec: number }
 
 const partsOf = (table: "sales" | "purchase", from: string) => {
   const out = new Map<number, PartRow[]>();
   for (const r of raw().all<PartRow>(
-    `select l.document_id as id, p.type as productType, p.category_id as categoryId, case when l.product_id is null then l.description else '' end as description, sum(l.net) as net, sum(l.fodec_amount) as fodec
+    `select l.document_id as id, l.tax_bp as taxBp, p.type as productType, p.category_id as categoryId, case when l.product_id is null then l.description else '' end as description, sum(l.net) as net, sum(l.fodec_amount) as fodec
      from ${table}_document_lines l join ${table}_documents d on d.id = l.document_id left join products p on p.id = l.product_id
      where d.type in ('invoice', 'credit_note') and d.status = 'validated' and ${table === "purchase" ? DEDUCTED_ON : "d.date"} >= ?
-     group by 1, 2, 3, 4 order by l.document_id, min(l.position)`, from)) (out.get(r.id) ?? out.set(r.id, []).get(r.id)!).push(r);
+     group by 1, 2, 3, 4, 5 order by l.document_id, min(l.position)`, from)) (out.get(r.id) ?? out.set(r.id, []).get(r.id)!).push(r);
   return out;
 };
 
 function salesDrafts(s: LedgerSettings, rules: Rules, from: string): Draft[] {
   const A = s.accounts;
   const parts = partsOf("sales", from);
+  const contents = contentOf("sales", from);
   return raw().all<DocRow>(
     `select d.id, d.type, d.number, d.date, d.customer_id as partyId, coalesce(json_extract(d.customer_snapshot, '$.name'), c.name) as name, null as ref, d.net, d.fodec, d.tax, d.stamp, d.total, d.tax_groups as taxGroups
      from sales_documents d join customers c on c.id = d.customer_id where d.type in ('invoice', 'credit_note') and d.status = 'validated' and d.date >= ?`, from).map((d) => {
@@ -97,7 +107,7 @@ function salesDrafts(s: LedgerSettings, rules: Rules, from: string): Draft[] {
     const what = d.type === "invoice" ? "Facture" : "Avoir";
     return {
       key: `sales:${d.id}`, journal: "VT", date: d.date, label: `${what} ${d.number} · ${d.name}`, piece: d.number, url: `/sales/${d.id}`, lines: set.lines, review: null,
-      facts: JSON.stringify([d.date, d.type, d.partyId, d.net, d.fodec, d.taxGroups, d.stamp, d.total]),
+      facts: JSON.stringify([d.date, d.type, d.partyId, d.net, d.fodec, d.taxGroups, d.stamp, d.total, contents.get(d.id) ?? ""]),
     };
   });
 }
@@ -105,6 +115,8 @@ function salesDrafts(s: LedgerSettings, rules: Rules, from: string): Draft[] {
 function purchaseDrafts(s: LedgerSettings, rules: Rules, from: string): Draft[] {
   const A = s.accounts;
   const parts = partsOf("purchase", from);
+  const contents = contentOf("purchase", from);
+  const credited = creditedInvoices();
   return raw().all<DocRow>(
     `select d.id, d.type, d.number, ${DEDUCTED_ON} as date, d.supplier_id as partyId, coalesce(json_extract(d.supplier_snapshot, '$.name'), s.name) as name, d.supplier_reference as ref, d.net, d.fodec, d.tax, d.stamp, d.total, d.tax_groups as taxGroups
      from purchase_documents d join suppliers s on s.id = d.supplier_id where d.type in ('invoice', 'credit_note') and d.status = 'validated' and ${DEDUCTED_ON} >= ?`, from).map((d) => {
@@ -114,8 +126,8 @@ function purchaseDrafts(s: LedgerSettings, rules: Rules, from: string): Draft[] 
     let left = d.net + d.fodec;
     let main: string = A.purchasesGoods;
     let largest = 0;
-    let fixed = 0; // immobilisations: their TVA has its own account
-    const chosen = rules.get(`document:${d.id}`) ?? rules.get(`supplier:${d.partyId}`);
+    const base = new Map<number, { all: number; fixed: number }>(); // immobilisations: their TVA has its own account
+    const chosen = rules.get(`document:${d.id}`) ?? rules.get(`document:${credited.get(d.id)}`) ?? rules.get(`supplier:${d.partyId}`);
     for (const p of parts.get(d.id) ?? []) {
       let account = chosen ?? rules.get(`category:${p.categoryId}:purchases`);
       if (!account && p.productType) account = p.productType === "service" ? A.purchasesServices : p.productType === "consumable" ? A.purchasesConsumables : A.purchasesGoods;
@@ -129,19 +141,24 @@ function purchaseDrafts(s: LedgerSettings, rules: Rules, from: string): Draft[] 
       const cost = p.net + p.fodec;
       set.add(account, sign * cost);
       left -= cost;
-      if (account.startsWith("2")) fixed += cost;
+      const b = base.get(p.taxBp) ?? base.set(p.taxBp, { all: 0, fixed: 0 }).get(p.taxBp)!;
+      b.all += cost;
+      if (account.startsWith("2")) b.fixed += cost;
       if (cost > largest) [largest, main] = [cost, account];
     }
     set.add(main, sign * left);
-    const vat = fixed * 2 > d.net + d.fodec ? "vatAssets" : "vatDeductible";
-    for (const g of JSON.parse(d.taxGroups) as { rateBp: number; amount: number }[]) set.add(vatAccount(s, vat, g.rateBp, d.date), sign * g.amount, undefined, `TVA ${formatRate(g.rateBp)}`);
+    for (const g of JSON.parse(d.taxGroups) as { rateBp: number; amount: number }[]) {
+      const b = base.get(g.rateBp);
+      const fixed = b?.all ? Math.round((g.amount * b.fixed) / b.all) : 0;
+      for (const [kind, n] of [["vatAssets", fixed], ["vatDeductible", g.amount - fixed]] as const) set.add(vatAccount(s, kind, g.rateBp, d.date), sign * n, undefined, `TVA ${formatRate(g.rateBp)}`);
+    }
     set.add(A.stampPaid, sign * d.stamp);
     set.add(A.suppliers, -sign * d.total, { kind: "supplier", id: d.partyId });
     const what = d.type === "invoice" ? "Facture" : "Avoir";
     return {
       key: `purchases:${d.id}`, journal: "AC", date: d.date, label: `${what} ${d.ref ?? d.number} · ${d.name}`, piece: d.ref ?? d.number, url: `/purchases/${d.id}`, lines: set.lines,
       review: guessed.length ? `Compte choisi d'après « ${guessed[0]} »${guessed.length > 1 ? ` et ${guessed.length - 1} autre(s) ligne(s)` : ""}. Confirmez-le ou changez-le.` : null,
-      facts: JSON.stringify([d.date, d.type, d.partyId, d.net, d.fodec, d.taxGroups, d.stamp, d.total]),
+      facts: JSON.stringify([d.date, d.type, d.partyId, d.net, d.fodec, d.taxGroups, d.stamp, d.total, contents.get(d.id) ?? ""]),
     };
   });
 }
@@ -174,9 +191,9 @@ function paymentDrafts(s: LedgerSettings, from: string): Draft[] {
     const treasury = p.method === "cash" ? A.cash : waits ? waiting : bank;
     const named = `${p.name}${p.instrument ? ` · ${p.method === "draft" ? "traite" : p.method === "check" ? "chèque" : "réf."} ${p.instrument}` : ""}`;
     const base = { piece: p.number, url: `/payments/${p.id}`, review: null };
-    const facts = (step: string, date: string) => JSON.stringify([step, date, p.partyId, p.direction, p.method, p.amount, p.withholding]);
+    const facts = (step: string, date: string) => JSON.stringify([step, date, p.partyId, p.direction, p.method, p.amount, p.withholding, (p.direction === "in" ? p.depositBank : p.bank) ?? ""]);
     const withheld = p.kind === "customer" ? A.withheldFromUs : A.withheldByUs;
-    const settle = (dir: number) => new LineSet().add(treasury, dir * sign * p.amount).add(withheld, dir * sign * p.withholding).add(partyAccount, -dir * sign * (p.amount + p.withholding), party).lines;
+    const settle = (dir: number, where = treasury) => new LineSet().add(where, dir * sign * p.amount).add(withheld, dir * sign * p.withholding).add(partyAccount, -dir * sign * (p.amount + p.withholding), party).lines;
 
     if (p.date >= from) {
       const label = `${p.kind === "customer" ? (p.direction === "in" ? "Encaissement" : "Remboursement") : p.direction === "out" ? "Règlement" : "Remboursement"} ${named}`;
@@ -185,12 +202,14 @@ function paymentDrafts(s: LedgerSettings, from: string): Draft[] {
         review: p.method === "other" ? "Mode de règlement « Autre » : l'argent a été mis en banque. Vérifiez le compte." : null,
       });
     }
-    if (waits && p.status === "paid" && p.paidAt && p.paidAt >= from) {
+    // cashed, then sent back: the bank shows both movements
+    const cashed = waits && !!p.paidAt && (p.status === "paid" || p.status === "rejected");
+    if (cashed && p.paidAt && p.paidAt >= from) {
       const what = p.direction === "in" ? `Encaissé ${named}${p.depositNumber ? ` · remise ${p.depositNumber}` : ""}` : `Débité ${named}`;
       out.push({ ...base, key: `paid:${p.id}`, journal: "BQ", date: p.paidAt, label: what, lines: new LineSet().add(bank, sign * p.amount).add(waiting, -sign * p.amount).lines, facts: facts("paid", p.paidAt) });
     }
     if (p.status === "rejected" && p.rejectedAt && p.rejectedAt >= from) {
-      out.push({ ...base, key: `rejected:${p.id}`, journal: waits ? "EF" : "BQ", date: p.rejectedAt, label: `Impayé ${named}`, lines: settle(-1), facts: facts("rejected", p.rejectedAt) });
+      out.push({ ...base, key: `rejected:${p.id}`, journal: waits && !cashed ? "EF" : "BQ", date: p.rejectedAt, label: `Impayé ${named}`, lines: settle(-1, cashed ? bank : treasury), facts: facts(cashed ? "returned" : "rejected", p.rejectedAt) });
     }
   }
   return out;
@@ -212,9 +231,9 @@ export function declarationDebts(s: LedgerSettings, { declaration: d }: FiledSna
   ].filter((x) => x.amount);
 }
 
-/** TVA typed here during a month, account by account: a declaration takes it from where it was put. */
+/** TVA typed here during a month, account by account: a declaration takes it from where it was put. Collected: what is owed. */
 const typedVat = (s: LedgerSettings, kind: VatKind, period: string) => raw().all<{ account: string; amount: number }>(
-  `select l.account, sum(l.debit - l.credit) as amount from ledger_lines l join ledger_entries e on e.id = l.entry_id
+  `select l.account, ${kind === "vatCollected" ? -1 : 1} * sum(l.debit - l.credit) as amount from ledger_lines l join ledger_entries e on e.id = l.entry_id
    where e.source_key is null and e.date between ? and ? and l.account like '4%' group by 1 having amount > 0 order by amount desc`, `${period}-01`, periodEnd(period)).filter((x) => vatKindOf(s, x.account) === kind);
 
 function declarationDrafts(s: LedgerSettings, from: string, purchases: Draft[]): Draft[] {
@@ -241,20 +260,22 @@ function declarationDrafts(s: LedgerSettings, from: string, purchases: Draft[]):
       set.add(l.account, l.credit - l.debit, undefined, rate ? `TVA ${formatRate(rate)}` : undefined);
       take("vatDeductible", rate ?? 0, l.debit - l.credit);
     }
-    const takeTyped = (kind: VatKind, amount: number) => {
+    const takeTyped = (kind: VatKind, amount: number, rest: string = A[kind]) => {
+      const sign = kind === "vatCollected" ? 1 : -1;
       for (const x of typedVat(s, kind, row.period)) {
         const n = Math.min(x.amount, amount);
         const rate = vatRateOfAccount(s, x.account);
-        set.add(x.account, -n, undefined, rate ? `TVA ${formatRate(rate)}` : undefined);
+        set.add(x.account, sign * n, undefined, rate ? `TVA ${formatRate(rate)}` : undefined);
         amount -= n;
       }
-      set.add(A[kind], -amount);
+      set.add(rest, sign * amount);
     };
+    takeTyped("vatCollected", i.vatRepayOther ?? 0, A.vatAdjust);
     takeTyped("vatDeductible", typed("otherLocal", "otherImport"));
     takeTyped("vatAssets", typed("realEstate", "equipmentLocal", "equipmentImport"));
     set
       .add(A.vatCredit, d.vat.credit - d.vat.opening)
-      .add(A.vatAdjust, (i.vatRepayOther ?? 0) - (i.vatDeductionOther ?? 0) - (i.vatWithheld ?? 0))
+      .add(A.vatAdjust, -(i.vatDeductionOther ?? 0) - (i.vatWithheld ?? 0))
       .add(A.vatDue, -d.vat.due)
       .add(A.tclExpense, due.tcl ?? 0).add(A.tfpExpense, due.tfp ?? 0).add(A.foprolosExpense, due.foprolos ?? 0).add(A.otherTaxes, (due.other ?? 0) + d.minimumTopUp);
     set.add(A.taxesDue, -((due.tcl ?? 0) + (due.tfp ?? 0) + (due.foprolos ?? 0) + (due.other ?? 0) + d.minimumTopUp));
@@ -288,7 +309,14 @@ function fingerprint(): string {
   ].join("|");
 }
 
-interface Stored { id: number; key: string; number: string | null; hash: string | null; facts: string | null; review: string | null }
+interface Stored { id: number; key: string; number: string | null; hash: string | null; facts: string | null; review: string | null; date: string; label: string }
+
+/** What a document says now, against what it said. A version that knows less says nothing of the rest. */
+function sameFacts(old: string | null, now: string): boolean {
+  if (!old || old === now) return old === now;
+  const [a, b] = [JSON.parse(old) as unknown[], JSON.parse(now) as unknown[]];
+  return JSON.stringify(a) === JSON.stringify(b.slice(0, a.length));
+}
 
 function writeLines(entryId: number, lines: DraftLine[]) {
   lines.forEach((l, i) => raw().run("insert into ledger_lines (entry_id, position, account, party_kind, party_id, label, debit, credit) values (?, ?, ?, ?, ?, ?, ?, ?)", entryId, i, l.account, l.partyKind ?? null, l.partyId ?? null, l.label ?? null, l.debit, l.credit));
@@ -314,16 +342,15 @@ export function syncLedger(tx: Tx = db): void {
     const purchases = purchaseDrafts(s, rules, from);
     const drafts = [...salesDrafts(s, rules, from), ...purchases, ...paymentDrafts(s, from), ...declarationDrafts(s, from, purchases)].filter((d) => d.lines.length);
     // `#` marks the entries that a later change of the document has reversed: they are history
-    const stored = new Map(raw().all<Stored>("select id, source_key as key, number, hash, facts, review from ledger_entries where source_key is not null and source_key not like '%#%' and hash is not null").map((e) => [e.key, e]));
-    const firstOpen = s.lockedUntil ? shiftDate(s.lockedUntil, 1) : from;
+    const stored = new Map(raw().all<Stored>("select id, source_key as key, number, hash, facts, review, date, label from ledger_entries where source_key is not null and source_key not like '%#%' and hash is not null").map((e) => [e.key, e]));
+    const firstOpen = s.lockedUntil ? firstOpenDay(s) : from;
 
-    const write = (d: Draft, hash: string) => {
-      const late = d.date < firstOpen;
-      insertEntry({ ...d, sourceKey: d.key, hash, date: late ? firstOpen : d.date, label: late ? `${d.label} (du ${d.date.split("-").reverse().join("/")}, enregistré après validation)` : d.label }, d.lines);
-    };
+    /** Too late for its month: on the first open day, saying so. */
+    const placed = (d: Draft) => (d.date < firstOpen ? { date: firstOpen, label: `${d.label} (du ${d.date.split("-").reverse().join("/")}, enregistré après validation)` } : { date: d.date, label: d.label });
+    const write = (d: Draft, hash: string) => insertEntry({ ...d, ...placed(d), sourceKey: d.key, hash }, d.lines);
     const reverse = (e: Stored, why: string) => {
       const old = raw().get<{ journal: JournalCode; label: string; piece: string | null; url: string | null }>("select journal, label, piece, url from ledger_entries where id = ?", e.id)!;
-      const lines = raw().all<DraftLine>("select account, party_kind as partyKind, party_id as partyId, label, credit as debit, debit as credit from ledger_lines where entry_id = ? order by position", e.id);
+      const lines = raw().all<DraftLine>("select account, party_kind as partyKind, party_id as partyId, label, credit as debit, debit as credit from ledger_lines where entry_id = ? order by position", e.id).map((l) => ({ ...l, account: currentAccount(s, l.account) }));
       raw().run("update ledger_entries set source_key = ? where id = ?", `${e.key}#${e.id}`, e.id);
       insertEntry({ journal: old.journal, date: firstOpen, label: `${why} : ${old.label}`, piece: old.piece, url: old.url, sourceKey: `${e.key}#${e.id}#x` }, lines);
     };
@@ -334,12 +361,15 @@ export function syncLedger(tx: Tx = db): void {
       stored.delete(d.key);
       if (!e) write(d, hash);
       else if (e.number) {
-        if (e.facts !== d.facts) {
+        // the same entry in the end: nothing to correct
+        if (sameFacts(e.facts, d.facts) || e.hash === hash) {
+          if (e.facts !== d.facts) raw().run("update ledger_entries set facts = ? where id = ?", d.facts, e.id);
+        } else {
           reverse(e, "Correction");
           write(d, hash);
         }
-      } else if (e.hash !== hash || e.facts !== d.facts) {
-        raw().run("update ledger_entries set journal = ?, date = ?, label = ?, piece = ?, hash = ?, facts = ?, review = ?, updated_at = ? where id = ?", d.journal, d.date < firstOpen ? firstOpen : d.date, d.label, d.piece, hash, d.facts, d.review, Date.now(), e.id);
+      } else if (e.hash !== hash || e.facts !== d.facts || e.date !== placed(d).date || e.label !== placed(d).label) {
+        raw().run("update ledger_entries set journal = ?, date = ?, label = ?, piece = ?, hash = ?, facts = ?, review = ?, updated_at = ? where id = ?", d.journal, placed(d).date, placed(d).label, d.piece, hash, d.facts, d.review, Date.now(), e.id);
         raw().run("delete from ledger_lines where entry_id = ?", e.id);
         writeLines(e.id, d.lines);
       } else if (e.review && !d.review) raw().run("update ledger_entries set review = null where id = ?", e.id);
@@ -392,6 +422,7 @@ function letterAll() {
   };
   const groups = new Map<string, { sum: number; first: number; lines: typeof lines }>();
   const manual = new Map<string, { sum: number; lines: typeof lines }>();
+  const s = ledgerSettings();
   for (const l of lines) {
     if (l.letter?.startsWith(MANUAL)) {
       const k = `${l.account}|${l.letter}`;
@@ -401,7 +432,7 @@ function letterAll() {
       continue;
     }
     if (!l.key) continue;
-    const k = `${l.account}|${l.kind}|${l.party}|${node(l.key)}`;
+    const k = `${currentAccount(s, l.account)}|${l.kind}|${l.party}|${node(l.key)}`;
     const g = groups.get(k) ?? groups.set(k, { sum: 0, first: l.entryId, lines: [] }).get(k)!;
     g.sum += l.amount;
     g.first = Math.min(g.first, l.entryId);

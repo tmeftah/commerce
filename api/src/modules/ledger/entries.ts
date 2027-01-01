@@ -27,6 +27,12 @@ function checkLines(input: EntryInput, tx: Tx) {
   const gap = lines.reduce((n, l) => n + l.debit - l.credit, 0);
   if (gap) throw validationError({ lines: "Le total du débit doit être égal au total du crédit." });
   assertAccounts(lines.map((l) => l.account), tx);
+  checkParties(lines, tx);
+  return lines;
+}
+
+/** A customer on every line of the customers' account, a supplier on the suppliers', nobody elsewhere. */
+export function checkParties(lines: { account: string; partyKind?: "customer" | "supplier" | null; partyId?: number | null }[], tx: Tx = db) {
   const s = ledgerSettings(tx);
   for (const l of lines) {
     const kind = l.account === s.accounts.customers ? "customer" : l.account === s.accounts.suppliers ? "supplier" : null;
@@ -34,7 +40,6 @@ function checkLines(input: EntryInput, tx: Tx) {
     if (!kind) l.partyKind = l.partyId = null;
     if (kind && !raw().get(`select 1 from ${kind}s where id = ?`, l.partyId)) throw validationError({ lines: "Ce client ou ce fournisseur n'existe pas." });
   }
-  return lines;
 }
 
 export function createEntry(input: EntryInput, user: AuthUser | null, tx: Tx = db, more: { bankLineId?: number | null; operation?: OperationId; inputs?: unknown; sourceKey?: string } = {}): number {
@@ -70,7 +75,8 @@ export function deleteEntry(id: number, tx: Tx = db) {
 /** The mirror of an entry, to undo one that is validated. */
 export function reverseEntry(id: number, date: string, user: AuthUser | null, tx: Tx = db): number {
   const e = entryRow(id, tx);
-  if (e.sourceKey && !e.sourceKey.includes("#") && e.hash) throw conflict("Cette écriture suit son document : annulez ou corrigez le document, l'écriture inverse se fera toute seule.");
+  if (e.sourceKey?.includes("#")) throw conflict("Cette écriture fait partie d'une correction déjà faite : elle est annulée par sa voisine.");
+  if (e.sourceKey && e.hash) throw conflict("Cette écriture suit son document : annulez ou corrigez le document, l'écriture inverse se fera toute seule.");
   if (date < e.date) throw validationError({ date: `L'écriture inverse ne peut pas être avant celle du ${frDate(e.date)}.` });
   const lines = tx.select().from(ledgerLines).where(eq(ledgerLines.entryId, id)).orderBy(ledgerLines.position).all().map((l) => ({ ...l, debit: l.credit, credit: l.debit }));
   return createEntry({ journal: e.journal, date, label: `Annulation : ${e.label}`, piece: e.piece, lines }, user, tx);

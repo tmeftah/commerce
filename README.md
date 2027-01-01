@@ -620,9 +620,12 @@ Rules, choice of the accounts, sources and what the expert-comptable has to conf
   - `source_key` says where an entry comes from (`sales:12`, `payment:7`, `declaration:2026-03`, `stock:2026`…). Null:
     typed by a user. `#` in it: history.
 - **TVA by rate** (option, off by default; `shared/src/ledger/vat.ts`, `saveVatSplit` in `ledger/settings.ts`): one account
-  per rate under the account of its type (436711 = collected, 19 %). `vatPeriods` keeps from when to when it applied, and a
+  per rate under the account of its type (4367119 = collected, 19 %). `vatPeriods` keeps from when to when it applied, and a
   document takes its account by its own date: validated months never change, and a late correction goes back where it came
   from. A filed declaration empties each account of its month, TVA typed by hand included. Report: `/ledger/vat`.
+- **Changes after validation**: `settings.moves` remembers a replaced account (`currentAccount`), and `followAccounts` carries
+  over what the validated months left on it. Reopening (`reopenFrom`) drops the corrections still open and puts the documents
+  back at their own date. Each case has its test in `api/src/ledger-corrections.test.ts`.
 - **Guided operations** (`shared/src/ledger/operations.ts`): the screen and the API build the entry with the same function.
 - **It learns** (`ledger_rules`): the account of a supplier, the account of a kind of bank line. A guessed account is
   marked « À confirmer ».

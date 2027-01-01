@@ -10,10 +10,12 @@ export type VatAccounts = Record<VatKind, Record<string, string>>;
 /** The split as it stands: from which day, and on which accounts. */
 export interface VatSplit { from: string; accounts: VatAccounts }
 
-/** Rates of the country, highest first: 436711 for 19 %, 436712 for 13 %, 436713 for 7 %. */
+/** Rates of the country, highest first. */
 export const USUAL_VAT_RATES = [1900, 1300, 700] as const;
 
 /**
+ * The number ends with the rate: 4367119 for 19 %, 4367107 for 7 %. Not 436711 and 436712, which NC 01 keeps for
+ * TVA « sur les débits » and « sur les encaissements ».
  * Number for every rate under its type's account. A number already given is kept while it still belongs there;
  * `taken`: numbers that mean something else.
  */
@@ -27,11 +29,11 @@ export function proposeVatAccounts(parents: Record<VatKind, string>, rates: numb
   for (const k of VAT_KINDS) for (const r of all) { const c = kept(k, r); if (c) used.add(c); }
   const out = { vatCollected: {}, vatDeductible: {}, vatAssets: {} } as VatAccounts;
   for (const k of VAT_KINDS) {
-    all.forEach((r, i) => {
+    all.forEach((r) => {
       let code = kept(k, r);
-      // 1 to 9, then 01, 02…: a number never starts with another one's
-      for (let n = i + 1; !code; n++) {
-        const next = parents[k] + (n < 10 ? n : `0${n - 9}`);
+      const ending = r % 100 ? String(r).padStart(4, "0") : String(r / 100).padStart(2, "0");
+      for (let n = 0; !code; n++) {
+        const next = `${parents[k]}${ending}${n || ""}`;
         if (!used.has(next) && !taken(next)) code = next;
       }
       used.add(code);

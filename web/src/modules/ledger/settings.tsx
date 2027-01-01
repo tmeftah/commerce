@@ -58,7 +58,7 @@ export const ledgerSections: SettingsSection[] = [{
   hint: "Où l'application inscrit vos ventes, achats, taxes et règlements. Les comptes proposés conviennent à un commerce : ne les changez qu'avec votre expert-comptable. Les mois validés ne bougent pas.",
   items: [
     ...GROUPS.map((g) => ({ id: slug(g), label: g, keywords: `comptabilité compte plan comptable écriture ${ROLES.filter(([, r]) => r.group === g).map(([, r]) => r.label).join(" ")}` })),
-    { id: "vat-by-rate", label: "Un compte de TVA par taux", keywords: "tva taux 19 13 7 séparer collectée déductible sous-compte comptabilité 436711" },
-    { id: "vat-accounts", label: "Numéros des comptes de TVA", keywords: "tva taux numéro compte 436711 436661 comptabilité" },
+    { id: "vat-by-rate", label: "Un compte de TVA par taux", keywords: "tva taux 19 13 7 séparer collectée déductible sous-compte comptabilité 4367119" },
+    { id: "vat-accounts", label: "Numéros des comptes de TVA", keywords: "tva taux numéro compte 4367119 4366619 comptabilité" },
   ],
 }];

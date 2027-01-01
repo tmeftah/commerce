@@ -26,15 +26,17 @@ export function DeclarationPayment({ period, books, compact }: SlotProps["declar
     return (
       // the row opens the declaration: not from here
       <span className="inline-flex items-center" onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
-        {books.payment ? <span className="tnum text-fg-muted">Payée le {formatDate(books.payment.date)}</span>
-          : !books.amount ? <span className="text-fg-subtle">Rien à payer</span>
-            : may ? <Button size="sm" onClick={() => setPaying(true)}>Enregistrer le paiement</Button> : <span className="text-warn">À payer</span>}
+        {books.left > 0 ? (may ? <Button size="sm" onClick={() => setPaying(true)}>{payLabel(books)}</Button> : <span className="text-warn">{books.payment ? "Reste à payer" : "À payer"}</span>)
+          : books.payment ? <span className="tnum text-fg-muted">Payée le {formatDate(books.payment.date)}</span> : <span className="text-fg-subtle">Rien à payer</span>}
         {dialog}
       </span>
     );
   }
   return <>{<Details period={period} books={books} may={may} pay={() => setPaying(true)} />}{dialog}</>;
 }
+
+/** Filed again for more: only the rest is paid. */
+const payLabel = (b: DeclarationInBooks) => (b.payment ? `Payer le reste : ${formatAmount(b.left)}` : "Enregistrer le paiement");
 
 function Details({ period, books, may, pay }: { period: string; books: DeclarationInBooks; may: boolean; pay: () => void }) {
   const { can } = useAuth();
@@ -46,10 +48,14 @@ function Details({ period, books, may, pay }: { period: string; books: Declarati
   const link = (label: string, onClick: () => void) => <button type="button" className="text-fg underline decoration-border-strong underline-offset-2 hover:decoration-fg" onClick={onClick}>{label}</button>;
   return (
     <div className="mt-3 border-t border-border/70 pt-3 text-[12.5px]">
-      {p ? <p>Payée le <span className="tnum">{formatDate(p.date)}</span> : <span className="tnum">{formatAmount(p.amount)}</span> DT, {p.account}.</p>
-        : books.amount ? <div className="flex items-center justify-between gap-3"><span className="text-fg-muted">Le paiement n'est pas encore dans la comptabilité.</span>{may && <Button size="sm" variant="primary" onClick={pay}>Enregistrer le paiement</Button>}</div>
-          : <p className="text-fg-muted">Rien à payer pour ce mois.</p>}
-      {p && p.amount !== books.amount && <p className="mt-1 text-warn">Le montant déclaré est maintenant de {formatAmount(books.amount)} DT.</p>}
+      {p && <p>{books.left > 0 ? "Déjà payé" : "Payée"} le <span className="tnum">{formatDate(p.date)}</span> : <span className="tnum">{formatAmount(p.amount)}</span> DT, {p.account}.</p>}
+      {books.left > 0 ? (
+        <div className={`flex items-center justify-between gap-3 ${p ? "mt-1.5" : ""}`}>
+          {p ? <span className="text-warn">Le montant déclaré est maintenant de {formatAmount(books.amount)} DT.</span> : <span className="text-fg-muted">Le paiement n'est pas encore dans la comptabilité.</span>}
+          {may && <Button size="sm" variant="primary" onClick={pay}>{payLabel(books)}</Button>}
+        </div>
+      ) : !p && <p className="text-fg-muted">Rien à payer pour ce mois.</p>}
+      {p && p.amount > books.amount && <p className="mt-1 text-warn">Le montant déclaré est maintenant de {formatAmount(books.amount)} DT : vous avez payé {formatAmount(p.amount - books.amount)} DT de trop.</p>}
       {can(RIGHTS.view) && (
         <div className="mt-1.5 flex flex-wrap gap-x-3 text-[12px]">
           {link("Voir l'écriture", () => show.mutate("entry"))}

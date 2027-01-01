@@ -50,7 +50,7 @@ describe("books and taxes", () => {
     expect(saved.checks.filter((c: any) => c.title.startsWith("Comptabilité :"))).toEqual([]);
 
     const filed = await file(P, `${Y}-03-20`);
-    expect(filed.books).toEqual({ amount: filed.declaration.total, payment: null });
+    expect(filed.books).toEqual({ amount: filed.declaration.total, payment: null, left: filed.declaration.total });
     const pay = (date: string) => admin.post(`/ledger/declarations/${P}/pay`, { date, account: "541" });
     ok(await pay(`${Y}-03-19`), 201);
     // the wrong day: taken out and entered again

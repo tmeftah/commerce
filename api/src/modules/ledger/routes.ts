@@ -13,7 +13,7 @@ import type { AppEnv } from "../types";
 import { createAccount, deleteAccount, listAccounts, renameAccount } from "./accounts";
 import { assetsToCreate, deleteAsset, disposeAsset, listAssets, saveAsset } from "./assets";
 import { bankAccounts, bankView, bookLine, deleteLine, ignoreLine, importStatement, matchLine, matchSure, release, settleInstruments } from "./bank";
-import { bookDepreciation, bookIncomeTax, bookStock, closeYear, monthStates, openingView, removeYearEntry, reopenFrom, saveOpening, startLedger, validateUntil, yearView } from "./closing";
+import { followAccounts, bookDepreciation, bookIncomeTax, bookStock, closeYear, monthStates, openingView, removeYearEntry, reopenFrom, saveOpening, startLedger, validateUntil, yearView } from "./closing";
 import { chooseAccount, createEntry, deleteEntry, letterLines, loadEntry, markReviewed, recordOperation, reverseEntry, unletter, updateEntry } from "./entries";
 import { entriesCsv, ledgerWorkbook } from "./export";
 import { declarationEntries, declarationsInBooks, payDeclaration, unpayDeclaration } from "./declarations";
@@ -369,8 +369,13 @@ export const ledgerRoutes = () => new Hono<AppEnv>()
       const before = ledgerSettings(tx);
       const was = { accounts: before.accounts, vatByRate: !!vatSplit(before), vatAccounts: proposedVatAccounts(before, tx) };
       const after = { ...was, ...input };
+      for (const r of ["customers", "suppliers", "vatCollected", "vatDeductible", "vatAssets", "vatDue", "vatCredit"] as const) {
+        const other = (Object.keys(input.accounts) as LedgerRole[]).find((k) => k !== r && input.accounts[k] === input.accounts[r]);
+        if (other) throw validationError({ account: `« ${LEDGER_ROLES[r].label} » et « ${LEDGER_ROLES[other].label} » ont le même compte ${input.accounts[r]} : leurs montants se mélangeraient.` });
+      }
       saveLedgerSettings({ accounts: input.accounts }, tx);
       saveVatSplit({ on: after.vatByRate, accounts: after.vatAccounts }, before, tx);
+      followAccounts(before, tx);
       audit(c.get("user"), "update", "ledger.settings", null, after.vatByRate === was.vatByRate ? "Comptes des écritures automatiques" : after.vatByRate ? "TVA séparée par taux" : "TVA sur un seul compte par type", { before: was, after }, tx);
     });
     forgetSync();

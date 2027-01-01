@@ -378,7 +378,7 @@ export const MESSAGES: MessageHelp[] = [
     title: "Le paiement de cette déclaration est déjà enregistré.",
     match: /paiement de cette déclaration (est déjà|n'est pas) enregistré|paiement ne se retire plus|paiement est rapproché du relevé|déclaration n'est pas déposée/i,
     why: "Une déclaration se paie une fois, après son dépôt. Son paiement ne se retire plus quand le mois est validé, ni tant qu'il est relié au relevé de banque.",
-    fix: ["Rechargez la page : quelqu'un l'a peut-être déjà fait.", "Si la déclaration n'est pas déposée, marquez-la d'abord {{Marquer déposée}}.", "S'il est relié au relevé, détachez-le dans Banque, puis cliquez sur {{Retirer le paiement}}.", "Si le mois est validé, demandez à un administrateur de le {{Rouvrir}} dans Clôture."],
+    fix: ["Rechargez la page : quelqu'un l'a peut-être déjà fait.", "Si la déclaration n'est pas déposée, marquez-la d'abord {{Marquer déposée}}.", "S'il est relié au relevé, détachez-le dans Banque, puis cliquez sur {{Retirer le paiement}}.", "Si le mois est validé, demandez à un administrateur de le {{Rouvrir}} dans Clôture.", "Déposée de nouveau avec un montant plus grand ? Le bouton {{Payer le reste}} apparaît tout seul."],
     article: "declaration-mensuelle",
   },
   {
@@ -392,9 +392,9 @@ export const MESSAGES: MessageHelp[] = [
   {
     id: "ecriture-suit-document",
     title: "Cette écriture suit son document : corrigez le document, elle changera avec lui.",
-    match: /écriture suit son document|seul le compte d'un achat se choisit/i,
+    match: /écriture suit son document|partie d'une correction déjà faite|seul le compte d'un achat se choisit/i,
     why: "Cette écriture est faite par l'application d'après un document ou un règlement.",
-    fix: ["Ouvrez l'écriture, puis {{Ouvrir le document}}, et corrigez-le.", "Sur un achat, vous pouvez changer le compte directement dans l'écriture."],
+    fix: ["Ouvrez l'écriture, puis {{Ouvrir le document}}, et corrigez-le.", "Sur un achat, vous pouvez changer le compte directement dans l'écriture.", "Une correction se compose de deux écritures qui s'annulent : n'y touchez pas, le document fait foi."],
     article: "ecritures",
   },
   {
@@ -416,9 +416,9 @@ export const MESSAGES: MessageHelp[] = [
   {
     id: "rapprochement-impossible",
     title: "Ces écritures font 500,000 DT, la ligne du relevé 450,000 DT.",
-    match: /écritures est déjà rapprochée|écritures font .+ ligne du relevé/i,
+    match: /ligne du relevé est déjà traitée|écritures est déjà rapprochée|écritures font .+ ligne du relevé/i,
     why: "Une ligne du relevé se relie à des écritures du même total, pas encore reliées.",
-    fix: ["Choisissez d'autres écritures jusqu'à atteindre le montant.", "Si l'écriture a un mauvais montant, corrigez son document."],
+    fix: ["Choisissez d'autres écritures jusqu'à atteindre le montant.", "Si l'écriture a un mauvais montant, corrigez son document.", "« Déjà traitée » : quelqu'un a répondu entre-temps. Rechargez la page."],
     article: "rapprocher-banque",
   },
   {
@@ -436,6 +436,22 @@ export const MESSAGES: MessageHelp[] = [
     why: "Le bien est déjà compté dans une écriture de fin d'année, ou il est sorti des livres.",
     fix: ["Pour le changer, retirez d'abord les amortissements dans Clôture → {{Fin d'exercice}}, puis enregistrez-les de nouveau.", "Un bien cédé reste dans la liste, pour mémoire."],
     article: "immobilisations",
+  },
+  {
+    id: "depart-comptabilite",
+    title: "Des écritures saisies (3) sont avant le 01/01/2027 : supprimez-les d'abord, ou gardez l'ancienne année de départ.",
+    match: /écritures saisies .*(sont )?avant le/i,
+    why: "Ces écritures seraient en dehors des livres si la comptabilité commençait plus tard.",
+    fix: ["Dans {{Écritures}}, filtrez les écritures saisies de l'ancienne année et supprimez-les.", "Ou gardez l'ancienne année : rien d'autre à faire."],
+    article: "comptabilite-demarrer",
+  },
+  {
+    id: "comptes-melanges",
+    title: "« Clients » et « Fournisseurs » ont le même compte : leurs montants se mélangeraient.",
+    match: /ont le même compte .+ leurs montants se mélangeraient/i,
+    why: "Ce que les clients doivent, ce que vous devez et la TVA se suivent chacun sur un compte à part.",
+    fix: ["Choisissez un autre numéro pour l'un des deux dans Paramètres → Automatismes."],
+    article: "comptes-automatiques",
   },
   {
     id: "mois-comptable",

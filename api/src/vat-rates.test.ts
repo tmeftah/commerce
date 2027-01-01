@@ -10,18 +10,18 @@ describe("shared rules", () => {
   const expense = (more: object) => buildOperation("expense", { date: "2026-03-01", kind: "rent", treasury: "541", amount: 1_190_000, vat: 190_000, ...more }, A, split).entry!.lines.find((l) => l.account.startsWith("4366"))!;
 
   it("numbers the rates under their type, and never twice", () => {
-    expect(split.accounts.vatCollected).toEqual({ 1900: "436711", 1300: "436712", 700: "436713" });
-    const more = proposeVatAccounts(A, [1900, 600], { ...EMPTY, vatCollected: { 1900: "4367119", 700: "999" } }, (c) => c === "436664");
-    expect(more.vatCollected).toEqual({ 1900: "4367119", 1300: "436712", 700: "436713", 600: "436714" });
-    expect(more.vatDeductible[600]).toBe("436665");
+    expect(split.accounts.vatCollected).toEqual({ 1900: "4367119", 1300: "4367113", 700: "4367107" });
+    const more = proposeVatAccounts(A, [1900, 600], { ...EMPTY, vatCollected: { 1900: "43671900", 700: "999" } }, (c) => c === "4366606");
+    expect(more.vatCollected).toEqual({ 1900: "43671900", 1300: "4367113", 700: "4367107", 600: "4367106" });
+    expect(more.vatDeductible[600]).toBe("43666061");
     const all = Object.values(more).flatMap((x) => Object.values(x));
     expect(new Set(all).size).toBe(all.length);
   });
 
   it("tells the rate from the amounts, or says it can't", () => {
     expect([vatRateOf(1_000_000, 190_000, [1900, 1300, 700]), vatRateOf(1_000_000, 120_000, [1900, 1300, 700]), vatRateOf(10, 1, [1900, 1300, 700])]).toEqual([1900, null, null]);
-    expect(expense({})).toMatchObject({ account: "436661", label: "TVA 19 %" });
-    expect(expense({ vatBp: 700 }).account).toBe("436663");
+    expect(expense({})).toMatchObject({ account: "4366619", label: "TVA 19 %" });
+    expect(expense({ vatBp: 700 }).account).toBe("4366607");
     expect(expense({ vatBp: 0 })).toMatchObject({ account: "43666", label: null });
     expect(expense({ date: "2026-01-31" }).account).toBe("43666");
   });
@@ -64,9 +64,9 @@ describe("TVA accounts by rate", () => {
   afterAll(stopApp);
 
   it("changes nothing until it is asked for", async () => {
-    expect(ok(await admin.get(S))).toMatchObject({ vatByRate: false, vatFrom: null, vatAccounts: { vatCollected: { 1900: "436711" } } });
+    expect(ok(await admin.get(S))).toMatchObject({ vatByRate: false, vatFrom: null, vatAccounts: { vatCollected: { 1900: "4367119" } } });
     expect(await vat("02")).toEqual([["43671", 260_000, 0, 457_000], ["43666", 127_500, 0, 127_500], ["43662", 190_000, 0, 190_000]]);
-    expect(ok(await admin.get(`${L}/accounts`)).some((a: any) => a.code === "436711")).toBe(false);
+    expect(ok(await admin.get(`${L}/accounts`)).some((a: any) => a.code === "4367119")).toBe(false);
   });
 
   it("splits the open months, expenses typed by hand included, and leaves the validated one and the statements alone", async () => {
@@ -75,16 +75,16 @@ describe("TVA accounts by rate", () => {
     expect(ok(await put({ vatByRate: true }))).toMatchObject({ vatByRate: true, vatFrom: `${Y}-02-01` });
     expect(await vat("01")).toEqual([["43671", 197_000, 0, 197_000]]);
     expect(await vat("02")).toEqual([
-      ["436711", 190_000, 0, 190_000], ["436713", 70_000, 0, 70_000], ["43671", 0, 0, 197_000],
-      ["436661", 76_000, 0, 76_000], ["436662", 26_000, 0, 26_000], ["436663", 7_000, 0, 7_000], ["43666", 18_500, 0, 18_500],
-      ["436621", 190_000, 0, 190_000],
+      ["4367119", 190_000, 0, 190_000], ["4367107", 70_000, 0, 70_000], ["43671", 0, 0, 197_000],
+      ["4366619", 76_000, 0, 76_000], ["4366613", 26_000, 0, 26_000], ["4366607", 7_000, 0, 7_000], ["43666", 18_500, 0, 18_500],
+      ["4366219", 190_000, 0, 190_000],
     ]);
-    expect(await taxLines(typed.id)).toEqual([["436663", "TVA 7 %", 7_000]]);
+    expect(await taxLines(typed.id)).toEqual([["4366607", "TVA 7 %", 7_000]]);
     expect(await taxLines(mixed.id)).toEqual([["43666", null, 18_500]]);
     expect(await statements()).toEqual(before);
     // an invoice of the validated month that changes now goes back to the account it came from
     ok(await admin.post(`/sales/documents/${january.id}/cancel`, { reason: "Erreur" }));
-    expect((await vat("02")).slice(0, 3)).toEqual([["436711", 190_000, 0, 190_000], ["436713", 70_000, 0, 70_000], ["43671", -197_000, 0, 0]]);
+    expect((await vat("02")).slice(0, 3)).toEqual([["4367119", 190_000, 0, 190_000], ["4367107", 70_000, 0, 70_000], ["43671", -197_000, 0, 0]]);
   });
 
   it("books a bank line on the account of its rate", async () => {
@@ -92,7 +92,7 @@ describe("TVA accounts by rate", () => {
     ok(await admin.post(`${L}/bank/${bank}/import`, { rows: [{ date: `${Y}-02-20`, label: "COMMISSION", amount: -11_900 }] }));
     const [l] = ok(await admin.get(`${L}/bank/${bank}`)).todo;
     const e = ok(await admin.post(`${L}/bank/lines/${l.id}/entry`, { account: "627", vatBp: 1900, label: null, remember: false }), 201);
-    expect(await taxLines(e.id)).toEqual([["436661", "TVA 19 %", 1_900]]);
+    expect(await taxLines(e.id)).toEqual([["4366619", "TVA 19 %", 1_900]]);
   });
 
   it("empties every account of a month once its declaration is filed", async () => {
@@ -103,8 +103,8 @@ describe("TVA accounts by rate", () => {
     const { declaration } = ok(await admin.get(url));
     ok(await admin.post(`${url}/file`, { filedOn: `${Y}-03-20`, reference: "Q", total: declaration.total, vatCredit: declaration.vat.credit }));
     const rows = await vat("02");
-    expect(rows.find((r: any) => r[0] === "436661")).toEqual(["436661", 77_900, 77_900, 0]);
-    expect(rows.find((r: any) => r[0] === "436621")).toEqual(["436621", 190_000, 190_000, 0]);
+    expect(rows.find((r: any) => r[0] === "4366619")).toEqual(["4366619", 77_900, 77_900, 0]);
+    expect(rows.find((r: any) => r[0] === "4366219")).toEqual(["4366219", 190_000, 190_000, 0]);
     expect(rows.every((r: any) => r[3] === 0), JSON.stringify(rows)).toBe(true);
     const sum = ok(await admin.get(`${L}/balance?from=${Y}-01-01&to=${Y}-12-31`)).items.reduce((n: number, r: any) => n + r.closing, 0);
     expect(sum).toBe(0);
@@ -114,16 +114,16 @@ describe("TVA accounts by rate", () => {
     const { vatAccounts: v } = ok(await admin.get(S));
     const collected = (code: string) => put({ vatAccounts: { ...v, vatCollected: { ...v.vatCollected, 1900: code } } });
     for (const code of ["43671", "707", v.vatCollected[700], "43678"]) expect((await collected(code)).data.error?.fields?.["vatAccounts.vatCollected.1900"], code).toBeTruthy();
-    ok(await collected("4367119"));
-    expect((await vat("02"))[0]).toEqual(["4367119", 190_000, 190_000, 0]);
-    ok(await put({ vatAccounts: { ...v, vatDeductible: { ...v.vatDeductible, 700: "4366607" } } }));
-    expect(await taxLines(typed.id)).toEqual([["4366607", "TVA 7 %", 7_000]]);
-    expect((await admin.del(`${L}/accounts/4366607`)).status).toBe(409);
+    ok(await collected("43671900"));
+    expect((await vat("02"))[0]).toEqual(["43671900", 190_000, 190_000, 0]);
+    ok(await put({ vatAccounts: { ...v, vatDeductible: { ...v.vatDeductible, 700: "43666700" } } }));
+    expect(await taxLines(typed.id)).toEqual([["43666700", "TVA 7 %", 7_000]]);
+    expect((await admin.del(`${L}/accounts/43666700`)).status).toBe(409);
   });
 
   it("gives a rate that appears later its own account", async () => {
     await doc("purchases", `${Y}-03-05`, [line(100_000, 600)], { supplierReference: "C" });
-    expect((await vat("03")).find((r: any) => r[1] === 6_000)[0]).toBe("436664");
+    expect((await vat("03")).find((r: any) => r[1] === 6_000)[0]).toBe("4366606");
   });
 
   it("goes back to one account, for the open months only", async () => {
@@ -136,6 +136,6 @@ describe("TVA accounts by rate", () => {
     expect((await vat("03")).filter((r: any) => r[1])).toEqual([["43666", 25_000, 0, 25_000]]);
     expect(await statements()).toEqual(before);
     ok(await put({ vatByRate: true }));
-    expect((await vat("03")).filter((r: any) => r[1])).toEqual([["436661", 19_000, 0, 19_000], ["436664", 6_000, 0, 6_000]]);
+    expect((await vat("03")).filter((r: any) => r[1])).toEqual([["4366619", 19_000, 0, 19_000], ["4366606", 6_000, 0, 6_000]]);
   });
 });

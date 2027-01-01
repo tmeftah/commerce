@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { estimateIncomeTax, formatAmount, MONTH_NAMES, periodEnd, periodLabel, shiftPeriod, type JournalCode } from "@app/shared";
+import { estimateIncomeTax, formatAmount, VAT_KINDS, type LedgerRole, MONTH_NAMES, periodEnd, periodLabel, shiftPeriod, type JournalCode } from "@app/shared";
 import { nextSequence } from "../../core/services";
 import { db, type Tx } from "../../db/client";
 import { raw } from "../../db/raw";
@@ -10,8 +10,9 @@ import { isModuleEnabled } from "../hooks";
 import { depreciationAccount, listAssets } from "./assets";
 import { creditBefore } from "./declarations";
 import { balanceOf, statements, trialBalance } from "./reports";
+import { checkParties } from "./entries";
 import { ledgerAssets, ledgerEntries, ledgerYears } from "./schema";
-import { assertAccounts, assertOpenEntryDate, closedYears, ledgerSettings, saveLedgerSettings, startedOn } from "./settings";
+import { assertAccounts, assertOpenEntryDate, closedYears, currentAccount, firstOpenDay, ledgerSettings, proposedVatAccounts, saveLedgerSettings, saveVatSplit, startedOn, vatSplit, type LedgerSettings } from "./settings";
 import { balancesBefore, forgetSync, insertEntry, LineSet, syncLedger, type DraftLine } from "./sync";
 
 const yearEnd = (y: string) => `${y}-12-31`;
@@ -22,6 +23,8 @@ const isClosed = (y: string, tx: Tx) => closedYears(tx).some((x) => x.year === y
 export function startLedger(year: string, tx: Tx = db) {
   const s = ledgerSettings(tx);
   if (s.lockedUntil) throw conflict("Des mois sont déjà validés : la date de départ ne change plus.");
+  const typed = raw().get<{ n: number }>("select count(*) as n from ledger_entries where hash is null and coalesce(source_key, '') <> 'opening' and date < ?", `${year}-01-01`)!.n;
+  if (typed) throw conflict(`Des écritures saisies (${typed}) sont avant le 01/01/${year} : supprimez-les d'abord, ou gardez l'ancienne année de départ.`);
   saveLedgerSettings({ startedOn: `${year}-01-01` }, tx);
   if (raw().get("select 1 from ledger_entries where source_key = 'opening'")) raw().run("update ledger_entries set date = ? where source_key = 'opening'", `${year}-01-01`);
   forgetSync();
@@ -48,13 +51,58 @@ export function saveOpening(lines: DraftLine[], user: AuthUser, tx: Tx = db) {
   for (const l of lines) set.add(l.account, l.debit - l.credit, l.partyId && l.partyKind ? { kind: l.partyKind, id: l.partyId } : undefined);
   const clean = set.lines;
   if (clean.length) assertAccounts(clean.map((l) => l.account), tx);
+  checkParties(clean, tx);
   if (clean.some((l) => /^[67]/.test(l.account))) throw validationError({ lines: "Les soldes de départ n'ont que des comptes de bilan (classes 1 à 5) : les charges et produits repartent à zéro." });
   const gap = clean.reduce((n, l) => n + l.debit - l.credit, 0);
   if (gap) throw validationError({ lines: `Il manque ${formatAmount(Math.abs(gap))} DT au ${gap > 0 ? "crédit" : "débit"} pour que les soldes soient équilibrés.` });
   tx.delete(ledgerEntries).where(eq(ledgerEntries.sourceKey, "opening")).run();
-  if (clean.length) insertEntry({ journal: "AN", date: start, label: `Soldes au ${frDate(start)}`, sourceKey: "opening", createdBy: user.id }, clean);
+  if (clean.length) insertEntry({ journal: "AN", date: start, label: `Soldes au ${frDate(start)}`, sourceKey: "opening", createdBy: user.id, facts: JSON.stringify(balancesBefore(start, tx)) }, clean);
   forgetSync();
   syncLedger(tx);
+}
+
+/** A document from before the first day changed after the opening balances were saved: they no longer say the same. */
+export function openingChanged(tx: Tx = db): boolean {
+  const saved = raw().get<{ facts: string | null }>("select facts from ledger_entries where source_key = 'opening'")?.facts;
+  return !!saved && saved !== JSON.stringify(balancesBefore(startedOn(tx), tx));
+}
+
+/* ───────────────────────────── replaced accounts ───────────────────────────── */
+
+/** Accounts that entries of the application fill and empty: replaced, what they hold has to follow. The others (rent, bank…) are only a default. */
+const FOLLOWED: LedgerRole[] = [
+  "customers", "suppliers", "checksReceived", "draftsReceived", "draftsPayable", ...VAT_KINDS, "vatDue", "vatCredit", "vatAdjust", "fodecCollected", "stampCollected", "withheldByUs", "withheldFromUs", "taxesDue",
+  "salariesDue", "socialDue", "instalments", "incomeTaxDue", "stock",
+];
+/** An account was replaced in the settings. Open entries go to the new one; what validated months left on the old one is carried over. */
+export function followAccounts(before: LedgerSettings, tx: Tx = db) {
+  const s = ledgerSettings(tx);
+  const used = new Set<string>(Object.values(s.accounts));
+  const pairs = FOLLOWED.map((r) => ({ from: before.accounts[r], to: s.accounts[r] }));
+  if (vatSplit(before)) for (const k of VAT_KINDS) for (const [rate, from] of Object.entries(before.vatAccounts[k])) pairs.push({ from, to: s.vatAccounts[k][rate] ?? from });
+  const moved = pairs.filter((p) => p.from !== p.to && !used.has(p.from));
+  for (const p of moved) {
+    raw().run("update ledger_lines set account = ? where account = ? and entry_id in (select id from ledger_entries where number is null and hash is null and coalesce(source_key, '') not like 'carry:%')", p.to, p.from);
+  }
+  if (moved.length) saveLedgerSettings({ moves: [...s.moves, ...moved] }, tx);
+  carryMoved(tx);
+}
+/** The entry that empties the replaced accounts, on the first open day. Made again when a month is reopened. */
+function carryMoved(tx: Tx) {
+  raw().run("delete from ledger_entries where source_key like 'moved:%' and number is null");
+  const s = ledgerSettings(tx);
+  if (!s.lockedUntil) return;
+  const day = firstOpenDay(s);
+  const trial = trialBalance(`${s.lockedUntil.slice(0, 4)}-01-01`, s.lockedUntil, true, tx);
+  for (const from of new Set(s.moves.map((m) => m.from))) {
+    const to = currentAccount(s, from);
+    const set = new LineSet();
+    if (to !== from) for (const r of trial) if (r.account === from) {
+      const party = r.partyId ? { kind: r.partyKind!, id: r.partyId } : undefined;
+      set.add(from, -r.closing, party).add(to, r.closing, party);
+    }
+    if (set.lines.length) insertEntry({ journal: "OD", date: day, label: `Changement de compte : ${from} devient ${to}`, sourceKey: `moved:${from}:${day}` }, set.lines);
+  }
 }
 
 /* ───────────────────────────── validating the months ───────────────────────────── */
@@ -116,6 +164,12 @@ export function reopenFrom(period: string, tx: Tx = db) {
   }
   const start = s.startedOn!.slice(0, 7);
   saveLedgerSettings({ lockedUntil: period <= start ? null : periodEnd(shiftPeriod(period, -1)) }, tx);
+  // a correction and what it corrects, both open again: the document alone says what is right
+  const pairs = raw().all<{ a: number; b: number }>("select x.id as a, y.id as b from ledger_entries x join ledger_entries y on y.source_key = x.source_key || '#x' where x.source_key like '%#%' and x.number is null and y.number is null");
+  for (const p of pairs) raw().run("delete from ledger_entries where id in (?, ?)", p.a, p.b);
+  const now = ledgerSettings(tx);
+  saveVatSplit({ on: !!vatSplit(now), accounts: proposedVatAccounts(now, tx) }, now, tx, true);
+  carryMoved(tx);
   forgetSync();
   syncLedger(tx);
 }

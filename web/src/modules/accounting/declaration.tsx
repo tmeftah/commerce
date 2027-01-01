@@ -257,6 +257,9 @@ function Inputs({ v, previousCredit, typed, editable, errors, set }: { v: Declar
             {amount("vatRepayOther", "TVA à reverser")}
             {amount("vatDeductionOther", "TVA à déduire")}
           </div>
+          {typed && typed.income.vat > 0 && (
+            <FromBooks text={`${formatAmount(typed.income.vat)} de TVA sur d'autres recettes`} editable={editable} state={compare(typed.income.vat, v.vatRepayOther)} take={() => set("vatRepayOther", typed.income.vat)} />
+          )}
           {amount("exports", "Dont exportations", "Comprises dans les ventes sans TVA ; taux réduit de TCL.")}
           <Rows label="Autres retenues à la source" add="Ajouter une retenue" rows={v.otherWithholdings} withBase errors={errors} name="otherWithholdings" onChange={(r) => set("otherWithholdings", r.map((x) => ({ label: x.label, base: x.base ?? 0, amount: x.amount })))} />
           <Rows label="Autres taxes" add="Ajouter une taxe" rows={v.otherTaxes} errors={errors} name="otherTaxes" onChange={(r) => set("otherTaxes", r.map(({ label, amount }) => ({ label, amount })))} />
