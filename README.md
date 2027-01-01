@@ -690,7 +690,7 @@ Code: `web/src/modules/home/`, `shared/src/radar.ts`, `api/src/core/radar.ts`. "
 
 The first support of the customer is in the app: `F1` or the `?` of any screen opens the help of that screen, `/help`
 is the whole handbook. It holds articles, playable examples, simulators, guided tours, decision assistants, the
-explanation of every refusal, and the change log. All of it is in `web/src/modules/help/`:
+explanation of every refusal, and the change log. It also answers questions (see *Asking* below). All of it is in `web/src/modules/help/`:
 
 | To change | File |
 |---|---|
@@ -700,6 +700,8 @@ explanation of every refusal, and the change log. All of it is in `web/src/modul
 | A guided tour on the real screens | `content/tours.ts` |
 | A playable example (fictional data, no request) | `demo/scenes-*.tsx` |
 | A simulator (uses the calculations of `shared/`) | `labs.tsx` |
+| A real-life situation, its figures, entries and « Et si » | `cases/content/<group>.ts` |
+| Words people use for the same thing (also Tunisian) | `SAME_WORDS` in `shared/src/ask.ts` |
 | **The change log. Its first entry is the version of the app** | `content/changelog.ts` |
 
 The texts take light marks, see `types.ts`: `**bold**`, `[[mod+s]]` a key, `{{Valider}}` a button, `[text](article-id)`.
@@ -715,6 +717,21 @@ a new version, add a release on top (same number as the git tag). `api/src/handb
 It can't see that a *calculation* or a *rule* changed, nor that an example (`demo/`) no longer looks like its screen:
 check those by hand. Reading progress is kept in the browser of each user, not in the database. The message for the
 support is only copied, nothing is sent.
+
+**Asking.** One field answers from four places. No AI service and no request outside the server: it matches words, it does not reason.
+
+- **The question** (`shared/src/ask.ts`): `parseQuestion` takes out amounts, rate, period and document numbers; `askTerms` widens
+  the other words with their synonyms. `help/search.ts` ranks articles, messages and situations with them.
+- **Situations** (`cases/`): a `Case` is a function of its figures (`play(values)`), so that everything shown follows from them.
+  The entries come from `cases/book.ts`, never typed by hand. `api/src/cases.test.ts` plays them with many figures, and compares
+  the entries of `book.ts` with those the real application writes. **When it fails after a change in the books, fix `book.ts`.**
+  `signals` ties a situation to the alerts of the dashboard it answers.
+- **The company's data**: the hook `ask.facts` (each module answers what it knows, with the rights of the user) and `ask.story`
+  (the life of a document, shown by `F1` on it). Code: `api/src/core/ask.ts`, `api/src/modules/*/ask.ts`.
+- **The memory** (`help_notes`, `help_questions`, `api/src/core/notes.ts`): private or team notes, tied to a screen, an article or a
+  situation. Reminders go to the dashboard. A question is stored only when its author clicks to keep it.
+
+A guided operation of the books opens filled in from an address: `/ledger?operation=expense&kind=energy&amount=240000` (millimes).
 
 ## Adding a module
 
@@ -742,6 +759,7 @@ Modules never import each other's internals. They meet through two extension poi
   - `sales.documents.list` and `purchases.documents.list`: add fields to document list rows
   - `sales.documents.payState` and `purchases.documents.payState`: filter those lists by payment state
   - `declaration.typedInBooks`, `declaration.inBooks` and `declaration.months`: what the taxes and the books say of each other
+  - `ask.facts` and `ask.story`: answers to a question from the module's data, and the life of a document (see *Asking*)
   Stock handles the document hooks, adds stock to lookups and gives the CMP; purchases adds supplier terms to lookups;
   payments imputes credit notes, guards cancellations, checks credit limits and adds payment state to lists.
 - **Web slots** (`web/src/modules/slots.tsx`). A screen renders `<Slot name="…" />`, and modules

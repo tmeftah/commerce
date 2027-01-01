@@ -12,7 +12,9 @@ import { byText, sorting } from "../lib/sort";
 import { hashPassword, isWeakPassword } from "../lib/password";
 import { allPermissionKeys, enabledModules } from "../modules/state";
 import type { ApiModule, AppEnv, AuthUser } from "../modules/types";
+import { askRoutes } from "./ask";
 import { can, loadPermissions, requirePerm } from "./auth";
+import { noteRoutes, NOTES, questionRoutes, searchNotes } from "./notes";
 import { RADAR, radarRoutes } from "./radar";
 import { audit, closingSettings, DEFAULT_COMPANY, getSetting, setSetting, userListFilters } from "./services";
 import { auditLog, listFilters, rolePermissions, roles, sessions, tableLayouts, userRoles, users } from "./schema";
@@ -298,6 +300,7 @@ export const coreModule: ApiModule = {
   permissions: [
     { key: RADAR.view, label: "Voir les alertes et l'argent attendu du tableau de bord (selon les autres droits)", group: "Pilotage" },
     { key: RADAR.manage, label: "Modifier l'objectif et les seuils d'alerte", group: "Pilotage" },
+    { key: NOTES, label: "Écrire des notes pour toute l'équipe et voir les questions sans réponse", group: "Aide" },
     { key: P.users, label: "Gérer les utilisateurs", group: "Utilisateurs" },
     { key: P.roles, label: "Gérer les rôles et permissions", group: "Utilisateurs" },
     { key: P.settings, label: "Modifier les paramètres de la société", group: "Paramètres" },
@@ -310,6 +313,9 @@ export const coreModule: ApiModule = {
       .route("/roles", rolesRoutes)
       .route("/settings", settingsRoutes)
       .route("/radar", radarRoutes)
+      .route("/ask", askRoutes)
+      .route("/notes", noteRoutes)
+      .route("/questions", questionRoutes)
       .route("/table-layouts", layoutRoutes)
       .route("/list-filters", filterRoutes)
       .get("/permissions", requirePerm(P.roles), (c) =>
@@ -347,13 +353,15 @@ export const coreModule: ApiModule = {
         });
       }),
   search: (database, q, user) => {
-    if (!(user.isSuperadmin || user.permissions.has(P.users))) return [];
-    return database
+    const notes = searchNotes(user, q);
+    if (!(user.isSuperadmin || user.permissions.has(P.users))) return notes;
+    const found = database
       .select({ id: users.id, name: users.name, username: users.username })
       .from(users)
       .where(or(like(users.name, `%${q}%`), like(users.username, `%${q}%`)))
       .limit(5).all()
       .map((u) => ({ type: "user", id: u.id, title: u.name, subtitle: `@${u.username}`, url: `/admin/users/${u.id}` }));
+    return [...found, ...notes];
   },
 };
 

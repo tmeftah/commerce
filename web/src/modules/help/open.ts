@@ -1,6 +1,6 @@
 // Opening the help panel and the guided tours, from anywhere.
 
-export interface HelpRequest { article?: string; message?: string }
+export interface HelpRequest { case?: string; article?: string; message?: string }
 const OPEN = "help:open";
 const TOUR = "help:tour";
 export const openHelp = (request: HelpRequest = {}) => void window.dispatchEvent(new CustomEvent(OPEN, { detail: request }));

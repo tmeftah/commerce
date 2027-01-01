@@ -16,6 +16,7 @@ import { searchWords } from "../products/service";
 import { customers } from "../sales/schema";
 import type { ApiModule, AppEnv, AuthUser } from "../types";
 import { paymentAllocations, paymentDeposits, payments } from "./schema";
+import { paymentsFacts, paymentsStory } from "./ask";
 import { paymentsRadar } from "./radar";
 import { seedPaymentsDemo } from "./seed";
 import {
@@ -498,5 +499,7 @@ export const paymentsModule: ApiModule = {
     "sales.documents.payState": (state) => payStateSql("sales", state),
     "purchases.documents.payState": (state) => payStateSql("purchases", state),
     "radar.report": ({ user, today, settings, range }) => paymentsRadar(viewableKinds(user), today, settings, range),
+    "ask.facts": ({ user, question }) => paymentsFacts(viewableKinds(user), question),
+    "ask.story": ({ user, today, module, id }) => paymentsStory(viewableKinds(user), user, today, module, id),
   },
 };

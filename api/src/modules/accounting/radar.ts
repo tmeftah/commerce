@@ -20,7 +20,7 @@ const active = (period: string) =>
  * The months that are over, latest first: all of them since the first declaration filed here, else the last
  * two (what came before was declared elsewhere).
  */
-function monthsToFollow(today: string): string[] {
+export function monthsToFollow(today: string): string[] {
   const filed = db.select({ period: taxDeclarations.period }).from(taxDeclarations).where(eq(taxDeclarations.status, "filed")).orderBy(asc(taxDeclarations.period)).all().map((r) => r.period);
   const last = shiftPeriod(today.slice(0, 7), -1);
   const first = filed[0] ?? shiftPeriod(last, -1);

@@ -6,16 +6,20 @@ import { keptQuantity, openQuantitySql } from "../../lib/chain";
 
 const add = <T>(rows: T[], of: (r: T) => number) => rows.reduce((n, r) => n + of(r), 0);
 
+/** Validated orders with something still to come, and what that rest is worth HT. */
+export const awaitedOrders = () =>
+  db.all<{ id: number; number: string; name: string; dueDate: string | null; amount: number }>(sql`
+    select id, number, name, dueDate, cast(round(sum(net * open * 1.0 / quantity)) as integer) as amount from (
+      select d.id, d.number, f.name, d.due_date as dueDate, l.net, l.quantity, ${openQuantitySql("purchases")} as open
+      from purchase_document_lines l join purchase_documents d on d.id = l.document_id join suppliers f on f.id = d.supplier_id
+      where d.type = 'order' and d.status = 'validated' and d.closed_at is null and l.quantity > 0
+    ) where open > 0 group by id order by amount desc`);
+
 /** What was ordered and has not come, and what was bought. */
 export function purchaseFigures(may: { orders: boolean; invoices: boolean }, today: string, { from, to, before }: RadarRange): RadarFigure[] {
   const figures: RadarFigure[] = [];
   if (may.orders) {
-    const open = db.all<{ id: number; number: string; name: string; dueDate: string | null; amount: number }>(sql`
-      select id, number, name, dueDate, cast(round(sum(net * open * 1.0 / quantity)) as integer) as amount from (
-        select d.id, d.number, f.name, d.due_date as dueDate, l.net, l.quantity, ${openQuantitySql("purchases")} as open
-        from purchase_document_lines l join purchase_documents d on d.id = l.document_id join suppliers f on f.id = d.supplier_id
-        where d.type = 'order' and d.status = 'validated' and d.closed_at is null and l.quantity > 0
-      ) where open > 0 group by id order by amount desc`);
+    const open = awaitedOrders();
     const late = open.filter((o) => o.dueDate && o.dueDate < today).length;
     figures.push({
       id: "purchases.awaited", area: "purchases", label: "Marchandise attendue, HT", value: add(open, (o) => o.amount), unit: "amount", url: "/purchases/t/commandes",
@@ -39,16 +43,20 @@ export function purchaseFigures(may: { orders: boolean; invoices: boolean }, tod
   return figures;
 }
 
-/** Goods received that the supplier has not invoiced: a debt that shows nowhere yet. */
-export function purchasesRadar(today: string, s: RadarSettings): RadarPart {
-  const old = raw().all<{ id: number; number: string; name: string; amount: number }>(
+/** Receipts dated before that day with something the supplier has not invoiced, and what it is worth. */
+export const uninvoicedReceipts = (before: string) =>
+  raw().all<{ id: number; number: string; name: string; amount: number }>(
     `select d.id, d.number, f.name, cast(round(sum(l.total * (l.quantity - l.billed) * 1.0 / l.quantity)) as integer) as amount
      from (select x.*, (select coalesce(sum(i.quantity - ${keptQuantity("purchases", "i.id")}), 0) from purchase_document_lines i join purchase_documents di on di.id = i.document_id
              where i.source_line_id = x.id and di.type = 'invoice' and di.status = 'validated') as billed from purchase_document_lines x where x.quantity > 0) l
      join purchase_documents d on d.id = l.document_id join suppliers f on f.id = d.supplier_id
      where d.type = 'receipt' and d.status = 'validated' and d.date < ? and l.quantity > l.billed
        and not exists (select 1 from purchase_document_lines s join purchase_documents sd on sd.id = s.document_id where s.id = l.source_line_id and sd.type = 'invoice')
-     group by d.id order by amount desc`, shiftDate(today, -s.uninvoicedDays));
+     group by d.id order by amount desc`, before);
+
+/** Goods received that the supplier has not invoiced: a debt that shows nowhere yet. */
+export function purchasesRadar(today: string, s: RadarSettings): RadarPart {
+  const old = uninvoicedReceipts(shiftDate(today, -s.uninvoicedDays));
   const url = "/purchases/t/receptions";
   return {
     signals: [old.length

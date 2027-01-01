@@ -5,7 +5,7 @@ import { useHotkey } from "@/lib/hotkeys";
 import { APP_VERSION } from "./content/changelog";
 import { useHelpState } from "./state";
 
-type Tab = "" | "exemples" | "messages" | "nouveautes";
+type Tab = "" | "cas" | "memoire" | "exemples" | "messages" | "nouveautes";
 
 /** Frame of the handbook pages. */
 export function HelpShell({ children, wide }: { children: ReactNode; wide?: boolean }) {
@@ -13,13 +13,15 @@ export function HelpShell({ children, wide }: { children: ReactNode; wide?: bool
   const { pathname } = useLocation();
   const { hasNews } = useHelpState();
   const part = pathname.split("/")[2] ?? "";
-  const tab: Tab = part === "exemples" || part === "messages" || part === "nouveautes" ? part : "";
+  const tab: Tab = part === "cas" || part === "memoire" || part === "exemples" || part === "messages" || part === "nouveautes" ? part : "";
   useHotkey("escape", () => navigate("/help"), { enabled: pathname !== "/help" });
   return (
     <div className="flex h-full flex-col">
-      <PageHeader help={false} title="Aide et manuel" subtitle="Tout ce que l'application sait faire, et comment" actions={<span className="text-[12px] text-fg-subtle">Version {APP_VERSION}</span>}>
+      <PageHeader help={false} title="Aide et manuel" subtitle="Posez une question : sur l'application, sur vos chiffres, sur ce qui vous arrive" actions={<span className="text-[12px] text-fg-subtle">Version {APP_VERSION}</span>}>
         <Tabs<Tab> value={tab} onChange={(v) => navigate(v ? `/help/${v}` : "/help")} tabs={[
-          { value: "", label: "Manuel" },
+          { value: "", label: "Demander" },
+          { value: "cas", label: "Situations" },
+          { value: "memoire", label: "Mémoire" },
           { value: "exemples", label: "S'entraîner" },
           { value: "messages", label: "Messages expliqués" },
           { value: "nouveautes", label: <>Nouveautés{hasNews && <span className="size-1.5 rounded-full bg-promo" aria-label="non lues" />}</> },

@@ -1,7 +1,7 @@
-import { useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { useEffect, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { ArrowRight, Check, CircleAlert, Info, ListTodo, Scale, Search } from "lucide-react";
-import { ASSET_KINDS, EXPENSES, formatAmount, normalizeSearch, periodEnd, periodLabel, type OperationId, type OperationInput } from "@app/shared";
+import { ASSET_KINDS, EXPENSES, formatAmount, normalizeSearch, operationDef, periodEnd, periodLabel, type OperationId, type OperationInput } from "@app/shared";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useSave } from "@/lib/form";
@@ -69,14 +69,31 @@ function Start({ first }: { first: string | null }) {
 /* ───────────────────────────── every day ───────────────────────────── */
 
 type Pick = { id: OperationId; inputs?: Partial<OperationInput> };
+/** "?operation=expense&kind=energy&amount=240000": an operation prepared elsewhere, by the handbook for example. */
+function prepared(params: URLSearchParams): Pick | null {
+  const def = operationDef(params.get("operation") ?? "");
+  if (!def) return null;
+  const inputs: Partial<OperationInput> = {};
+  for (const f of [...def.fields, { key: "date", type: "text" }]) {
+    const x = params.get(f.key);
+    if (!x || f.type === "parts") continue;
+    if (f.type !== "amount" && f.type !== "vat") inputs[f.key] = x;
+    else if (Number(x) > 0) inputs[f.key] = Math.round(Number(x));
+  }
+  return { id: def.id, inputs };
+}
 
 function Home({ o }: { o: Running }) {
   const { can } = useAuth();
   const settings = useLedgerSettings().data;
+  const [params, setParams] = useSearchParams();
+  const edit = can(RIGHTS.edit);
   const [operation, setOperation] = useState<Pick | null>(null);
+  useEffect(() => { const p = edit && prepared(params); if (p) setOperation(p); }, [params, edit]);
+  /** Closed: the address no longer opens it. */
+  const closeOperation = () => { setOperation(null); if (params.has("operation")) setParams({}, { replace: true }); };
   const [pay, setPay] = useState<string | null>(null);
   const [typing, setTyping] = useState<{ model?: number; date?: string } | null>(null);
-  const edit = can(RIGHTS.edit);
   return (
     <div className="mx-auto flex max-w-[1400px] flex-col gap-5 p-6">
       <Result o={o} accounts={settings?.accounts} />
@@ -85,7 +102,7 @@ function Home({ o }: { o: Running }) {
         {edit && <Operations habits={o.habits} onPick={setOperation} models={o.models} onModel={(model) => setTyping({ model })} onFree={() => setTyping({})} />}
         <Todos todo={o.todo} edit={edit} run={(t) => (t.action?.kind === "pay-declaration" ? setPay(t.action.period) : t.action?.kind === "model" ? setTyping({ model: t.action.model, date: t.action.date }) : t.action && setOperation({ id: t.action.operation, inputs: t.action.inputs }))} />
       </div>
-      {operation && settings && <OperationDialog id={operation.id} initial={operation.inputs} settings={settings} onClose={() => setOperation(null)} />}
+      {operation && settings && <OperationDialog id={operation.id} initial={operation.inputs} settings={settings} onClose={closeOperation} />}
       {typing && <EntryDialog id="new" {...typing} onClose={() => setTyping(null)} />}
       {pay && <PayDeclarationDialog period={pay} onClose={() => setPay(null)} />}
     </div>

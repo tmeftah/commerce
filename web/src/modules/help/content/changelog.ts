@@ -11,6 +11,11 @@ export const CHANGELOG: Release[] = [
     title: "Modèles d'impression, filtres, tri et totaux",
     summary: "Vos documents s'impriment avec votre mise en page. Les listes se filtrent en quelques mots, se trient d'un clic, additionnent leurs montants, et chacun choisit ses colonnes.",
     changes: [
+      { kind: "new", topic: "start", text: "**Posez une question** avec vos mots : « facture STEG 240 DT », « qui me doit de l'argent ». L'aide répond avec votre montant, ou avec les chiffres de vos documents. Aussi dans [[mod+k]].", article: "poser-une-question" },
+      { kind: "new", topic: "start", text: "**Situations** : chèque impayé, facture oubliée, marchandise cassée, déclaration en retard… Des cas réels joués étape par étape, avec les écritures et l'effet sur votre argent. Changez les montants, essayez les « Et si… ».", article: "situations" },
+      { kind: "new", topic: "start", text: "**L'histoire d'un document** : sur une facture ou un règlement, [[f1]] raconte ce qui s'est passé, où cela en est et ce que vous pouvez faire.", article: "poser-une-question" },
+      { kind: "new", topic: "start", text: "**La mémoire de la société** : notes et rappels de l'équipe, retrouvés en posant une question. Une question sans réponse se garde, et un collègue y répond.", article: "memoire" },
+      { kind: "better", topic: "start", text: "**Alertes du tableau de bord** : {{Que faire ?}} ouvre la situation qui correspond.", article: "situations" },
       { kind: "new", topic: "ledger", text: "**Comptabilité** : journal, grand livre, balance, bilan et état de résultat, selon le plan comptable tunisien. Vos factures et règlements deviennent des écritures tout seuls.", article: "comptabilite-demarrer" },
       { kind: "new", topic: "ledger", text: "**Accueil comptable** : une liste de ce qu'il y a à faire, avec un bouton pour chaque point. Loyer, salaires, crédit, apport : dites ce qui s'est passé, l'application choisit les comptes.", article: "saisir-operation" },
       { kind: "new", topic: "ledger", text: "**Banque** : importez le relevé en Excel ou CSV. L'application relie ce qui correspond, propose une réponse pour le reste et retient vos choix.", article: "rapprocher-banque" },

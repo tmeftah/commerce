@@ -11,7 +11,8 @@ import { CHANGELOG } from "../../web/src/modules/help/content/changelog";
 import { explain, MESSAGES } from "../../web/src/modules/help/content/messages";
 import { RIGHTS } from "../../web/src/modules/help/content/rights";
 import { TOURS, tour } from "../../web/src/modules/help/content/tours";
-import { searchHelp, textsOf } from "../../web/src/modules/help/search";
+import { CASES, valuesOf } from "../../web/src/modules/help/cases/content";
+import { caseTexts, searchHelp, textsOf } from "../../web/src/modules/help/search";
 import { TOPICS } from "../../web/src/modules/help/types";
 
 const API = import.meta.dirname;
@@ -25,7 +26,12 @@ const webText = webSource.map((s) => s.text).join("\n");
 /** Addresses of the screens, as the modules declare them (print views aside). */
 const routes = webSource.filter((s) => /^modules\/\w+\/index\.tsx$/.test(s.file))
   .flatMap((s) => s.text.split("{ path: ").slice(1).filter((x) => !/^[^}]*bare: true/.test(x.replace(/\/>/g, ""))).map((x) => /^"([^"]+)"/.exec(x)![1]));
-const exists = (url: string) => routes.some((r) => new RegExp(`^${r.replace(/:\w+/g, "[^/]+")}$`).test(url.split("?")[0]));
+/** The pages of the handbook itself: they can be opened, but need no article. */
+const own = [...fs.readFileSync(path.join(WEB, "modules/help/index.tsx"), "utf8").matchAll(/\{ path: "([^"]+)"/g)].map((m) => m[1]);
+const exists = (url: string) => [...routes, ...own].some((r) => new RegExp(`^${r.replace(/:\w+/g, "[^/]+")}$`).test(url.split("?")[0]));
+
+/** Every moment of the situations, with the figures they come with and those of each « Et si ». */
+const moments = CASES.flatMap((c) => [valuesOf(c), ...(c.whatIf ?? []).flatMap((w) => (w.set ? [{ ...valuesOf(c), ...w.set }] : []))].flatMap((v) => c.play(v)).map((m) => ({ at: c.id, ...m })));
 
 const ids = (list: { id: string }[]) => list.map((x) => x.id);
 const unique = (list: string[]) => list.filter((x, i) => list.indexOf(x) !== i);
@@ -36,6 +42,7 @@ const texts: { at: string; x: string }[] = [
   ...MESSAGES.flatMap((m) => [m.why, ...m.fix].map((x) => ({ at: `message ${m.id}`, x }))),
   ...ASSISTANTS.flatMap((a) => Object.values(a.nodes).flatMap((n) => [n.note ?? "", ...(n.answer?.steps ?? [])]).map((x) => ({ at: `assistant ${a.id}`, x }))),
   ...TOURS.flatMap((t) => t.steps.map((s) => ({ at: `tour ${t.id}`, x: s.say }))),
+  ...CASES.flatMap((c) => [...caseTexts(c), ...(c.whatIf ?? []).filter((w) => w.set).flatMap((w) => c.play({ ...valuesOf(c), ...w.set }).flatMap((m) => [m.text ?? "", ...(m.steps ?? [])]))].map((x) => ({ at: `situation ${c.id}`, x }))),
   ...CHANGELOG.flatMap((r) => r.changes.map((c) => ({ at: `version ${r.version}`, x: c.text }))),
 ];
 
@@ -60,6 +67,7 @@ describe("handbook: links", () => {
   it("opens screens that exist", () => {
     const urls = [
       ...ARTICLES.flatMap((a) => (a.open ? [a.open.to] : [])),
+      ...moments.flatMap((m) => (m.open ? [m.open.to] : [])),
       ...read(path.join(WEB, "modules/help/demo"), (f) => f.endsWith(".tsx")).flatMap((s) => [...s.text.matchAll(/\bto: "(\/[^"]*)"/g)].map((m) => m[1])),
     ];
     expect(urls.length).toBeGreaterThan(30);
@@ -128,7 +136,7 @@ describe("handbook: the rights", () => {
     const shared = (l: string) => rights.filter((p) => p.label === l).length > 1;
     const labels = new Map(rights.map((p) => [p.key, shared(p.label) ? `${p.group} → ${p.label}` : p.label]));
     expect(Object.entries(RIGHTS).filter(([k, v]) => labels.get(k) !== v).map(([k, v]) => ({ right: k, handbook: v, app: labels.get(k) }))).toEqual([]);
-    for (const r of [...ARTICLES.map((a) => a.right), ...TOURS.map((t) => t.right)]) if (r) expect(RIGHTS[r], r).toBeDefined();
+    for (const r of [...ARTICLES.map((a) => a.right), ...TOURS.map((t) => t.right), ...moments.map((m) => m.open?.right)]) if (r) expect(RIGHTS[r], r).toBeDefined();
     // « Label » after "le droit" is a right too
     const quoted = texts.flatMap(({ at, x }) => [...x.matchAll(/le droit « (.+?) »/g)].map((m) => ({ at, name: m[1] })));
     expect(quoted.filter((q) => ![...labels.values()].some((l) => l.startsWith(q.name)))).toEqual([]);
@@ -176,7 +184,8 @@ describe("handbook: the messages", () => {
 });
 
 describe("handbook: search", () => {
-  const first = (q: string, n = 3) => searchHelp(q).slice(0, n).map((h) => (h.type === "article" ? h.article.id : h.type === "message" ? h.message.id : h.assistant.id));
+  // a situation may come first: the article is never far
+  const first = (q: string, n = 4) => searchHelp(q).slice(0, n).map((h) => (h.type === "article" ? h.article.id : h.type === "message" ? h.message.id : h.type === "case" ? h.case.id : h.assistant.id));
   it.each([
     ["comment faire un avoir", "faire-avoir"],
     ["cheque impayé", "cheques-et-traites"],

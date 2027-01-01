@@ -2,23 +2,27 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router";
 import { ArrowLeft, ExternalLink, Search, X } from "lucide-react";
 import { useHotkey } from "@/lib/hotkeys";
-import { cn } from "@/lib/utils";
+import { cn, useDebounced } from "@/lib/utils";
+import { Answer, storyOf, StoryView, useAnswer } from "./ask";
 import { AssistantBox } from "./assistant";
+import { caseOf } from "./cases/content";
+import { casesAt } from "./cases/here";
+import { CaseView } from "./cases/view";
+import { NotesHere } from "./notes";
 import { Blocks } from "./blocks";
 import { article, articlesFor } from "./content";
 import { ASSISTANTS, assistant } from "./content/assistants";
 import { explain, MESSAGES } from "./content/messages";
 import { Explanation } from "./explain";
-import { HitList } from "./results";
 import { RichText } from "./rich";
 import { useHelpScope } from "./scope";
-import { searchHelp, type HelpHit } from "./search";
+import type { HelpHit } from "./search";
 import { onHelpOpen, windowOpen } from "./open";
 import { StillStuck } from "./support";
 
-type View = { type: "article" | "message" | "assistant"; id: string };
-const viewUrl = (v: View | undefined) => (!v ? "/help" : v.type === "article" ? `/help/a/${v.id}` : v.type === "message" ? `/help/messages/${v.id}` : `/help/q/${v.id}`);
-const toView = (h: HelpHit): View => (h.type === "article" ? { type: "article", id: h.article.id } : h.type === "message" ? { type: "message", id: h.message.id } : { type: "assistant", id: h.assistant.id });
+type View = { type: "article" | "message" | "assistant" | "case"; id: string };
+const viewUrl = (v: View | undefined) => (!v ? "/help" : v.type === "case" ? `/help/cas/${v.id}` : v.type === "article" ? `/help/a/${v.id}` : v.type === "message" ? `/help/messages/${v.id}` : `/help/q/${v.id}`);
+const toView = (h: HelpHit): View => (h.type === "case" ? { type: "case", id: h.case.id } : h.type === "article" ? { type: "article", id: h.article.id } : h.type === "message" ? { type: "message", id: h.message.id } : { type: "assistant", id: h.assistant.id });
 
 /** F1: help about the current screen, next to the work in progress. Under the page header, whose buttons stay in reach. */
 export function HelpPanel() {
@@ -28,7 +32,7 @@ export function HelpPanel() {
   const [stack, setStack] = useState<View[]>([]);
   const input = useRef<HTMLInputElement>(null);
   const body = useRef<HTMLDivElement>(null);
-  const { inScope } = useHelpScope();
+  const { inScope, hasCase } = useHelpScope();
   const here = useMemo(() => articlesFor(pathname).filter(inScope), [pathname, inScope]);
   const inHandbook = pathname.startsWith("/help");
   const view = stack[stack.length - 1];
@@ -46,7 +50,7 @@ export function HelpPanel() {
   request.current = show;
   useEffect(() => onHelpOpen((r) => {
     const m = explain(r.message);
-    request.current(r.article ? { type: "article", id: r.article } : m ? { type: "message", id: m.id } : undefined);
+    request.current(r.case ? { type: "case", id: r.case } : r.article ? { type: "article", id: r.article } : m ? { type: "message", id: m.id } : undefined);
   }), []);
   useHotkey("f1", () => (open && !windowOpen() ? setOpen(false) : show()), { inInputs: true, global: true });
 
@@ -60,13 +64,18 @@ export function HelpPanel() {
     body.current?.scrollTo(0, 0);
     body.current?.focus({ preventScroll: true });
   };
-  const hits = useMemo(() => searchHelp(q, 10).filter((h) => h.type !== "article" || inScope(h.article)), [q, inScope]);
+  const asked = useDebounced(q.trim(), 250);
+  const { hits } = useAnswer(asked);
   if (!open || inHandbook) return null;
 
   const a = view?.type === "article" ? article(view.id) : undefined;
   const m = view?.type === "message" ? MESSAGES.find((x) => x.id === view.id) : undefined;
+  const c = view?.type === "case" && hasCase(view.id) ? caseOf(view.id) : undefined;
   const s = view?.type === "assistant" ? assistant(view.id) : undefined;
   const openArticle = (id: string) => go({ type: "article", id });
+  const openCase = (id: string) => go({ type: "case", id });
+  const story = storyOf(pathname);
+  const near = casesAt(pathname).filter((x) => hasCase(x.id)).slice(0, 5);
   const topics = new Set(here.map((x) => x.topic as string));
   const questions = ASSISTANTS.filter((x) => x.module && topics.has(x.module));
   const iconButton = "flex size-7 items-center justify-center rounded-md text-fg-subtle hover:bg-hover hover:text-fg";
@@ -87,7 +96,7 @@ export function HelpPanel() {
         {view && <button type="button" className={iconButton} aria-label="Retour" title="Retour" onClick={() => { setStack(stack.slice(0, -1)); setQ(""); }}><ArrowLeft size={15} /></button>}
         <div className="relative min-w-0 flex-1">
           <Search size={13} className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-fg-subtle" />
-          <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} aria-label="Chercher dans l'aide" placeholder="Une question, ou un message affiché"
+          <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} aria-label="Chercher dans l'aide" placeholder="Posez une question"
             onKeyDown={(e) => { if (e.key === "Enter" && hits[0]) go(toView(hits[0])); }}
             className="h-7 w-full rounded-md bg-subtle pl-7 pr-2 text-[13px] outline-none focus-visible:outline-1" />
         </div>
@@ -96,13 +105,19 @@ export function HelpPanel() {
       </div>
       <div ref={body} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto p-4 outline-none">
         {q.trim() ? (
-          hits.length ? <div className="-mx-2"><HitList narrow active={0} hits={hits} onPick={(h) => go(toView(h))} /></div> : <p className="py-6 text-center text-[13px] text-fg-muted">Rien trouvé. Essayez un seul mot, par exemple « avoir » ou « chèque ».</p>
+          asked && <Answer narrow q={asked} onHit={(h) => go(toView(h))} onCase={openCase} onArticle={openArticle} />
         ) : a ? (
           <article>
             <h2 className="text-[16px] font-semibold leading-snug tracking-[-0.02em]">{a.title}</h2>
             <p className="mb-4 mt-1 text-[13px] leading-relaxed text-fg-muted"><RichText onArticle={openArticle}>{a.summary}</RichText></p>
             <Blocks narrow blocks={a.blocks} onArticle={openArticle} />
             {!!a.related?.length && <Links title="Voir aussi" ids={a.related.filter((id) => { const x = article(id); return !!x && inScope(x); })} onPick={openArticle} />}
+          </article>
+        ) : c ? (
+          <article>
+            <h2 className="mb-2 text-[16px] font-semibold leading-snug tracking-[-0.02em]">{c.title}</h2>
+            <CaseView key={c.id} narrow case={c} onCase={openCase} onArticle={openArticle} />
+            <NotesHere className="mt-6 border-t border-border pt-4" place={`case:${c.id}`} about={c.title} />
           </article>
         ) : m ? (
           <article>
@@ -114,13 +129,21 @@ export function HelpPanel() {
           <><h2 className="mb-3 text-[15px] font-semibold tracking-[-0.015em]">{s.title}</h2><AssistantBox assistant={s} onArticle={openArticle} /></>
         ) : (
           <>
-            {here.length > 0 && <Links first title="Sur cet écran" ids={here.map((x) => x.id)} onPick={openArticle} />}
+            {story && <StoryView of={story} onCase={openCase} onArticle={openArticle} />}
+            {here.length > 0 && <Links first={!story} title="Sur cet écran" ids={here.map((x) => x.id)} onPick={openArticle} />}
             {questions.length > 0 && (
               <div className="mt-5">
                 <h3 className="mb-1 text-[12px] font-medium text-fg-muted">Un problème ?</h3>
                 <div className="-mx-2">{questions.map((x) => <button key={x.id} type="button" onClick={() => go({ type: "assistant", id: x.id })} className={linkRow}>{x.title}</button>)}</div>
               </div>
             )}
+            {near.length > 0 && (
+              <div className="mt-5">
+                <h3 className="mb-1 text-[12px] font-medium text-fg-muted">Cela arrive souvent ici</h3>
+                <div className="-mx-2">{near.map((x) => <button key={x.id} type="button" onClick={() => openCase(x.id)} className={linkRow}>{x.title}</button>)}</div>
+              </div>
+            )}
+            <NotesHere className="mt-6 border-t border-border pt-4" place={pathname} about="cette page" />
             {!here.length && <Links first title="Pour commencer" ids={["premiers-pas", "raccourcis", "obtenir-de-l-aide"]} onPick={openArticle} />}
           </>
         )}

@@ -3,11 +3,12 @@ import { Dialog as D } from "radix-ui";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, Box, FileText, Moon, Search, Settings, Truck, User, Users, type LucideIcon } from "lucide-react";
+import { ArrowRight, Box, FileText, MessageCircleQuestion, Moon, Search, Settings, StickyNote, Truck, User, Users, type LucideIcon } from "lucide-react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useHotkey } from "@/lib/hotkeys";
 import { useDebounced } from "@/lib/utils";
+import { useFacts } from "@/modules/help/ask";
 import { hitKey, HIT_ICON, hitTitle, hitUrl } from "@/modules/help/results";
 import { useHelpScope } from "@/modules/help/scope";
 import { searchHelp } from "@/modules/help/search";
@@ -25,8 +26,8 @@ interface Hit {
   subtitle?: string;
   url: string;
 }
-const HIT_ICONS: Record<string, LucideIcon> = { product: Box, supplier: Truck, customer: Users, user: User };
-const HIT_GROUPS: Record<string, string> = { product: "Produits", supplier: "Fournisseurs", customer: "Clients", user: "Utilisateurs" };
+const HIT_ICONS: Record<string, LucideIcon> = { product: Box, supplier: Truck, customer: Users, user: User, note: StickyNote };
+const HIT_GROUPS: Record<string, string> = { product: "Produits", supplier: "Fournisseurs", customer: "Clients", user: "Utilisateurs", note: "Notes" };
 
 const OPEN = "command-palette:open";
 export const openCommandPalette = () => void window.dispatchEvent(new Event(OPEN));
@@ -68,8 +69,13 @@ export function CommandPalette() {
   });
 
   // "comment annuler une facture", or a message pasted here
-  const { inScope } = useHelpScope();
-  const help = useMemo(() => (dq.length > 2 ? searchHelp(dq, 8).filter((h) => h.type !== "article" || inScope(h.article)).slice(0, 3) : []), [dq, inScope]);
+  const { hitInScope } = useHelpScope();
+  const facts = useFacts(open ? dq : "");
+  // the answer comes after the local results: Enter must still open it first
+  const [picked, setPicked] = useState("");
+  const answer = facts[0]?.id;
+  useEffect(() => { if (answer) setPicked(`hit:fact:${answer}`); }, [answer]);
+  const help = useMemo(() => (dq.length > 2 ? searchHelp(dq, 8).filter(hitInScope).slice(0, 3) : []), [dq, hitInScope]);
 
   const go = (to: string) => {
     setOpen(false);
@@ -88,7 +94,7 @@ export function CommandPalette() {
         <D.Content className="fixed left-1/2 top-[14vh] z-50 w-[min(640px,calc(100vw-32px))] -translate-x-1/2 overflow-hidden rounded-xl border border-border bg-panel shadow-pop outline-none animate-pop">
           <D.Title className="sr-only">Palette de commandes</D.Title>
           <D.Description className="sr-only">Rechercher, naviguer ou créer</D.Description>
-          <Command shouldFilter={true} filter={(value, search, keywords) => {
+          <Command value={picked} onValueChange={setPicked} shouldFilter={true} filter={(value, search, keywords) => {
             // server hits are already filtered; only filter local commands
             if (value.startsWith("hit:")) return 1;
             const hay = `${value} ${keywords?.join(" ") ?? ""}`.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
@@ -100,7 +106,7 @@ export function CommandPalette() {
               <Command.Input
                 value={q}
                 onValueChange={setQ}
-                placeholder="Rechercher un produit, un client, un document… ou une commande"
+                placeholder="Un client, un document, une action… ou une question"
                 className="h-12 flex-1 bg-transparent text-[14px] outline-none placeholder:text-fg-subtle"
               />
               {search.isFetching && <span className="size-1.5 animate-pulse rounded-full bg-fg-subtle" />}
@@ -108,6 +114,16 @@ export function CommandPalette() {
             </div>
             <Command.List className="max-h-[min(420px,60vh)] overflow-y-auto p-1.5">
               <Command.Empty className="py-10 text-center text-[12.5px] text-fg-subtle">{search.isFetching ? "Recherche…" : search.isError ? "Recherche impossible : le serveur ne répond pas." : "Aucun résultat"}</Command.Empty>
+              {facts.length > 0 && (
+                <Command.Group heading="Réponse" className={groupClass}>
+                  {facts.map((f) => (
+                    <Command.Item key={f.id} value={`hit:fact:${f.id}`} onSelect={() => go(f.url ?? `/help?q=${encodeURIComponent(q.trim())}`)} className={itemClass + " h-auto min-h-9 py-1.5"}>
+                      <MessageCircleQuestion size={15} className="shrink-0 text-fg-subtle" />
+                      <span className="min-w-0"><span className="block font-medium">{f.title}</span>{f.detail && <span className="block truncate text-[12px] text-fg-subtle">{f.detail}</span>}</span>
+                    </Command.Item>
+                  ))}
+                </Command.Group>
+              )}
               {[...groups.entries()].map(([g, hits]) => (
                 <Command.Group key={g} heading={g} className={groupClass}>
                   {hits.map((h) => {
@@ -157,7 +173,7 @@ export function CommandPalette() {
                   ))}
                 </Command.Group>
               )}
-              {help.length > 0 && (
+              {dq.length > 2 && (
                 <Command.Group heading="Aide" className={groupClass}>
                   {help.map((h) => {
                     const Icon = HIT_ICON[h.type];
@@ -168,6 +184,10 @@ export function CommandPalette() {
                       </Command.Item>
                     );
                   })}
+                  <Command.Item value="hit:help:ask" onSelect={() => go(`/help?q=${encodeURIComponent(q.trim())}`)} className={itemClass + " h-9"}>
+                    <MessageCircleQuestion size={15} className="text-fg-subtle" />
+                    <span className="truncate">Poser la question « {q.trim()} »</span>
+                  </Command.Item>
                 </Command.Group>
               )}
             </Command.List>

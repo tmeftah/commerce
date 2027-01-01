@@ -7,6 +7,7 @@ import { body, localToday, zInt } from "../lib/http";
 import { runHook } from "../modules/hooks";
 import type { AppEnv, AuthUser } from "../modules/types";
 import { can, requirePerm } from "./auth";
+import { noteSignals } from "./notes";
 import { audit, DEFAULT_COMPANY, getSetting, setSetting } from "./services";
 
 export const RADAR = { view: "core.radar.view", manage: "core.radar.manage" };
@@ -83,7 +84,7 @@ export const radarRoutes = new Hono<AppEnv>()
     const { period, compare } = view.parse(c.req.query());
     const range = radarRange(period, compare, today);
     const alerts = can(user, RADAR.view);
-    const parts = [...runHook("radar.report", { user, today, settings, range }), systemReport(user)];
+    const parts = [...runHook("radar.report", { user, today, settings, range }), systemReport(user), { signals: noteSignals(user, today) }];
     const flows = alerts ? parts.flatMap((p) => p.flows ?? []) : [];
     const figures = parts.flatMap((p) => p.figures ?? []);
     // half of the money would be a wrong answer: both sides, or nothing

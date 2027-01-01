@@ -13,6 +13,7 @@ import { products, units, variants } from "../products/schema";
 import type { ApiModule, AppEnv, AuthUser } from "../types";
 import { stockCosts, stockLevels, stockMovements, stockOperationLines, stockOperations, warehouses, MOVEMENT_KINDS, type MovementKind } from "./schema";
 import { abcClasses, abcGroups, salesPace } from "./abc";
+import { stockFacts, stockStory } from "./ask";
 import { stockRadar } from "./radar";
 import { seedStock, seedStockDemo } from "./seed";
 import {
@@ -402,6 +403,8 @@ export const stockModule: ApiModule = {
   seedDemo: seedStockDemo,
   hooks: {
     "radar.report": ({ user, today, settings }) => (can(user, SK.levels) ? stockRadar({ costs: can(user, COSTS) }, today, settings) : { signals: [] }),
+    "ask.facts": ({ user, question }) => (can(user, SK.levels) ? stockFacts(question) : []),
+    "ask.story": ({ user, module, id }) => (module !== "payments" && can(user, SK.movements) ? stockStory(module, id) : null),
     "sales.document.validated": (tx, doc, user, issues) => onSalesDocumentValidated(tx, doc, user, issues),
     "sales.document.cancelled": (tx, doc, user) => onSalesDocumentCancelled(tx, doc, user),
     "purchases.document.validated": (tx, doc, user, issues) => {

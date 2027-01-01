@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { useQuery } from "@tanstack/react-query";
+import type { RadarView } from "@app/shared";
 import { ArrowRight, ChevronDown, Lock, Play, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -7,10 +9,14 @@ import { Kbd } from "@/components/ui/kbd";
 import { EmptyState } from "@/components/ui/misc";
 import { useAuth } from "@/lib/auth";
 import { useHotkey } from "@/lib/hotkeys";
-import { cn } from "@/lib/utils";
+import { api } from "@/lib/api";
+import { cn, todayISO, useDebounced } from "@/lib/utils";
+import { RADAR } from "@/modules/home/signals";
+import { Answer } from "./ask";
 import { AssistantBox } from "./assistant";
 import { Blocks, headingId } from "./blocks";
 import { SetupChecklist, Tick } from "./checklist";
+import { caseForSignal, caseOf } from "./cases/content";
 import { article } from "./content";
 import { ASSISTANTS, assistant } from "./content/assistants";
 import { APP_VERSION, CHANGELOG } from "./content/changelog";
@@ -19,7 +25,8 @@ import { RIGHTS } from "./content/rights";
 import { DEMOS, DemoPlayer } from "./demo";
 import { Explanation } from "./explain";
 import { LABS } from "./labs";
-import { HitList, hitUrl } from "./results";
+import { NotesHere } from "./notes";
+import { hitUrl } from "./results";
 import { RichText } from "./rich";
 import { useHelpScope } from "./scope";
 import { plain, searchHelp } from "./search";
@@ -29,23 +36,53 @@ import { StillStuck } from "./support";
 import { DemoThumb } from "./thumb";
 import { TOPICS, type ChangeKind, type DemoId, type LabId, type TopicId } from "./types";
 
-const EXAMPLES = ["faire un avoir", "chèque impayé", "stock insuffisant", "mot de passe oublié"];
+/** One of each kind: a situation with its amount, the company's own figures, a gesture. */
+const EXAMPLES = ["facture STEG 240 DT", "qui me doit de l'argent", "un client ne paie pas", "faire un avoir"];
+
+/** Situations everyone meets, for who doesn't know what to ask. */
+const FREQUENT = ["facture-steg", "client-ne-paie-pas", "cheque-impaye", "recu-sans-facture", "declaration-en-retard", "manque-de-tresorerie", "marchandise-cassee", "facture-oubliee"];
 
 /* ─────────── home ─────────── */
 
+/** What is going on in this company first (the alerts of the day), then what happens to everyone. */
+function Happening() {
+  const { hasCase } = useHelpScope();
+  const { data } = useQuery({ queryKey: [RADAR, "help"], queryFn: () => api.get<RadarView>(RADAR), staleTime: 60_000 });
+  const now = (data?.signals ?? []).flatMap((s) => {
+    const c = s.level === "ok" ? undefined : caseForSignal(s, todayISO());
+    return c && hasCase(c.id) ? [{ id: c.id, title: c.title, why: s.title }] : [];
+  }).filter((x, i, all) => all.findIndex((y) => y.id === x.id) === i).slice(0, 4);
+  const rows = [...now, ...FREQUENT.filter((id) => hasCase(id) && !now.some((n) => n.id === id)).map((id) => ({ id, title: caseOf(id)!.title, why: "" }))].slice(0, 8);
+  return (
+    <section className="mb-12">
+      <SectionTitle note="Joué du début à la fin avec vos montants : quoi faire, et ce que cela change." action={<Link to="/help/cas" className="flex shrink-0 items-center gap-1 text-[13px] font-medium hover:underline">Toutes les situations<ArrowRight size={13} /></Link>}>Que faire quand…</SectionTitle>
+      <div className="grid gap-x-10 sm:grid-cols-2">
+        {rows.map((r) => (
+          <Link key={r.id} to={`/help/cas/${r.id}`} className="group flex items-center justify-between gap-3 border-b border-border/70 py-2.5 text-[13.5px] font-medium hover:border-border-strong">
+            <span>{r.title}{r.why && <span className="block text-[12px] font-normal text-fg-muted">En ce moment : {r.why}</span>}</span>
+            <ArrowRight size={14} className="shrink-0 text-fg-subtle transition-transform group-hover:translate-x-0.5" />
+          </Link>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+
 export function HelpHome() {
   const navigate = useNavigate();
-  const { inScope, topics, articles, hasTopic } = useHelpScope();
+  const { inScope, topics, articles, hasTopic, hasCase } = useHelpScope();
   const { isDone, hasNews } = useHelpState();
   const [params, setParams] = useSearchParams();
   const [q, setQ] = useState(params.get("q") ?? "");
-  const [active, setActive] = useState(0);
+  // a link to a question, from the palette for example
+  const linked = params.get("q") ?? "";
+  useEffect(() => setQ((now) => (linked && linked !== now ? linked : now)), [linked]);
+  const asked = useDebounced(q.trim(), 250);
   const input = useRef<HTMLInputElement>(null);
-  const hits = useMemo(() => searchHelp(q, 14).filter((h) => h.type !== "article" || inScope(h.article)), [q, inScope]);
   useHotkey("/", () => input.current?.focus());
   const search = (v: string) => {
     setQ(v);
-    setActive(0);
     setParams(v ? { q: v } : {}, { replace: true });
   };
   const questions = ASSISTANTS.filter((a) => !a.module || hasTopic(a.module as TopicId));
@@ -54,16 +91,12 @@ export function HelpHome() {
   return (
     <HelpShell wide>
       <div className="mx-auto mb-10 max-w-[640px] pt-2">
-        <h1 className="text-center text-[24px] font-semibold tracking-[-0.03em]">Que voulez-vous faire ?</h1>
+        <h1 className="text-center text-[24px] font-semibold tracking-[-0.03em]">Que se passe-t-il ?</h1>
         <div className="relative mt-4">
           <Search size={17} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-fg-subtle" />
-          <input ref={input} autoFocus value={q} onChange={(e) => search(e.target.value)} aria-label="Chercher dans le manuel" placeholder="Posez une question, ou collez un message d'erreur"
+          <input ref={input} autoFocus value={q} onChange={(e) => search(e.target.value)} aria-label="Votre question" placeholder="Posez une question, racontez ce qui vous arrive, ou collez un message"
             onKeyDown={(e) => {
-              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                e.preventDefault();
-                setActive((i) => Math.max(0, Math.min(hits.length - 1, i + (e.key === "ArrowDown" ? 1 : -1))));
-              } else if (e.key === "Enter" && hits[active]) navigate(hitUrl(hits[active]));
-              else if (e.key === "Escape" && q) {
+              if (e.key === "Escape" && q) {
                 e.stopPropagation();
                 search("");
               }
@@ -79,17 +112,13 @@ export function HelpHome() {
       </div>
 
       {q.trim() ? (
-        <div className="mx-auto max-w-[720px]">
-          {hits.length ? <HitList hits={hits} active={active} onHover={setActive} onPick={(h) => navigate(hitUrl(h))} /> : (
-            <>
-              <EmptyState icon={<Search size={18} />} title="Rien trouvé">Essayez un seul mot : « avoir », « chèque », « inventaire ».</EmptyState>
-              <StillStuck />
-            </>
-          )}
+        <div className="mx-auto max-w-[920px]">
+          {asked && <Answer q={asked} onHit={(h) => navigate(hitUrl(h))} onCase={(id) => navigate(`/help/cas/${id}`)} onArticle={(id) => navigate(`/help/a/${id}`)} />}
         </div>
       ) : (
         <>
           <SetupChecklist />
+          <Happening />
           <div className="grid gap-10 lg:grid-cols-[1.5fr_1fr]">
             <JobPath />
             <div className="flex flex-col gap-8">
@@ -240,6 +269,7 @@ export function ArticlePage() {
             <label className="flex cursor-pointer items-center gap-2 text-[13.5px]"><input type="checkbox" checked={done} onChange={(e) => setDone(a.id, e.target.checked)} className="size-4 accent-[var(--accent)]" />J'ai compris</label>
             {next && <Button variant="primary" onClick={() => { setDone(a.id); go(next.id); }}>Suite : {next.title}<ArrowRight size={13} /></Button>}
           </div>
+          <NotesHere className="mt-6" place={`article:${a.id}`} about={a.title} />
           <div className="mt-6"><StillStuck /></div>
         </article>
         <aside className="hidden lg:block">

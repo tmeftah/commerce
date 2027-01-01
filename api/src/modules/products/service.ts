@@ -4,6 +4,7 @@ import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import type Database from "better-sqlite3";
 import { db, sqlite, type Tx } from "../../db/client";
 import { raw } from "../../db/raw";
+import { closest } from "../../lib/ask";
 import { conflict, validationError } from "../../lib/errors";
 import {
   attributeValues, attributes, barcodes, brands, categories, priceLists, productAttributes, productPrices,
@@ -210,6 +211,20 @@ export function defaultPriceListId(tx: Tx = db): number | null {
     .limit(1)
     .get();
   return r?.id ?? null;
+}
+
+export interface AskedArticle { id: number; productId: number; sku: string; name: string; product: string; type: string; unit: string | null }
+/**
+ * Articles named in a question, each variant being one; `product` when they are all of the same product.
+ * Not with the search text: it holds the names of the suppliers.
+ */
+export function askedArticles(words: string[]): { product: string | null; rows: AskedArticle[] } {
+  if (!words.length) return { product: null, rows: [] };
+  const all = raw().all<AskedArticle & { also: string }>(
+    `select v.id, p.id as productId, v.sku, case when p.has_variants and v.name is not null then p.name || ' — ' || v.name else p.name end as name, p.name as product, p.type, u.symbol as unit, v.sku || ' ' || p.sku as also
+     from product_variants v join products p on p.id = v.product_id left join units u on u.id = p.unit_id where p.is_active = 1 and v.is_active = 1 order by p.name, v.id`);
+  const { rows } = closest(words, all, all.length);
+  return { product: rows.length && rows.every((r) => r.productId === rows[0].productId) ? rows[0].product : null, rows };
 }
 
 /* ───────────────────────────── search text ───────────────────────────── */
