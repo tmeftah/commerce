@@ -19,8 +19,10 @@ Pour l'expert-comptable de l'entreprise et pour qui modifie l'application. Rédi
 11. Les honoraires d'avocat, de notaire et d'huissier à 7 % de TVA depuis le 1er janvier 2027 (loi de finances 2027), 19 % avant.
 12. Les comptes 56, 57 et 76, absents de NC 01 : s'ils sont utilisés, les états les comptent avec les liquidités et les produits.
 13. Le rattachement à l'année se fait hors taxes, sans compte de TVA en attente : 408, 418, 471 et 472 (voir « Fin d'exercice »).
-14. Le résultat fiscal : lignes proposées, ordre des déductions, contribution sociale des personnes physiques pour 2025 (un demi-point, à vérifier).
+14. Le résultat fiscal : lignes proposées, ordre des déductions, contribution sociale des personnes physiques : un demi-point pour 2025, un point pour 2026. La presse dit le demi-point prolongé à 2026 et supprimé au 1er janvier 2027 : à vérifier sur les textes.
 15. Les flux de trésorerie : associés au financement, chèques à encaisser comptés comme de l'argent.
+16. La TVA des immobilisations achetées par facture : sur son propre compte en comptabilité (43662), mais avec les autres achats dans la déclaration mensuelle. Le total est le même ; le formulaire demande-t-il une ligne séparée ?
+17. La TVA d'une voiture de tourisme : l'application la déduit comme les autres et affiche seulement un avertissement à l'inscription du bien.
 
 ## Obligation de dépôt du programme
 
@@ -75,6 +77,7 @@ Une facture fournisseur reçue en retard est inscrite au mois de sa réception, 
 
 - **Rattachement à l'année** : reçu et pas facturé en 607 / 408, livré et pas facturé en 418 / 707, factures de l'année inscrites après elle en 6x / 408. Les cas saisis à la main utilisent aussi 471 et 472. L'écriture contraire est datée du 1er janvier.
 - **Stock** : la variation passe par 37 et 6037.
+- **Immobilisation achetée par facture** : la ligne, ou la quantité gardée, passe de l'achat (607…) au compte du bien, et sa part de TVA de 43666 à 43662. Le total, le fournisseur et le règlement ne changent pas. Un retour au fournisseur est pris d'abord sur la quantité non gardée, une remise se partage entre les deux. Après validation : annulation et nouvelle écriture au premier jour ouvert, y compris pour la déclaration déposée.
 - **Amortissements** : linéaires, aux taux du décret 2008-492 (5, 10, 15, 20 et 33,33 %). En dessous de 500 DT hors taxes, l'achat peut passer en charge.
 - **Impôt** : compté sur le résultat fiscal (voir ci-dessous). Les retenues subies (4341) puis les acomptes (4342) en sont déduits ; le reste va en 4343.
 - **À nouveaux** : les soldes des classes 1 à 5 sont repris au 1er janvier, clients et fournisseurs un par un ; le résultat va en 131 ou 135.

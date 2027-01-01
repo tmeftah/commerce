@@ -647,6 +647,10 @@ Rules, choice of the accounts, sources and what the expert-comptable has to conf
   opening entry of the next year. `ledger.books.reopen` is not included in `ledger.*`.
 - **Exports**: one generic CSV of the entries, for the configurable import of Ciel, Sage…, and an Excel workbook
   (journal, grand livre, balances, bilan, résultat, immobilisations). No format specific to one program.
+- **Assets from supplier invoices** (`ledger/asset-lines.ts`): an asset keeps its invoice line and its quantity, and the entry
+  of the invoice is worked out from them (`splitLines` in `sync.ts`): the part kept goes to the account of the asset with its
+  TVA, the rest stays where it was. No rule is stored, so deleting the asset puts everything back. Picked on the assets page or
+  on the validated invoice (web slot `documents.editor.footer`). `recheckPurchases` has validated entries compared again.
 - **Rights**: `ledger.books.view|close|export|reopen`, `ledger.entries.edit`, `ledger.bank.manage`,
   `ledger.assets.manage`, `ledger.accounts.manage`.
 - **Taxes and books stand alone** (`api/src/modules.test.ts`). Neither imports the other's code; each shows the other's side in place,
@@ -824,7 +828,7 @@ default passwords, rights given by managers, login limits, hidden costs and back
 closing, reopening, the TEJ file, the Excel file and rights. `api/src/radar.test.ts` covers the dashboard, and that it shows nobody more than their rights.
 
 `api/src/ledger.test.ts` covers the books: automatic entries, corrections after validation, bank, assets, year end, rights.
-`api/src/vat-rates.test.ts` covers the TVA accounts by rate. `shared/src/ledger/files.test.ts` covers the files read. `api/src/modules.test.ts` switches the books, then the
+`api/src/ledger-assets.test.ts` covers the assets picked in supplier invoices. `api/src/vat-rates.test.ts` covers the TVA accounts by rate. `shared/src/ledger/files.test.ts` covers the files read. `api/src/modules.test.ts` switches the books, then the
 taxes off on the same data: the rest keeps working, and nothing is lost when they come back. The demo test compares the books with the payments and the declarations.
 
 `api/src/handbook.test.ts` keeps the handbook true to the app (see [Handbook](#handbook-le-manuel-intégré)).

@@ -164,7 +164,7 @@ export function chooseAccount(entryId: number, account: string, always: boolean,
   syncLedger(tx);
   tx.update(ledgerEntries).set({ review: null }).where(eq(ledgerEntries.id, entryId)).run();
 }
-export function setRule(kind: "supplier" | "category" | "document" | "bank", key: string, account: string | null, tx: Tx = db) {
+export function setRule(kind: "supplier" | "category" | "document" | "line" | "bank", key: string, account: string | null, tx: Tx = db) {
   if (!account) return void tx.delete(ledgerRules).where(and(eq(ledgerRules.kind, kind), eq(ledgerRules.key, key))).run();
   tx.insert(ledgerRules).values({ kind, key, account }).onConflictDoUpdate({ target: [ledgerRules.kind, ledgerRules.key], set: { account, updatedAt: new Date() } }).run();
 }

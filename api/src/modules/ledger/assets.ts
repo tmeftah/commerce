@@ -10,7 +10,7 @@ import { ledgerAssets, ledgerEntries } from "./schema";
 import { LineSet } from "./sync";
 
 export type AssetRow = typeof ledgerAssets.$inferSelect;
-export interface AssetInput { label: string; account: string; startDate: string; cost: number; rateBp: number; openingDepreciation: number; entryId: number | null; notes: string | null }
+export interface AssetInput { label: string; account: string; startDate: string; cost: number; rateBp: number; openingDepreciation: number; entryId: number | null; notes: string | null; purchaseLineId?: number | null; quantity?: number | null }
 
 /** 2244 → 28244, or the nearest account of depreciation that exists: 2824, 282. */
 export function depreciationAccount(account: string, tx: Tx = db): string {
@@ -27,12 +27,15 @@ export function planOf(a: AssetRow, tx: Tx = db): AssetPlan {
 }
 
 export function listAssets(year: string, tx: Tx = db) {
+  const invoices = new Map(raw().all<{ id: number; doc: number; number: string }>(
+    `select a.id, d.id as doc, coalesce(d.supplier_reference, d.number) as number from ledger_assets a left join purchase_document_lines l on l.id = a.purchase_line_id
+     join purchase_documents d on d.id = coalesce(l.document_id, case when a.origin like 'purchases:%' then cast(substr(a.origin, 11) as integer) end)`).map((r) => [r.id, { id: r.doc, number: r.number }]));
   return tx.select().from(ledgerAssets).orderBy(ledgerAssets.startDate, ledgerAssets.id).all().map((a) => {
     const plan = planOf(a, tx);
     const row = plan.years.find((y) => y.year === year);
     const before = a.openingDepreciation + plan.years.filter((y) => y.year < year).reduce((n, y) => n + y.amount, 0);
     const amount = row?.amount ?? 0;
-    return { ...a, plan: plan.years, before, amount, net: a.disposedOn && a.disposedOn.slice(0, 4) <= year ? 0 : a.cost - before - amount };
+    return { ...a, invoice: invoices.get(a.id) ?? null, plan: plan.years, before, amount, net: a.disposedOn && a.disposedOn.slice(0, 4) <= year ? 0 : a.cost - before - amount };
   });
 }
 
@@ -52,20 +55,21 @@ function assertNotBooked(a: AssetRow) {
   if (year) throw conflict(`Les amortissements de ${year} sont enregistrés avec ce bien : retirez d'abord cette écriture dans « Clôture ».`);
 }
 
-export function saveAsset(input: AssetInput, id: number | null, tx: Tx = db): number {
+/** `moved`: the invoice line whose price changes account with the asset. */
+export function saveAsset(input: AssetInput, id: number | null, tx: Tx = db): { id: number; moved: number | null } {
   check(input, tx);
   const last = closedYears(tx).at(-1)?.year;
   const more = {
     bookedFrom: last && last >= input.startDate.slice(0, 4) ? String(Number(last) + 1) : null,
     origin: input.entryId ? tx.select({ k: ledgerEntries.sourceKey }).from(ledgerEntries).where(eq(ledgerEntries.id, input.entryId)).get()?.k ?? null : null,
   };
-  if (!id) return tx.insert(ledgerAssets).values({ ...input, ...more }).returning({ id: ledgerAssets.id }).get().id;
+  if (!id) return { id: tx.insert(ledgerAssets).values({ ...input, ...more }).returning({ id: ledgerAssets.id }).get().id, moved: null };
   const a = assetRow(id, tx);
   // the name and the notes may always change
   const changed = a.cost !== input.cost || a.rateBp !== input.rateBp || a.startDate !== input.startDate || a.account !== input.account || a.openingDepreciation !== input.openingDepreciation;
   if (changed) assertNotBooked(a);
   tx.update(ledgerAssets).set(changed ? { ...input, bookedFrom: more.bookedFrom } : input).where(eq(ledgerAssets.id, id)).run();
-  return id;
+  return { id, moved: a.account !== input.account ? a.purchaseLineId : null };
 }
 export function deleteAsset(id: number, tx: Tx = db) {
   const a = assetRow(id, tx);
@@ -74,16 +78,6 @@ export function deleteAsset(id: number, tx: Tx = db) {
   tx.delete(ledgerAssets).where(eq(ledgerAssets.id, id)).run();
   return a;
 }
-
-/** Assets whose purchase was cancelled since: they would go on being written off. */
-export const assetsWithoutPurchase = () => raw().all<{ id: number; label: string }>(
-  "select a.id, a.label from ledger_assets a where a.origin is not null and a.disposed_on is null and not exists (select 1 from ledger_entries e where e.source_key = a.origin)");
-
-/** Purchases put on an account of immobilisation that no asset covers yet. */
-export const assetsToCreate = () => raw().all<{ entryId: number; date: string; label: string; account: string; cost: number; url: string | null }>(
-  `select e.id as entryId, e.date, e.label, l.account, sum(l.debit) as cost, e.url from ledger_entries e join ledger_lines l on l.entry_id = e.id
-   where e.journal in ('AC', 'BQ', 'CA', 'OD') and l.debit > 0 and l.account between '21' and '25' and (e.source_key is null or (e.source_key not like '%#%' and e.source_key not like 'disposal:%'))
-     and not exists (select 1 from ledger_assets a where a.entry_id = e.id) group by e.id, l.account order by e.date`);
 
 /** Sold or scrapped: takes the asset and what was written off out of the books, and records the price. The year's part is booked with it. */
 export function disposeAsset(id: number, input: { date: string; price: number; treasury: string }, user: AuthUser, tx: Tx = db) {

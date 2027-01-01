@@ -76,9 +76,13 @@ export interface BankView {
 
 export interface Asset {
   id: number; label: string; account: string; startDate: string; cost: number; rateBp: number; openingDepreciation: number; entryId: number | null; notes: string | null;
+  /** Supplier invoice it comes from. */ invoice: { id: number; number: string } | null;
   disposedOn: string | null; salePrice: number | null; plan: AssetPlan["years"]; before: number; amount: number; net: number;
 }
-export interface ProposedAsset { entryId: number; date: string; label: string; account: string; cost: number; url: string | null }
+export interface ProposedAsset { entryId: number; date: string; label: string; account: string; cost: number; url: string | null; /** From an invoice: its line. */ lineId: number | null; documentId: number | null; quantity: number | null; from: string | null }
+/** A line of a supplier invoice. `open`: how much of it may still be entered, for `openCost`. */
+export interface PurchaseLineForAssets { id: number; description: string; quantity: number; cost: number; vat: number; account: string; open: number; openCost: number; assets: { id: number; label: string }[]; kind: string | null; small: boolean; stocked: boolean }
+export interface PurchaseForAssets { id: number; number: string; reference: string | null; supplier: string; date: string; total: number; correctedOn: string | null; lines: PurchaseLineForAssets[] }
 
 export interface OpeningEntryLine { account: string; partyKind?: PartyKind | null; partyId?: number | null; debit: number; credit: number }
 export interface OpeningView { startedOn: string; saved: OpeningEntryLine[]; known: OpeningEntryLine[]; none: boolean; locked: boolean }
@@ -118,3 +122,5 @@ export const useAssets = (year: string) => useQuery(read<{ year: string; items: 
 export const useMonths = (year: string) => useQuery(read<{ year: string; openingDone: boolean; startedOn: string; lockedUntil: string | null; months: Month[]; declarations: (DeclarationMonth & { books: DeclarationInBooks | null })[] | null }>("/closing/months", { year }));
 export const useOpening = () => useQuery(read<OpeningView>("/closing/opening"));
 export const useYear = (year: string) => useQuery(read<YearView>(`/closing/years/${year}`));
+export const usePurchasesForAssets = ({ q = "", document, enabled = true }: { q?: string; document?: number; enabled?: boolean }) =>
+  useQuery({ ...read<{ items: PurchaseForAssets[] }>("/assets/purchases", { q, document }), enabled, placeholderData: (old) => old });

@@ -304,16 +304,25 @@ const plain = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\
 /** Account suggested by the words of an invoice line. Null: nothing recognised. */
 export function guessAccount(text: string): { account: string; label: string } | null {
   const t = plain(text);
-  for (const k of ASSET_KINDS) if (k.match?.test(t)) return { account: k.account, label: k.label };
+  const k = guessAsset(text);
+  if (k) return { account: k.account, label: k.label };
   const e = EXPENSES.find((x) => x.match?.test(t));
   return e ? { account: e.account, label: e.label } : null;
 }
 
+/** What goes with a durable thing, or is done to it, is an expense: a toner, a charger, a repair. */
+const AROUND = /cartouche|toner|\bencre|\bcables?\b|souris|clavier|housse|sacoche|\bsacs?\b|chargeur|batterie|\bpapier|reparation|maintenance|entretien|location|\bpieces? (de rechange|detachee)|\bpneus?\b|abonnement/;
+/** The durable thing named by a line of an invoice. */
+export function guessAsset(text: string): (typeof ASSET_KINDS)[number] | null {
+  const t = plain(text);
+  return AROUND.test(t) ? null : ASSET_KINDS.find((k) => k.match?.test(t)) ?? null;
+}
+
 /** Things that last: what they are, their account and the highest yearly rate the tax office accepts (décret 2008-492). */
 export const ASSET_KINDS = [
-  { id: "computer", label: "Ordinateur, imprimante, serveur", account: "22822", rateBp: 3333, match: /ordinateur|\blaptop\b|\bserveur\b|\bpc portable\b|imprimante/ },
+  { id: "computer", label: "Ordinateur, imprimante, serveur", account: "22822", rateBp: 3333, match: /ordinateur|\blaptop\b|\bserveur\b|\bpcs? portables?\b|(?<!\d ?)\bpcs? (bureau|fixe|hp|dell|lenovo|asus|acer|gamer)\b|(^|[^\d ] )pc\b(?! ?\/)|^pc\b|macbook|imprimante|photocopieur|\bmoniteur\b|\becran (pc|led|lcd|\d)/ },
   { id: "software", label: "Logiciel acheté", account: "213", rateBp: 3333, match: null },
-  { id: "furniture", label: "Mobilier, climatiseur, équipement de bureau", account: "22821", rateBp: 2000, match: /\bmobilier\b|climatiseur|\bbureau en\b/ },
+  { id: "furniture", label: "Mobilier, climatiseur, équipement de bureau", account: "22821", rateBp: 2000, match: /\bmobilier\b|climatiseur|\bbureau en\b|smartphone|\biphone\b|telephone portable/ },
   { id: "van", label: "Camion, camionnette, moto de livraison", account: "2241", rateBp: 2000, match: /\bcamion|fourgon/ },
   { id: "car", label: "Voiture", account: "2244", rateBp: 2000, match: /\bvoiture\b|\bvehicule neuf\b/ },
   { id: "machine", label: "Machine, chariot, rayonnage", account: "223", rateBp: 1500, match: /chariot elevateur|transpalette|rayonnage/ },

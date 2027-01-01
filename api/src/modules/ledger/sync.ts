@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { formatRate, guessAccount, periodEnd, periodLabel, shiftDate, type JournalCode, type PaymentMethod, type VatKind, journalFor } from "@app/shared";
+import { formatRate, guessAccount, LOW_VALUE_ASSET, periodEnd, QTY_SCALE, periodLabel, shiftDate, type JournalCode, type PaymentMethod, type VatKind, journalFor } from "@app/shared";
 import { db, type Tx } from "../../db/client";
 import { raw } from "../../db/raw";
 import type { FiledSnapshot } from "../accounting/schema";
@@ -59,7 +59,7 @@ const balance = (lines: DraftLine[]) => lines.reduce((n, l) => n + l.debit - l.c
 /* ───────────────────────────── invoices and credit notes ───────────────────────────── */
 
 type Rules = Map<string, string>;
-const loadRules = (): Rules => new Map(raw().all<{ kind: string; key: string; account: string }>("select kind, key, account from ledger_rules").map((r) => [`${r.kind}:${r.key}`, r.account]));
+export const loadRules = (): Rules => new Map(raw().all<{ kind: string; key: string; account: string }>("select kind, key, account from ledger_rules").map((r) => [`${r.kind}:${r.key}`, r.account]));
 
 interface DocRow { id: number; type: string; number: string; date: string; partyId: number; name: string; ref: string | null; net: number; fodec: number; tax: number; stamp: number; total: number; taxGroups: string }
 /** What the lines of a document say, whatever the accounts: another article at the same price is another fact. */
@@ -73,19 +73,95 @@ const creditedInvoices = () => new Map(raw().all<{ id: number; source: number }>
 
 interface PartRow { taxBp: number; id: number; productType: string | null; categoryId: number | null; description: string; net: number; fodec: number }
 
-const partsOf = (table: "sales" | "purchase", from: string) => {
+const partsOf = (from: string) => {
   const out = new Map<number, PartRow[]>();
   for (const r of raw().all<PartRow>(
     `select l.document_id as id, l.tax_bp as taxBp, p.type as productType, p.category_id as categoryId, case when l.product_id is null then l.description else '' end as description, sum(l.net) as net, sum(l.fodec_amount) as fodec
-     from ${table}_document_lines l join ${table}_documents d on d.id = l.document_id left join products p on p.id = l.product_id
-     where d.type in ('invoice', 'credit_note') and d.status = 'validated' and ${table === "purchase" ? DEDUCTED_ON : "d.date"} >= ?
+     from sales_document_lines l join sales_documents d on d.id = l.document_id left join products p on p.id = l.product_id
+     where d.type in ('invoice', 'credit_note') and d.status = 'validated' and d.date >= ?
      group by 1, 2, 3, 4, 5 order by l.document_id, min(l.position)`, from)) (out.get(r.id) ?? out.set(r.id, []).get(r.id)!).push(r);
   return out;
 };
 
+/** A line of a supplier invoice or credit note, with the account its price goes to. */
+export interface PurchaseLine { id: number; documentId: number; sourceLineId: number | null; taxBp: number; productType: string | null; categoryId: number | null; description: string; quantity: number; cost: number; vat: number; supplierId: number; supplier: string; account: string; /** The account comes from the words of the line: to confirm. */ guessed: boolean }
+
+/** Lines of validated invoices and credit notes: since a day, or of some documents. */
+export function purchaseLines(s: LedgerSettings, rules: Rules, where: { from: string } | { ids: number[] }): PurchaseLine[] {
+  const A = s.accounts;
+  const credited = creditedInvoices();
+  const [cond, args] = "from" in where ? [`${DEDUCTED_ON} >= ?`, [where.from]] : [`d.id in (select value from json_each(?))`, [JSON.stringify(where.ids)]];
+  // a reseller does not recover the FODEC: it is part of the cost
+  return raw().all<Omit<PurchaseLine, "account" | "guessed"> & { free: number }>(
+    `select l.id, l.document_id as documentId, l.source_line_id as sourceLineId, l.tax_bp as taxBp, p.type as productType, p.category_id as categoryId, l.product_id is null as free, l.description, l.quantity,
+       l.net + l.fodec_amount as cost, l.tax as vat, d.supplier_id as supplierId, coalesce(json_extract(d.supplier_snapshot, '$.name'), s.name) as supplier
+     from purchase_document_lines l join purchase_documents d on d.id = l.document_id join suppliers s on s.id = d.supplier_id left join products p on p.id = l.product_id
+     where d.type in ('invoice', 'credit_note') and d.status = 'validated' and ${cond} order by l.document_id, l.position`, ...args).map(({ free, ...p }) => {
+    const known = rules.get(`line:${p.id}`) ?? rules.get(`line:${p.sourceLineId}`)
+      ?? rules.get(`document:${p.documentId}`) ?? rules.get(`document:${credited.get(p.documentId)}`) ?? rules.get(`supplier:${p.supplierId}`) ?? rules.get(`category:${p.categoryId}:purchases`)
+      ?? (p.productType === "service" ? A.purchasesServices : p.productType === "consumable" ? A.purchasesConsumables : p.productType ? A.purchasesGoods : null);
+    if (known) return { ...p, account: known, guessed: false };
+    // a line typed by hand: its words say what it is, the accountant confirms once per supplier
+    let account: string = guessAccount(`${free ? p.description : ""} ${p.supplier}`)?.account ?? A.purchasesGoods;
+    // too cheap to be written off over years
+    if (account.startsWith("2") && p.cost * QTY_SCALE < LOW_VALUE_ASSET * p.quantity) account = A.purchasesConsumables;
+    return { ...p, account, guessed: true };
+  });
+}
+
+/** A credit note at the price of its invoice line gives goods back; at another price, it is a discount. */
+export const isReturn = (credit: { cost: number; quantity: number }, source: { cost: number; quantity: number }) =>
+  !!credit.quantity && !!source.quantity && Math.abs(credit.cost / credit.quantity - source.cost / source.quantity) < 0.002;
+
+/**
+ * Lines of which a part, or all, was entered as immobilisations: that part goes to the account of the asset, the rest
+ * stays where it was. Ten computers bought, one kept for the office. What is given back comes from the rest first.
+ */
+function splitLines(lines: PurchaseLine[]): PurchaseLine[] {
+  const kept = new Map<number, { account: string; quantity: number }[]>();
+  for (const a of raw().all<{ line: number; account: string; quantity: number }>("select purchase_line_id as line, account, sum(quantity) as quantity from ledger_assets where purchase_line_id is not null group by 1, 2 order by 1, min(id)"))
+    (kept.get(a.line) ?? kept.set(a.line, []).get(a.line)!).push(a);
+  if (!kept.size) return lines;
+  const ids = JSON.stringify([...kept.keys()]);
+  const total = (line: number) => kept.get(line)!.reduce((n, a) => n + a.quantity, 0);
+  const sources = new Map(raw().all<{ id: number; cost: number; quantity: number }>("select id, net + fodec_amount as cost, quantity from purchase_document_lines where id in (select value from json_each(?))", ids).map((r) => [r.id, r]));
+  /** Of each line, the units that are immobilisations. */
+  const units = new Map([...sources.values()].map((x) => [x.id, Math.min(total(x.id), x.quantity)]));
+  const before = new Map<number, number>();
+  for (const c of raw().all<{ id: number; source: number; cost: number; quantity: number }>(
+    `select l.id, l.source_line_id as source, l.net + l.fodec_amount as cost, l.quantity from purchase_document_lines l join purchase_documents d on d.id = l.document_id
+     where d.type = 'credit_note' and d.status = 'validated' and l.source_line_id in (select value from json_each(?)) order by l.document_id, l.position`, ids)) {
+    const x = sources.get(c.source)!;
+    const mine = units.get(c.source)!;
+    if (!isReturn(c, x)) {
+      units.set(c.id, x.quantity ? (c.quantity * mine) / x.quantity : 0);
+      continue;
+    }
+    const done = before.get(c.source) ?? 0;
+    before.set(c.source, done + c.quantity);
+    units.set(c.id, c.quantity - Math.min(c.quantity, Math.max(0, x.quantity - mine - done)));
+  }
+  return lines.flatMap((l) => {
+    const n = units.get(l.id);
+    if (!n || !l.quantity) return [l];
+    const parts = kept.get(l.id) ?? kept.get(l.sourceLineId!)!;
+    const all = parts.reduce((sum, a) => sum + a.quantity, 0);
+    let rest = l.cost;
+    const out = parts.map((a) => {
+      const quantity = (n * a.quantity) / all;
+      const cost = Math.round((l.cost * quantity) / l.quantity);
+      rest -= cost;
+      return { ...l, account: a.account, guessed: false, quantity, cost };
+    });
+    if (n >= l.quantity) out.at(-1)!.cost += rest;
+    else out.push({ ...l, quantity: l.quantity - n, cost: rest });
+    return out;
+  });
+}
+
 function salesDrafts(s: LedgerSettings, rules: Rules, from: string): Draft[] {
   const A = s.accounts;
-  const parts = partsOf("sales", from);
+  const parts = partsOf(from);
   const contents = contentOf("sales", from);
   return raw().all<DocRow>(
     `select d.id, d.type, d.number, d.date, d.customer_id as partyId, coalesce(json_extract(d.customer_snapshot, '$.name'), c.name) as name, null as ref, d.net, d.fodec, d.tax, d.stamp, d.total, d.tax_groups as taxGroups
@@ -114,9 +190,9 @@ function salesDrafts(s: LedgerSettings, rules: Rules, from: string): Draft[] {
 
 function purchaseDrafts(s: LedgerSettings, rules: Rules, from: string): Draft[] {
   const A = s.accounts;
-  const parts = partsOf("purchase", from);
+  const parts = new Map<number, PurchaseLine[]>();
+  for (const l of splitLines(purchaseLines(s, rules, { from }))) (parts.get(l.documentId) ?? parts.set(l.documentId, []).get(l.documentId)!).push(l);
   const contents = contentOf("purchase", from);
-  const credited = creditedInvoices();
   return raw().all<DocRow>(
     `select d.id, d.type, d.number, ${DEDUCTED_ON} as date, d.supplier_id as partyId, coalesce(json_extract(d.supplier_snapshot, '$.name'), s.name) as name, d.supplier_reference as ref, d.net, d.fodec, d.tax, d.stamp, d.total, d.tax_groups as taxGroups
      from purchase_documents d join suppliers s on s.id = d.supplier_id where d.type in ('invoice', 'credit_note') and d.status = 'validated' and ${DEDUCTED_ON} >= ?`, from).map((d) => {
@@ -127,21 +203,11 @@ function purchaseDrafts(s: LedgerSettings, rules: Rules, from: string): Draft[] 
     let main: string = A.purchasesGoods;
     let largest = 0;
     const base = new Map<number, { all: number; fixed: number }>(); // immobilisations: their TVA has its own account
-    const chosen = rules.get(`document:${d.id}`) ?? rules.get(`document:${credited.get(d.id)}`) ?? rules.get(`supplier:${d.partyId}`);
-    for (const p of parts.get(d.id) ?? []) {
-      let account = chosen ?? rules.get(`category:${p.categoryId}:purchases`);
-      if (!account && p.productType) account = p.productType === "service" ? A.purchasesServices : p.productType === "consumable" ? A.purchasesConsumables : A.purchasesGoods;
-      if (!account) {
-        // a line typed by hand: its words say what it is, the accountant confirms once per supplier
-        const guess = guessAccount(`${p.description} ${d.name}`);
-        account = guess?.account ?? A.purchasesGoods;
-        guessed.push(p.description);
-      }
-      // a reseller does not recover the FODEC: it is part of the cost
-      const cost = p.net + p.fodec;
+    for (const { account, cost, taxBp, guessed: unsure, description } of parts.get(d.id) ?? []) {
+      if (unsure) guessed.push(description);
       set.add(account, sign * cost);
       left -= cost;
-      const b = base.get(p.taxBp) ?? base.set(p.taxBp, { all: 0, fixed: 0 }).get(p.taxBp)!;
+      const b = base.get(taxBp) ?? base.set(taxBp, { all: 0, fixed: 0 }).get(taxBp)!;
       b.all += cost;
       if (account.startsWith("2")) b.fixed += cost;
       if (cost > largest) [largest, main] = [cost, account];
@@ -303,10 +369,23 @@ function fingerprint(): string {
     one("select count(*) a, max(id) b, sum(amount) c from payment_allocations"),
     one("select count(*) a, max(updated_at) b from tax_declarations"),
     one("select count(*) a, max(updated_at) b, max(id) c from ledger_rules"),
+    one("select count(*) a, max(updated_at) b, sum(quantity) c from ledger_assets where purchase_line_id is not null"),
     one("select count(*) a, max(updated_at) b from products"),
     one("select count(*) a, coalesce(max(updated_at), 0) b from ledger_entries where source_key is null"),
     one("select coalesce(max(value), '') a from settings where key = 'payments'"),
   ].join("|");
+}
+
+/**
+ * The account of purchases already in a validated month has changed: their entries, and those of the declarations
+ * that took their TVA, are to be compared again. Where the accounts differ, a reversal and a new entry follow.
+ */
+export function recheckPurchases(documentId: number) {
+  // the credit notes of an invoice follow its accounts
+  const docs = `select ?1 union select c.document_id from purchase_document_lines c join purchase_document_lines x on x.id = c.source_line_id join purchase_documents d on d.id = c.document_id where x.document_id = ?1 and d.type = 'credit_note'`.replaceAll("?1", "cast(? as integer)");
+  raw().run(`update ledger_entries set facts = null where number is not null and source_key in (select 'purchases:' || d.id from purchase_documents d where d.id in (${docs}))`, documentId, documentId);
+  raw().run(`update ledger_entries set facts = null where number is not null and source_key in (select 'declaration:' || substr(${DEDUCTED_ON}, 1, 7) from purchase_documents d where d.id in (${docs}))`, documentId, documentId);
+  forgetSync();
 }
 
 interface Stored { id: number; key: string; number: string | null; hash: string | null; facts: string | null; review: string | null; date: string; label: string }

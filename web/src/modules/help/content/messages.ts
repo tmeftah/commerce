@@ -446,6 +446,14 @@ export const MESSAGES: MessageHelp[] = [
     article: "rapprocher-banque",
   },
   {
+    id: "immobilisation-ligne",
+    title: "« PC portable » est déjà dans la liste des immobilisations.",
+    match: /est déjà dans la liste des immobilisations|à inscrire sur cette facture|n'est pas celle d'une facture d'achat validée|cochée deux fois|Un par un : il faut une quantité entière|Cochez au moins une ligne/i,
+    why: "Une ligne de facture ne s'inscrit qu'une fois, dans la limite de sa quantité moins ce qui a été rendu. La facture doit être validée, et pas annulée.",
+    fix: ["Regardez sous la ligne ce qui est {{Déjà inscrit}}, et baissez {{Quantité gardée}}.", "Pour une quantité à virgule, décochez {{Un bien par unité, pour pouvoir en céder un seul}}."],
+    article: "immobilisations",
+  },
+  {
     id: "immobilisation-figee",
     title: "Les amortissements de 2026 sont enregistrés avec ce bien",
     match: /amortissements de .+ sont enregistrés avec ce bien|bien a été cédé|bien est déjà cédé/i,

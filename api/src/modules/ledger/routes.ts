@@ -11,7 +11,8 @@ import { buildXlsx } from "../../lib/xlsx";
 import { runHook } from "../hooks";
 import type { AppEnv } from "../types";
 import { createAccount, deleteAccount, listAccounts, renameAccount } from "./accounts";
-import { assetsToCreate, deleteAsset, disposeAsset, listAssets, saveAsset } from "./assets";
+import { assetsFromPurchase, assetsToCreate, notAnAsset, purchasesForAssets, recheckLine } from "./asset-lines";
+import { deleteAsset, disposeAsset, listAssets, saveAsset } from "./assets";
 import { bankAccounts, bankView, bookLine, deleteLine, ignoreLine, importStatement, matchLine, matchSure, partyInvoices, payFromLine, release, settleInstruments } from "./bank";
 import { followAccounts, bookCutoff, bookDepreciation, bookIncomeTax, bookStock, closeYear, monthStates, openingView, removeYearEntry, reopenFrom, saveOpening, startLedger, validateUntil, yearView } from "./closing";
 import { chooseAccount, createEntry, deleteEntry, deleteModel, letterLines, listModels, loadEntry, saveModel, markReviewed, recordOperation, reverseEntry, unletter, updateEntry } from "./entries";
@@ -235,16 +236,44 @@ const assets = new Hono<AppEnv>()
   .post("/", requirePerm(LG.assets), async (c) => {
     const input = await body(c, assetInput);
     const id = db.transaction((tx) => {
-      const id = saveAsset(input, null, tx);
+      const { id } = saveAsset(input, null, tx);
       audit(c.get("user"), "create", "ledger.asset", id, input.label, input, tx);
       return id;
     });
     return c.json({ id }, 201);
   })
+  // lines of supplier invoices, to say which ones last
+  .get("/purchases", requirePerm(LG.assets), (c) => {
+    if (!ledgerSettings().startedOn) return c.json({ items: [] });
+    syncLedger();
+    return c.json({ items: purchasesForAssets({ q: (c.req.query("q") ?? "").trim().slice(0, 100), id: Number(c.req.query("document")) || null }) });
+  })
+  .post("/from-purchase", requirePerm(LG.assets), async (c) => {
+    startedOn();
+    const { lines } = await body(c, z.object({ lines: z.array(z.object({ lineId: zId, label: zStr(200), account: zAccount, rateBp: zInt().max(10_000, "100 % au plus."), startDate: zDate, quantity: zInt(1), each: z.boolean() })).min(1, "Cochez au moins une ligne.").max(50) }));
+    syncLedger();
+    const ids = db.transaction((tx) => {
+      const made = assetsFromPurchase(lines, tx);
+      for (const a of made) audit(c.get("user"), "create", "ledger.asset", a.id, a.label, a, tx);
+      return made.map((a) => a.id);
+    });
+    syncLedger();
+    return c.json({ ids }, 201);
+  })
+  .post("/purchase-lines/:id/not-asset", requirePerm(LG.assets), async (c) => {
+    startedOn();
+    const { as } = await body(c, z.object({ as: z.enum(["expense", "goods"]) }));
+    db.transaction((tx) => {
+      const l = notAnAsset(idParam(c), as, tx);
+      audit(c.get("user"), "update", "ledger.entry", l.documentId, `« ${l.description} » n'est pas une immobilisation`, { lineId: l.id, as }, tx);
+    });
+    syncLedger();
+    return c.json({ ok: true });
+  })
   .put("/:id", requirePerm(LG.assets), async (c) => {
     const input = await body(c, assetInput);
     db.transaction((tx) => {
-      saveAsset(input, idParam(c), tx);
+      recheckLine(saveAsset(input, idParam(c), tx).moved);
       audit(c.get("user"), "update", "ledger.asset", idParam(c), input.label, input, tx);
     });
     return c.json({ id: idParam(c) });
@@ -252,6 +281,7 @@ const assets = new Hono<AppEnv>()
   .delete("/:id", requirePerm(LG.assets), (c) => {
     db.transaction((tx) => {
       const a = deleteAsset(idParam(c), tx);
+      recheckLine(a.purchaseLineId);
       audit(c.get("user"), "delete", "ledger.asset", a.id, a.label, a, tx);
     });
     return c.json({ ok: true });

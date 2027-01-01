@@ -169,6 +169,13 @@
       "when": 1798799111892,
       "tag": "0023_resultat_fiscal",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1798803372078,
+      "tag": "0024_ledger_asset_lines",
+      "breakpoints": true
     }
   ]
 }

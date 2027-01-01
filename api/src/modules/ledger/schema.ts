@@ -79,10 +79,10 @@ export const ledgerModels = sqliteTable("ledger_models", {
   ...timestamps(),
 });
 
-/** What the accountant taught: the account of a supplier, a product category, one document, or words of a bank statement. */
+/** What the accountant taught: the account of a supplier, a product category, one document, one of its lines, or words of a bank statement. */
 export const ledgerRules = sqliteTable("ledger_rules", {
   id: id(),
-  kind: text("kind", { enum: ["supplier", "category", "document", "bank"] }).notNull(),
+  kind: text("kind", { enum: ["supplier", "category", "document", "line", "bank"] }).notNull(),
   key: text("key").notNull(),
   account: text("account").notNull().references(() => ledgerAccounts.code, { onDelete: "restrict" }),
   ...timestamps(),
@@ -117,6 +117,9 @@ export const ledgerAssets = sqliteTable("ledger_assets", {
   entryId: integer("entry_id").references(() => ledgerEntries.id, { onDelete: "set null" }),
   /** `sourceKey` of that entry: says when the invoice was cancelled since. */
   origin: text("origin"),
+  /** Line of that invoice, and how much of it this asset is (thousandths): that part of the price goes to the account of the asset. */
+  purchaseLineId: integer("purchase_line_id"),
+  quantity: integer("quantity"),
   /** Entered after its first years were closed: what they missed is written off in this one. */
   bookedFrom: text("booked_from"),
   notes: text("notes"),

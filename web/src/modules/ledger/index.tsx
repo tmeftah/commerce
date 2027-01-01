@@ -8,6 +8,7 @@ import { ClosingPage } from "./closing";
 import { DeclarationPayment } from "./declaration-payment";
 import { EntriesPage } from "./entries";
 import { LedgerHomePage } from "./home";
+import { PurchaseAssets } from "./purchase-assets";
 import { ledgerSections } from "./settings";
 import { PrintStatements, StatementsPage } from "./statements";
 
@@ -37,5 +38,5 @@ export const ledgerModule: WebModule = {
     { path: "/ledger/statements/print", element: <PrintStatements />, perm, bare: true },
     { path: "/ledger/closing", element: <ClosingPage />, perm },
   ],
-  slots: { "declaration.payment": DeclarationPayment },
+  slots: { "declaration.payment": DeclarationPayment, "documents.editor.footer": PurchaseAssets },
 };

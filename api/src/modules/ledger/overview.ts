@@ -4,7 +4,8 @@ import { raw } from "../../db/raw";
 import { frDate, localToday } from "../../lib/http";
 import type { AuthUser } from "../types";
 import { runHook } from "../hooks";
-import { assetsToCreate, assetsWithoutPurchase, listAssets } from "./assets";
+import { assetsToCreate, assetsWithoutPurchase } from "./asset-lines";
+import { listAssets } from "./assets";
 import { bankAccounts } from "./bank";
 import { monthStates, negativeCash, openingChanged, yearEnd } from "./closing";
 import { unpaidDeclarations } from "./declarations";
@@ -85,7 +86,7 @@ export function overview(user: AuthUser, asked?: string, tx: Tx = db) {
   if (suspense) todo.push({ id: "suspense", level: "do", title: `Compte d'attente : ${formatAmount(suspense)} DT à classer`, detail: "Ce compte doit être vide avant la clôture.", url: `/ledger/accounts/${A.suspense}?from=${current}-01-01&to=${current}-12-31` });
   const assets = assetsToCreate();
   if (assets.length) todo.push({ id: "assets", level: "do", title: many(assets.length, "immobilisation à inscrire", "immobilisations à inscrire"), detail: "Un achat durable s'amortit : confirmez sa durée, le calcul se fait ensuite chaque année.", url: "/ledger/assets" });
-  for (const a of assetsWithoutPurchase()) todo.push({ id: `asset-${a.id}`, level: "act", title: `${a.label} : son achat a été annulé`, detail: "Le bien continue de s'amortir. Supprimez-le, ou cédez-le si des amortissements sont déjà enregistrés.", url: "/ledger/assets" });
+  for (const a of assetsWithoutPurchase()) todo.push({ id: `asset-${a.id}`, level: "act", title: `${a.label} : son achat a été ${a.returned ? "rendu au fournisseur" : "annulé"}`, detail: "Le bien continue de s'amortir. Supprimez-le, ou cédez-le si des amortissements sont déjà enregistrés.", url: "/ledger/assets" });
   // the month before, once it is over; the current one from its last days would be too early to blame
   const last = shiftPeriod(thisMonth, -1);
   if (last >= s.startedOn.slice(0, 7) && (!s.lockedUntil || s.lockedUntil < periodEnd(last))) {
