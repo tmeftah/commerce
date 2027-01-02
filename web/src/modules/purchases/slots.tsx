@@ -7,7 +7,7 @@ import type { SlotProps } from "@/modules/slots";
 import { PURCHASE_SLUGS } from "./api";
 import type { OrderRequest } from "./split";
 
-/** "Réapprovisionner" in the bar of the stock page: a new order with the articles selected, to check before anything is created. */
+/** "Réapprovisionner" at the top of the stock page: a new order with the articles selected, to check before anything is created. */
 export function ReplenishButton({ warehouseId, variantIds }: SlotProps["stock.levels.selection"]) {
   const { can } = useAuth();
   const navigate = useNavigate();

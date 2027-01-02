@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Boxes, ClipboardCheck, Hash, ListChecks, SlidersHorizontal, X } from "lucide-react";
+import { Boxes, ClipboardCheck, Hash, ListChecks, SlidersHorizontal } from "lucide-react";
 import { ABC_GROUPS, formatAmount, formatQty, type AbcFilter, type AbcGroup } from "@app/shared";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -12,7 +12,7 @@ import { useHotkey } from "@/lib/hotkeys";
 import { cn } from "@/lib/utils";
 import { useArticleEntries } from "@/components/article-menu";
 import type { RowMenuDef } from "@/components/row-menu";
-import { ListPage, useServerList } from "@/components/list-page";
+import { ListPage, SelectionCount, useServerList } from "@/components/list-page";
 import { Button } from "@/components/ui/button";
 import { QtyInput } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -57,6 +57,10 @@ export function StockPage() {
   const canCosts = can("products.costs.view");
   const canMin = can("stock.adjustments.manage") && !!warehouseId;
 
+  /** While articles are selected, the top of the page is about them, as in the other lists. */
+  const picking = canOrder && selection.rows.length > 0;
+  const all = Math.min(list.total, MAX);
+  const more = list.total > rows.length && selection.rows.length < all;
   const lowLeft = low - selection.rows.filter(isLow).length;
 
   const articleEntries = useArticleEntries();
@@ -93,13 +97,19 @@ export function StockPage() {
       emptyText="Aucun article"
       actions={
         <div className="flex items-center gap-2">
+          {picking && (
+            <SelectionCount selection={selection} noun="article">
+              {more && <> · <button type="button" disabled={selectAll.isPending} onClick={() => selectAll.mutate(filter)} className="underline decoration-border-strong underline-offset-2 hover:text-fg">Tout sélectionner ({all})</button></>}
+            </SelectionCount>
+          )}
           {canOrder && lowLeft > 0 && (
             <Button icon={<ListChecks size={13} />} loading={selectAll.isPending} onClick={async () => {
               if (await selectAll.mutateAsync("low").catch(() => null)) setParam("filter", "low");
             }}>{low > 1 ? `Sélectionner les ${low} sous le seuil` : "Sélectionner l'article sous le seuil"}</Button>
           )}
-          {can("stock.adjustments.manage") && <Button icon={<SlidersHorizontal size={13} />} onClick={() => navigate("/stock/operations/new/adjustment")}>Ajustement</Button>}
-          {can("stock.counts.manage") && <Button icon={<ClipboardCheck size={13} />} onClick={() => navigate("/stock/operations/new/count")}>Inventaire</Button>}
+          {picking && <Slot name="stock.levels.selection" warehouseId={warehouseId} variantIds={selection.rows.map((r) => r.variantId)} />}
+          {!picking && can("stock.adjustments.manage") && <Button icon={<SlidersHorizontal size={13} />} onClick={() => navigate("/stock/operations/new/adjustment")}>Ajustement</Button>}
+          {!picking && can("stock.counts.manage") && <Button icon={<ClipboardCheck size={13} />} onClick={() => navigate("/stock/operations/new/count")}>Inventaire</Button>}
         </div>
       }
       filters={
@@ -129,12 +139,8 @@ export function StockPage() {
         />
       </>}
       footer={
-        canOrder && selection.rows.length > 0 ? (
-          <SelectionBar count={selection.rows.length} elsewhere={selection.elsewhere} total={Math.min(list.total, MAX)} more={selection.rows.length - selection.elsewhere < Math.min(list.total, MAX) && list.total > rows.length} loading={selectAll.isPending} onAll={() => selectAll.mutate(filter)} onClear={selection.clear}>
-            <Slot name="stock.levels.selection" warehouseId={warehouseId} variantIds={selection.rows.map((r) => r.variantId)} />
-          </SelectionBar>
-        ) : list.rows.length > 0 && (canOrder ? (
-          <div className="flex h-12 items-center border-t border-border bg-panel px-6 text-[12px] text-fg-subtle">Cliquez sur les articles à commander · un clic sur la quantité en stock montre ses mouvements</div>
+        list.rows.length > 0 && (canOrder ? (
+          <div className="flex h-9 items-center border-t border-border bg-panel px-6 text-[12px] text-fg-subtle">Cliquez sur les articles à commander · Échap pour tout désélectionner · un clic sur la quantité en stock montre ses mouvements</div>
         ) : (
           <div className="flex h-9 items-center border-t border-border bg-panel px-6 text-[12px] text-fg-subtle">
             Entrée : mouvements de l'article · réservé = commandes validées non livrées{canCosts && " · valeur au coût d'achat"} · rapide = se vend environ chaque semaine
@@ -175,20 +181,6 @@ export function StockPage() {
           : []),
       ]}
     />
-  );
-}
-
-/** Takes the place of the hint under the list while articles are selected: nothing on the screen moves. */
-function SelectionBar({ count, elsewhere, total, more, loading, onAll, onClear, children }: { count: number; elsewhere: number; total: number; more: boolean; loading: boolean; onAll: () => void; onClear: () => void; children: ReactNode }) {
-  return (
-    <div role="region" aria-label="Sélection" className="flex h-12 items-center gap-3 border-t border-border-strong bg-panel px-6 text-[12.5px] shadow-pop">
-      <span aria-live="polite"><span className="font-semibold tnum">{count}</span> {count > 1 ? "articles sélectionnés" : "article sélectionné"}{elsewhere > 0 && <span className="text-fg-subtle">, dont {elsewhere} hors de cette page</span>}</span>
-      {more && <button type="button" disabled={loading} onClick={onAll} className="text-fg-muted underline decoration-border-strong underline-offset-2 hover:text-fg">Tout sélectionner ({total})</button>}
-      <span className="ml-auto flex items-center gap-2">
-        <Button variant="ghost" icon={<X size={13} />} onClick={onClear} shortcut="escape">Désélectionner</Button>
-        {children}
-      </span>
-    </div>
   );
 }
 

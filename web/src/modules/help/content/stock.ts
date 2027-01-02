@@ -131,8 +131,8 @@ export const STOCK: Article[] = [
       { t: "steps", items: [
         "Dans {{État du stock}}, choisissez un dépôt, puis tapez un {{Seuil}} pour les articles importants.",
         "Cliquez sur les articles à commander, n'importe où sur la ligne. {{Sélectionner les}} … sous le seuil, en haut, prend d'un coup tous ceux qui manquent.",
-        "Changez d'onglet, cherchez ou regardez des mouvements : la sélection reste. {{Tout sélectionner}}, en bas, prend aussi les autres pages.",
-        "Cliquez sur {{Réapprovisionner}}, en bas ([[mod+enter]]). La liste s'ouvre avec les quantités et les fournisseurs : corrigez, puis {{Générer les commandes}}.",
+        "Changez d'onglet, cherchez ou regardez des mouvements : la sélection reste. {{Tout sélectionner}}, en haut, prend aussi les autres pages.",
+        "Cliquez sur {{Réapprovisionner}}, en haut à droite ([[mod+enter]]). La liste s'ouvre avec les quantités et les fournisseurs : corrigez, puis {{Générer les commandes}}.",
       ] },
       { t: "tip", x: "Pour voir les mouvements d'un article, cliquez sur sa quantité {{En stock}}, ou appuyez sur [[enter]]. La flèche en haut, ou [[escape]], ramène à la liste avec votre sélection." },
       { t: "p", x: "Le calcul tient compte de ce qui est réservé et de ce qui est déjà en commande. Chaque article va à son fournisseur préféré, sinon au moins cher après remise. Sans seuil, ou si rien ne manque, la quantité proposée est le minimum du fournisseur. L'application prévient quand un article est déjà en commande ou en brouillon." },
