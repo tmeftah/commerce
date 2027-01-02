@@ -11,18 +11,19 @@ import { assertNotInvoicedAgain, candidateDocuments, doubleEntries, keptQuantity
 import { conflict, forbidden, notFound } from "../../lib/errors";
 import { body, frDate, idParam, localToday, pageQuery, paged, sentVersion, zStr } from "../../lib/http";
 import { byText, sorting } from "../../lib/sort";
-import { enrichRows, runHook, type PurchaseDocumentEvent } from "../hooks";
+import { enrichRows, isModuleEnabled, runHook, type PurchaseDocumentEvent } from "../hooks";
 import { suppliers } from "../products/schema";
 import { searchWords } from "../products/service";
 import { assertNoBlock, listSome, previewIssues, type Issue } from "../issues";
 import type { ApiModule, AppEnv, AuthUser, PermissionDef } from "../types";
-import { replenish } from "./replenish";
+import { needs } from "./needs";
 import { purchaseDocumentLines, purchaseDocuments } from "./schema";
 import { purchasesFacts, purchasesStory } from "./ask";
 import { purchaseFigures, purchasesRadar } from "./radar";
 import { seedPurchasesDemo } from "./seed";
 import { convertPurchases, linkPurchase, priceDifferences, restoreSupplierPrices, sameDeliveryNote, unusualPrices, DEFAULT_PURCHASE_SETTINGS, loadPurchase, purchaseSettings, supplierTerms, purchasePostingDate, validatePurchase, writePurchase } from "./service";
-import { purchaseConvertInput, purchaseInput, purchaseSettingsInput, replenishInput } from "./validation";
+import { createOrders, supplierOffers } from "./split";
+import { purchaseConvertInput, purchaseInput, purchaseSettingsInput, splitOrdersInput } from "./validation";
 
 type DocAction = "view" | "edit" | "validate";
 export const purchasePerm = (type: PurchaseType, action: DocAction) => `purchases.${type}.${action}`;
@@ -363,16 +364,21 @@ export const purchasesModule: ApiModule = {
         audit(c.get("user"), "update", "purchases.settings", null);
         return c.json(purchaseSettings());
       })
-      /** Draft purchase orders for articles below their reorder threshold. */
-      .post("/replenish", requirePerm(purchasePerm("order", "edit")), async (c) => {
+      /** A list without a supplier: one draft order per supplier of its lines, all or none. */
+      .post("/orders", requirePerm(purchasePerm("order", "edit")), async (c) => {
         const user = c.get("user");
-        const input = await body(c, replenishInput);
-        const res = db.transaction((tx) => {
-          const r = replenish(tx, { warehouseId: input.warehouseId, variantIds: input.variantIds }, user.id);
-          if (r.created.length) audit(user, "replenish", "purchases.document", null, `${r.created.length} commande(s) fournisseur`, r, tx);
+        const input = await body(c, splitOrdersInput);
+        const created = db.transaction((tx) => {
+          const r = createOrders(tx, input, user.id);
+          for (const o of r) audit(user, "create", "purchases.document", o.id, docLabel("order", null, o.id), undefined, tx);
           return r;
         });
-        return c.json(res);
+        return c.json({ created }, 201);
+      })
+      /** Lines for a new order: the articles asked for (`variantIds`), or those below their reorder threshold and on no draft order. */
+      .get("/needs", requirePerm(purchasePerm("order", "edit")), (c) => {
+        const ids = c.req.query("variantIds")?.split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 500);
+        return c.json({ items: isModuleEnabled("stock") ? needs(db, { warehouseId: Number(c.req.query("warehouseId")) || null, variantIds: ids }) : [] });
       }),
   search: (database, q, user) => {
     const types = viewableTypes(user);
@@ -393,14 +399,15 @@ export const purchasesModule: ApiModule = {
   seedDemo: seedPurchasesDemo,
   hooks: {
     "products.usage": (tx, variantIds) => tx.select({ n: count() }).from(purchaseDocumentLines).where(inArray(purchaseDocumentLines.variantId, variantIds)).get()!.n,
-    /** Line entry on purchase documents: the chosen supplier's price and reference for each article. */
+    /** Line entry on purchase documents: the chosen supplier's price and reference for each article, or what each supplier asks (`offers`). */
     "products.lookup": (variantIds, { query, user }) => {
       const out = new Map<number, Record<string, unknown>>();
       const supplierId = Number(query.supplierId);
-      if (!supplierId || !PURCHASE_TYPES.some((t) => canDoc(user, t, "edit"))) return out;
+      const offers = query.offers ? supplierOffers(db, variantIds) : null;
+      if ((!supplierId && !offers) || !PURCHASE_TYPES.some((t) => canDoc(user, t, "edit"))) return out;
       for (const v of variantIds) {
-        const t = supplierTerms(db, supplierId, v);
-        out.set(v, { purchase: t ? { unitPrice: t.unitPrice, discountBp: t.discountBp, supplierSku: t.supplierSku, minQty: t.minQty, leadTimeDays: t.leadTimeDays } : null });
+        const t = supplierId ? supplierTerms(db, supplierId, v) : null;
+        out.set(v, { ...(offers && { offers: offers.get(v) ?? [] }), purchase: t ? { unitPrice: t.unitPrice, discountBp: t.discountBp, supplierSku: t.supplierSku, minQty: t.minQty, leadTimeDays: t.leadTimeDays } : null });
       }
       return out;
     },

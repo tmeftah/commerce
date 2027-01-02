@@ -527,10 +527,10 @@ describe("steps in any order", () => {
     await lowerTo(br, 8_000, "purchases");
     ok(await admin.post(`/purchases/documents/${br.id}/validate`));
     ok(await admin.put("/stock/levels/min", { variantId: a.id, warehouseId: wh, minQty: 10_000 }));
-    const replenish = async () => ok(await admin.post("/purchases/replenish", { warehouseId: wh, variantIds: [a.id] })).created.length;
-    expect(await replenish()).toBe(0); // 8 here + 2 awaited
+    const missing = async () => ok(await admin.get(`/purchases/needs?warehouseId=${wh}`)).items.filter((n: any) => n.variantId === a.id).map((n: any) => n.quantity);
+    expect(await missing()).toEqual([]); // 8 here + 2 awaited
     ok(await admin.post(`/purchases/documents/${o.id}/close`, { reason: "Rupture chez le fournisseur" }));
-    expect(await replenish()).toBe(1);
+    expect(await missing()).toEqual([2_000]);
   });
 
   it("keeps goods returnable after a price correction, at the corrected price", async () => {

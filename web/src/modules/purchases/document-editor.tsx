@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { DropdownMenu } from "radix-ui";
 import { ArrowLeft, Ban, CheckCircle2, ChevronDown, Copy, GripVertical, PackageCheck, PackageOpen, Percent, Shuffle, Trash2 } from "lucide-react";
 import {
-  computeDocument, DEFAULT_FODEC_BP, DEFAULT_STAMP_MILLIMES, formatAmount, formatQty, formatRate, PURCHASE_FLOW, PURCHASE_LABELS, STATUS_LABELS, type PurchaseType,
+  computeDocument, DEFAULT_FODEC_BP, DEFAULT_STAMP_MILLIMES, formatAmount, formatQty, formatRate, offerNet, PURCHASE_FLOW, PURCHASE_LABELS, STATUS_LABELS, type PurchaseType,
 } from "@app/shared";
 import { api, FormError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -16,7 +16,7 @@ import { LinkBanner } from "@/components/link-banner";
 import { useBack, useFreshKey } from "@/lib/history";
 import { useHotkey } from "@/lib/hotkeys";
 import { useNavSection } from "@/lib/nav-section";
-import { cn, formatDateTime, narrowStale, todayISO, useDebounced } from "@/lib/utils";
+import { cn, formatDateTime, todayISO } from "@/lib/utils";
 import { useCatalogOptions } from "@/modules/products/api";
 import { LineButtons, useLineMenu, type LineEdit } from "@/components/line-menu";
 import { LineSearch, scanArticle, type LookupItem } from "@/modules/products/line-search";
@@ -31,9 +31,10 @@ import { Select } from "@/components/ui/select";
 import { Kbd } from "@/components/ui/kbd";
 import { Card, EmptyState, PageHeader } from "@/components/ui/misc";
 import { StatusBadge } from "@/modules/sales/documents";
+import { firstTerms, generateLabel, LineSupplier, orderFrom, SplitSummary, summarize, useNeeds, useSupplierSearch, type Need, type OrderRequest, type SplitFields } from "./split";
 import { PURCHASE_SLUGS, purchasePerm, purchaseTypeFromSlug, type PurchaseDocument, type PurchaseLine, type SupplierOption } from "./api";
 
-type Line = PurchaseLine & { key: string };
+type Line = PurchaseLine & SplitFields & { key: string };
 let keySeq = 0;
 const newKey = () => `p${++keySeq}`;
 
@@ -52,6 +53,9 @@ interface Header {
 
 type ValidateResult = PurchaseDocument & { pricesUpdated?: number };
 
+/** A line as the API takes it. */
+const plainLine = ({ key: _k, transformed: _t, id: _id, net: _n, supplierId: _s, supplierName: _sn, offers: _o, ...l }: Line) => l;
+
 const loadKey = (d: PurchaseDocument) => `${d.id}:${d.status}:${d.updatedAt}`;
 
 export function PurchaseEditor() {
@@ -66,12 +70,14 @@ function Editor() {
   const qc = useQueryClient();
   const { can } = useAuth();
   const [params] = useSearchParams(); // a new document may be started from its supplier
+  /** Articles ticked in the stock. */
+  const request = (useLocation().state as { order?: OrderRequest } | null)?.order;
   const catalog = useCatalogOptions();
 
   const doc = useQuery({ queryKey: ["/purchases/documents", id], queryFn: () => api.get<PurchaseDocument>(`/purchases/documents/${id}`), enabled: !!id });
   const type: PurchaseType | null = id ? doc.data?.type ?? null : purchaseTypeFromSlug(typeSlug);
   useNavSection(type ? `/purchases/t/${PURCHASE_SLUGS[type]}` : null);
-  const form = useForm<Header>({ supplierId: (!idParam && Number(params.get("supplierId"))) || null, date: todayISO(), dueDate: null, receivedOn: null, supplierReference: "", notes: "", internalNotes: "", applyStamp: true, lines: [], ext: {} });
+  const form = useForm<Header>({ supplierId: (!idParam && Number(params.get("supplierId"))) || null, date: todayISO(), dueDate: null, receivedOn: null, supplierReference: "", notes: "", internalNotes: "", applyStamp: true, lines: [], ext: !idParam && request?.warehouseId ? { stock: { warehouseId: request.warehouseId } } : {} });
   const { values: v, set, errors } = form;
   const loadedFor = useRef<string | null>(null);
   /** `updatedAt` of what is on screen: the server refuses to overwrite a more recent save. */
@@ -107,6 +113,8 @@ function Editor() {
   const status = id ? doc.data?.status : "draft";
   const editable = !!type && status === "draft" && can(purchasePerm(type, "edit"));
   const flow = type ? PURCHASE_FLOW[type] : null;
+  /** A new order without a supplier: a list that makes one order per supplier (see split.tsx). */
+  const split = type === "order" && !id && !v.supplierId;
 
   const totals = useMemo(
     () => {
@@ -122,7 +130,7 @@ function Editor() {
   const payload = () => ({
     type, supplierId: v.supplierId, date: v.date, dueDate: v.dueDate, receivedOn: v.receivedOn, supplierReference: v.supplierReference || null,
     notes: v.notes || null, internalNotes: v.internalNotes || null, applyStamp: v.applyStamp,
-    lines: v.lines.map(({ key: _k, transformed: _t, id: _id, net: _n, ...l }) => l),
+    lines: v.lines.map(plainLine),
     ext: v.ext, updatedAt: id ?? created.current ? version.current : undefined,
   });
 
@@ -153,6 +161,79 @@ function Editor() {
       },
     },
   );
+
+  /* ─────────── one list, several suppliers ─────────── */
+
+  const summary = useMemo(() => (split ? summarize(v.lines, totals.lines.map((l) => l.net)) : null), [split, v.lines, totals]);
+  /** What is on screen once the orders are made: lines may have been added meanwhile. */
+  const current = useRef(v);
+  current.current = v;
+  const sent = useRef<Line[]>([]);
+  const generate = useSave(
+    async (_: void) => {
+      sent.current = v.lines.filter((l) => l.supplierId);
+      if (!v.lines.length) throw new FormError({ lines: "Ajoutez au moins un article." });
+      if (!sent.current.length) throw new FormError(Object.fromEntries(v.lines.map((_l, i) => [`lines.${i}.supplierId`, "Choisissez le fournisseur d'au moins un article."])));
+      return api.post<{ created: { id: number; supplierName: string; lines: number }[] }>("/purchases/orders", {
+        date: v.date, dueDate: v.dueDate, notes: v.notes || null, internalNotes: v.internalNotes || null, ext: v.ext,
+        lines: sent.current.map((l) => ({ ...plainLine(l), supplierId: l.supplierId })),
+      });
+    },
+    {
+      form: {
+        ...form,
+        // the server counts the lines it received, without those left aside
+        setErrors: (e) => form.setErrors(Object.fromEntries(Object.entries(e).map(([k, m]) => [
+          k.replace(/^lines\.(\d+)\.(?!supplierId)/, (_x, i) => `lines.${v.lines.findIndex((l) => l.key === sent.current[Number(i)]?.key)}.`), m,
+        ]))),
+      },
+      invalidate: [["/purchases/documents"], ["/purchases/needs"]],
+      onSuccess: ({ created }) => {
+        const gone = new Set(sent.current.map((l) => l.key));
+        const left = current.current.lines.filter((l) => !gone.has(l.key));
+        const drafts = `/purchases/t/${PURCHASE_SLUGS.order}?status=draft`;
+        const n = created.length;
+        toast.success(n > 1 ? `${n} commandes créées en brouillon` : "Commande créée en brouillon", {
+          description: created.map((c) => `${c.supplierName} (${c.lines})`).join(" · ") + (left.length ? `. ${left.length} article${left.length > 1 ? "s restent" : " reste"} dans la liste.` : ""),
+          ...(left.length && { action: { label: "Voir", onClick: () => navigate(n > 1 ? drafts : `/purchases/${created[0].id}`) } }),
+        });
+        if (left.length) {
+          form.setErrors({});
+          return form.setValues((f) => ({ ...f, lines: f.lines.filter((l) => !gone.has(l.key)) }));
+        }
+        navigate(n > 1 ? drafts : `/purchases/${created[0].id}`, { replace: true });
+      },
+    },
+  );
+  const saveDraft = () => (split ? generate.mutate() : save.mutate());
+
+  /** Chosen above the list: everything is ordered from that one, at its prices. */
+  const chooseSupplier = (supplier: { id: number; name?: string }) => {
+    if (!split || !v.lines.length) return set("supplierId", supplier.id);
+    const before = new Map(v.lines.map((l) => [l.key, l]));
+    const lines = v.lines.map((l) => orderFrom(l, supplier));
+    const unknown = lines.filter((l) => l.variantId && !l.unitPrice).length;
+    form.setErrors({});
+    form.setValues((f) => ({ ...f, supplierId: supplier.id, lines }));
+    toast.success("Toute la liste est commandée à ce fournisseur", {
+      description: unknown ? `${unknown} article${unknown > 1 ? "s" : ""} sans prix chez lui` : undefined,
+      action: { label: "Rétablir", onClick: () => !created.current && form.setValues((f) => ({ ...f, supplierId: null, lines: f.lines.map((l) => before.get(l.key) ?? orderFrom(l, supplier)) })) },
+    });
+  };
+  const orderCheapest = () => {
+    if (!summary) return;
+    const before = new Map(v.lines.filter((l) => summary.cheapest.has(l.key)).map((l) => [l.key, l]));
+    form.setValues((f) => ({ ...f, lines: f.lines.map((l) => { const o = summary.cheapest.get(l.key); return o ? { ...orderFrom(l, { id: o.supplierId }), quantity: l.quantity } : l; }) }));
+    toast.success(`${before.size} article${before.size > 1 ? "s" : ""} au moins cher`, {
+      action: {
+        label: "Rétablir",
+        onClick: () => form.setValues((f) => ({ ...f, lines: f.lines.map((l) => {
+          const was = before.get(l.key);
+          return was ? { ...l, supplierId: was.supplierId, supplierName: was.supplierName, supplierSku: was.supplierSku, unitPrice: was.unitPrice, discountBp: was.discountBp } : l;
+        }) })),
+      },
+    });
+  };
 
   const action = useSave(
     (a: DocumentAction) => runDocumentAction<ValidateResult>("purchases", id, a),
@@ -203,12 +284,12 @@ function Editor() {
     if (ok) action.mutate({ kind: "validate", body: { updatedAt: version.current } });
   };
 
-  useHotkey(["mod+s"], () => editable && save.mutate(), { inInputs: true });
+  useHotkey(["mod+s"], () => editable && saveDraft(), { inInputs: true });
   useHotkey("escape", back);
   useHotkey("mod+p", () => id && window.open(`/purchases/${id}/print`, "_blank"), { inInputs: true });
   const canValidate = editable && !!type && can(purchasePerm(type, "validate"));
   // on a new document, the first press saves the draft
-  useHotkey("mod+shift+enter", () => (id ? void validate() : !save.isPending && save.mutate()), { inInputs: true, enabled: canValidate });
+  useHotkey("mod+shift+enter", () => (id ? void validate() : !save.isPending && !generate.isPending && saveDraft()), { inInputs: true, enabled: canValidate });
   const [transformOpen, setTransformOpen] = useState(false);
   const targets = (doc.data?.targets ?? []).filter((t) => can(purchasePerm(t, "edit")));
   useHotkey("t", () => setTransformOpen(true), { enabled: targets.length > 0 });
@@ -223,12 +304,21 @@ function Editor() {
       form.setValues((f) => ({ ...f, lines: f.lines.map((l) => (l.key === existing.key ? { ...l, quantity: l.quantity + 1000 } : l)) }));
       return;
     }
+    if (split) {
+      const first = item.offers?.[0];
+      const line: Line = {
+        key: newKey(), sourceLineId: null, variantId: item.variantId, sku: item.sku, description: item.label, unit: item.unit, taxBp: item.taxBp, fodec: item.fodec,
+        quantity: qty === 1000 ? Math.max(qty, first?.minQty ?? 0) : qty, offers: item.offers ?? [], ...firstTerms(item.offers),
+      };
+      form.setValues((f) => ({ ...f, lines: [...f.lines, line] }));
+      return setFocusKey(line.key);
+    }
     const p = item.purchase;
     const line: Line = {
       key: newKey(), sourceLineId: null, variantId: item.variantId, sku: item.sku, supplierSku: p?.supplierSku ?? null, description: item.label, unit: item.unit,
       // the supplier's minimum order quantity, when ordering a single unit by default
       quantity: type === "order" && qty === 1000 && p?.minQty ? Math.max(qty, p.minQty) : qty,
-      unitPrice: p?.unitPrice ?? 0, discountBp: p?.discountBp ?? 0, taxBp: item.taxBp, fodec: item.fodec,
+      unitPrice: p?.unitPrice ?? 0, discountBp: p?.discountBp ?? 0, taxBp: item.taxBp, fodec: item.fodec, offers: item.offers,
     };
     form.setValues((f) => ({ ...f, lines: [...f.lines, line] }));
     setFocusKey(line.key);
@@ -241,6 +331,24 @@ function Editor() {
     form.setValues((f) => ({ ...f, lines: [...f.lines, line] }));
     setFocusKey(line.key);
   };
+  const addNeeds = (items: Need[]) =>
+    form.setValues((f) => ({ ...f, lines: [...f.lines, ...items.map(({ ordered: _, ...n }): Line => ({ ...n, key: newKey(), sourceLineId: null, ...firstTerms(n.offers) }))] }));
+  const asked = useQuery({
+    queryKey: ["/purchases/needs", "asked", request],
+    queryFn: () => api.get<{ items: Need[] }>("/purchases/needs", { warehouseId: request!.warehouseId, variantIds: request!.variantIds.join(",") }),
+    enabled: split && !!request,
+    staleTime: Infinity,
+    gcTime: 0,
+  });
+  const added = useRef(false);
+  useEffect(() => {
+    if (!asked.data || added.current) return;
+    added.current = true;
+    addNeeds(asked.data.items);
+    const twice = asked.data.items.filter((n) => n.ordered);
+    if (twice.length) toast.warning(`${twice.length} article${twice.length > 1 ? "s sont" : " est"} déjà en commande ou en brouillon`, { description: `${twice.slice(0, 5).map((n) => n.sku).join(", ")}${twice.length > 5 ? "…" : ""}. Vérifiez avant de commander.`, duration: 9000 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asked.data]);
   const patchLine = (key: string, p: Partial<Line>) => form.setValues((f) => ({ ...f, lines: f.lines.map((l) => (l.key === key ? { ...l, ...p } : l)) }));
   const removeLine = (key: string) => {
     const i = v.lines.findIndex((l) => l.key === key);
@@ -277,6 +385,7 @@ function Editor() {
     });
   };
   const warehouseId = (v.ext.stock as { warehouseId?: number } | undefined)?.warehouseId;
+  const needs = useNeeds(split && editable, warehouseId).filter((n) => !v.lines.some((l) => l.variantId === n.variantId));
   const lineMenu = useLineMenu({ variantIds: useMemo(() => v.lines.map((l) => l.variantId), [v.lines]), warehouseId });
   const lineEdit = (l: Line, i: number): LineEdit => (!editable ? {} : {
     terms: l.discountBp && v.lines.some((x) => x.discountBp !== l.discountBp)
@@ -296,9 +405,9 @@ function Editor() {
 
   /* ─────────── render ─────────── */
 
-  const failed = [doc, catalog].find(loadFailed);
+  const failed = [doc, catalog, asked].find(loadFailed);
   if (failed) return <LoadError query={failed} notFound={failed === doc ? "Document introuvable" : undefined} />;
-  if ((id && doc.isLoading) || !catalog.data) return <div className="flex h-full items-center justify-center text-fg-subtle"><Spinner /></div>;
+  if ((id && doc.isLoading) || asked.isLoading || !catalog.data) return <div className="flex h-full items-center justify-center text-fg-subtle"><Spinner /></div>;
   if (!type) return <EmptyState title="Document introuvable" />;
   if (!can(purchasePerm(type, "view"))) return <EmptyState title="Accès refusé" />;
 
@@ -364,7 +473,9 @@ function Editor() {
                 </DropdownMenu.Portal>
               </DropdownMenu.Root>
             )}
-            {editable && <Button variant={id ? "secondary" : "primary"} loading={save.isPending} onClick={() => save.mutate()} shortcut="mod+s">Enregistrer</Button>}
+            {editable && (split
+              ? <Button variant="primary" loading={generate.isPending} onClick={() => generate.mutate()} shortcut="mod+s">{generateLabel(summary?.orders.length ?? 0)}</Button>
+              : <Button variant={id ? "secondary" : "primary"} loading={save.isPending} onClick={() => save.mutate()} shortcut="mod+s">Enregistrer</Button>)}
             {canValidate && id && (
               <Button variant="primary" icon={<CheckCircle2 size={14} />} loading={action.isPending} onClick={validate} shortcut="mod+shift+enter">Valider</Button>
             )}
@@ -401,10 +512,12 @@ function Editor() {
                 value={v.supplierId}
                 label={d?.supplier && d.supplierId === v.supplierId ? d.supplier.name : supplier.data?.name}
                 invalid={!!errors.supplierId}
-                onChange={(sid) => set("supplierId", sid)}
-                autoFocus={!id && !v.supplierId}
+                onChange={chooseSupplier}
+                placeholder={split ? "Un seul fournisseur ? Choisissez-le ici" : undefined}
+                autoFocus={!id && !v.supplierId && !split}
               />
               {errors.supplierId && <div className="mt-1 text-[11.5px] text-danger">{errors.supplierId}</div>}
+              {split && <p className="mt-3 text-[12px] text-fg-muted">Facultatif. Sans lui, chaque article va à son fournisseur préféré, sinon au moins cher, et vous obtenez une commande par fournisseur.</p>}
               {sup && (
                 <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-[12px] text-fg-muted">
                   <span>Code : <span className="font-mono text-fg">{sup.code}</span></span>
@@ -424,9 +537,10 @@ function Editor() {
                     <DateInput after={v.date} terms value={v.dueDate} onValue={(d) => set("dueDate", d || null)} clearable />
                   </Field>
                 ) : <div />}
-                <Field label={flow?.supplierRefLabel ?? "Référence"} error={errors.supplierReference}>
+                {/* the number of one supplier's offer: a list for several has none */}
+                {!split && <Field label={flow?.supplierRefLabel ?? "Référence"} error={errors.supplierReference}>
                   <Input id="supplier-ref" className="font-mono" value={v.supplierReference} onChange={(e) => set("supplierReference", e.target.value)} invalid={!!errors.supplierReference} />
-                </Field>
+                </Field>}
                 {type === "invoice" && (
                   <Field label="Date de réception" error={errors.receivedOn} hint={v.receivedOn ? "La TVA est déduite ce mois-là" : "Si elle est arrivée après sa date"}>
                     <DateInput value={v.receivedOn} onValue={(d) => set("receivedOn", d || null)} clearable />
@@ -448,10 +562,11 @@ function Editor() {
               <thead className="text-[11px] uppercase tracking-[0.04em] text-fg-subtle">
                 <tr className="border-b border-border">
                   <th className="h-9 w-[34px]" />
-                  <th className="w-[150px] px-2 text-left font-medium">Référence</th>
+                  <th className={cn("px-2 text-left font-medium", split ? "w-[116px]" : "w-[150px]")}>Référence</th>
                   <th className="px-2 text-left font-medium">Désignation</th>
-                  <th className="w-[110px] px-2 text-right font-medium">Qté</th>
-                  <th className="w-[130px] px-2 text-right font-medium">P.U. HT</th>
+                  {split && <th className="w-[190px] px-2 text-left font-medium">Fournisseur</th>}
+                  <th className={cn("px-2 text-right font-medium", split ? "w-[96px]" : "w-[110px]")}>Qté</th>
+                  <th className={cn("px-2 text-right font-medium", split ? "w-[104px]" : "w-[130px]")}>P.U. HT</th>
                   <th className="w-[84px] px-2 text-right font-medium">Remise</th>
                   <th className="w-[76px] px-2 text-right font-medium">TVA</th>
                   <th className="w-[120px] px-2 text-right font-medium">Total HT</th>
@@ -499,6 +614,11 @@ function Editor() {
                           <input className="h-7 w-full rounded border border-transparent bg-transparent px-1.5 outline-none hover:border-border focus:border-fg/50 focus:bg-panel" value={l.description} onChange={(e) => patchLine(l.key, { description: e.target.value })} />
                         )}
                       </td>
+                      {split && (
+                        <td className="px-1 py-1.5">
+                          <LineSupplier line={l} invalid={!!errors[`lines.${i}.supplierId`] && !l.supplierId} onPick={(s) => { patchLine(l.key, orderFrom(l, s)); setFocusKey(l.key); }} />
+                        </td>
+                      )}
                       <td className="px-1 py-1.5">
                         {ro ? <div className="text-right tnum">{formatQty(l.quantity)} <span className="text-fg-subtle">{l.unit}</span></div> : (
                           <QtyInput
@@ -517,7 +637,7 @@ function Editor() {
                         )}
                       </td>
                       <td className="px-1 py-1.5">
-                        {ro ? <div className="px-1.5 text-right tnum">{formatAmount(l.unitPrice)}</div> : <AmountInput className="h-7" value={l.unitPrice} onValue={(n) => patchLine(l.key, { unitPrice: n ?? 0 })} />}
+                        {ro ? <div className="px-1.5 text-right tnum">{formatAmount(l.unitPrice)}</div> : <AmountInput className="h-7" value={split && !l.unitPrice ? null : l.unitPrice} onValue={(n) => patchLine(l.key, { unitPrice: n ?? 0 })} />}
                       </td>
                       <td className="px-1 py-1.5">
                         {ro ? <div className="px-1.5 text-right tnum text-fg-muted">{l.discountBp ? formatRate(l.discountBp) : ""}</div> : <RateInput className="h-7" value={l.discountBp} onValue={(n) => patchLine(l.key, { discountBp: n ?? 0 })} suffix="%" />}
@@ -529,7 +649,7 @@ function Editor() {
                           </Select>
                         )}
                       </td>
-                      <td className="px-2 py-1.5 text-right font-medium tnum">{formatAmount(t?.net)}</td>
+                      <td className="px-2 py-1.5 text-right font-medium tnum">{split && !l.unitPrice ? "" : formatAmount(t?.net)}</td>
                       <td className="pr-2 text-center">
                         <LineButtons onRemove={ro ? undefined : () => removeLine(l.key)} onMenu={(b) => lineMenu.onDots(b, subject, lineEdit(l, i))} />
                       </td>
@@ -539,14 +659,22 @@ function Editor() {
               </tbody>
             </table>
             {editable ? (
-              v.supplierId ? (
-                <LineSearch autoFocus={!id && !!v.supplierId}
-                  params={{ supplierId: v.supplierId, warehouseId }}
-                  priceOf={(i) => i.purchase?.unitPrice ?? null}
-                  hintOf={(i) => i.purchase?.supplierSku}
-                  onPick={addItem}
-                  onFree={addFree}
-                />
+              v.supplierId || split ? (
+                <>
+                  <LineSearch autoFocus={!id}
+                    params={{ supplierId: v.supplierId, warehouseId, offers: type === "order" && !id ? 1 : undefined }}
+                    priceOf={split ? (i) => (i.offers?.[0]?.unitPrice ? offerNet(i.offers[0]) : null) : (i) => i.purchase?.unitPrice ?? null}
+                    hintOf={split ? (i) => <span className="font-sans">{i.offers?.[0]?.name}</span> : (i) => i.purchase?.supplierSku}
+                    noPrice={split ? "" : undefined}
+                    onPick={addItem}
+                    onFree={addFree}
+                  />
+                  {split && needs.length > 0 && (
+                    <button type="button" onClick={() => addNeeds(needs)} className="mx-3 mb-3 text-[12px] text-fg-muted underline decoration-border-strong underline-offset-2 hover:text-fg">
+                      {needs.length > 1 ? `Ajouter les ${needs.length} articles sous le seuil` : "Ajouter l'article sous le seuil"}
+                    </button>
+                  )}
+                </>
               ) : (
                 <div className="p-4 text-center text-[12.5px] text-fg-subtle">Choisissez d'abord le fournisseur pour saisir les lignes à ses conditions.</div>
               )
@@ -577,6 +705,7 @@ function Editor() {
               {id && d && <Slot name="documents.editor.footer" module="purchases" documentId={id} type={type} status={d.status} />}
             </div>
             <Card className="self-start" bodyClassName="p-0">
+              {summary && <SplitSummary summary={summary} onCheapest={orderCheapest} />}
               <div className="flex flex-col gap-1.5 p-4 text-[12.5px]">
                 <TotalRow label="Total brut HT" value={totals.gross} muted />
                 {totals.discount > 0 && <TotalRow label="Remises" value={-totals.discount} muted />}
@@ -629,21 +758,15 @@ function MenuItem({ icon: Icon, children, onSelect, danger }: { icon: typeof Cop
 
 /* ───────────────────────────── supplier picker ───────────────────────────── */
 
-function SupplierPicker({ value, label, onChange, invalid, autoFocus }: { value: number | null; label?: string; onChange: (id: number) => void; invalid?: boolean; autoFocus?: boolean }) {
+function SupplierPicker({ value, label, onChange, invalid, autoFocus, placeholder = "Rechercher un fournisseur (nom, code, ville, matricule…)" }: { value: number | null; label?: string; onChange: (s: { id: number; name?: string }) => void; invalid?: boolean; autoFocus?: boolean; placeholder?: string }) {
   const { can } = useAuth();
   const [creating, setCreating] = useState<string | null>(null);
   const [q, setQ] = useState("");
-  const dq = useDebounced(q, 120);
-  const res = useQuery({
-    queryKey: ["/purchases/suppliers", "pick", dq],
-    queryFn: () => api.get<{ items: SupplierOption[] }>("/purchases/suppliers", { q: dq, pageSize: 20 }),
-    placeholderData: (prev) => prev,
-  });
-  const stale = dq !== q || res.isPlaceholderData;
-  const items = narrowStale(res.data?.items ?? [], q, stale, (s) => `${s.code} ${s.name} ${s.city ?? ""} ${s.matriculeFiscal ?? ""}`)
+  const { items: found, stale, res } = useSupplierSearch(q);
+  const items = found
     .map((s) => ({ value: s.id, label: s.name, hint: s.city ?? undefined, keywords: s.code }));
-  const pick = (id: number) => {
-    onChange(id);
+  const pick = (s: { id: number; name?: string }) => {
+    onChange({ id: s.id, name: s.name });
     setTimeout(() => document.getElementById("line-search")?.focus(), 30);
   };
   return (
@@ -659,10 +782,10 @@ function SupplierPicker({ value, label, onChange, invalid, autoFocus }: { value:
       loading={res.isFetching}
       invalid={invalid}
       allowClear={false}
-      placeholder="Rechercher un fournisseur (nom, code, ville, matricule…)"
+      placeholder={placeholder}
       emptyLabel={res.isError ? "Recherche impossible : le serveur ne répond pas." : "Aucun fournisseur"}
       onSelect={(o) => {
-        if (o) pick(Number(o.value));
+        if (o) pick({ id: Number(o.value), name: o.label });
       }}
       // only once the search has answered, so that a fast Enter can't create an existing supplier
       onCreate={can("products.suppliers.manage") && !stale && !res.isFetching && !res.isError ? setCreating : undefined}
@@ -676,7 +799,7 @@ function SupplierPicker({ value, label, onChange, invalid, autoFocus }: { value:
       )}
     />
     {creating !== null && (
-      <SupplierDialog id={null} initialName={creating} readOnly={false} onClose={() => setCreating(null)} onSaved={(s) => { setCreating(null); pick(s.id); }} />
+      <SupplierDialog id={null} initialName={creating} readOnly={false} onClose={() => setCreating(null)} onSaved={(s) => { setCreating(null); pick(s); }} />
     )}
     </>
   );

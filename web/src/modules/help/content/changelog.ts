@@ -11,6 +11,9 @@ export const CHANGELOG: Release[] = [
     title: "Modèles d'impression, filtres, tri et totaux",
     summary: "Vos documents s'impriment avec votre mise en page. Les listes se filtrent en quelques mots, se trient d'un clic, additionnent leurs montants, et chacun choisit ses colonnes.",
     changes: [
+      { kind: "new", topic: "purchases", text: "**Une liste, plusieurs fournisseurs** : tapez tout ce qu'il faut acheter sans choisir de fournisseur. Chaque article va à son fournisseur préféré, sinon au moins cher, et {{Générer les commandes}} prépare un brouillon pour chacun.", article: "commander-fournisseur" },
+      { kind: "new", topic: "purchases", text: "**Comparer les fournisseurs** sur la ligne de commande : prix après remise, délai et quantité minimale. {{Tout au moins cher}} montre ce que vous gagneriez.", article: "commander-fournisseur" },
+      { kind: "better", topic: "stock", text: "**Réapprovisionnement** : cochez les articles à commander dans l'état du stock, un par un, tous, ou seulement ceux sous leur seuil. {{Réapprovisionner}} ouvre la liste pour la relire, et rien n'est créé avant votre accord.", article: "reapprovisionner" },
       { kind: "new", topic: "start", text: "**Un manuel illustré** : dix chapitres dans l'ordre du travail, du premier jour à la clôture de l'année, avec le sommaire toujours à gauche. {{Aide}}, en bas du menu, l'ouvre.", article: "poser-une-question" },
       { kind: "new", topic: "start", text: "**Des images qui sont vos écrans**, avec vos données du jour. Les étapes y sont numérotées, et un bouton nommé dans le texte s'éclaire sur l'image.", article: "poser-une-question" },
       { kind: "new", topic: "start", text: "**Une recherche qui comprend** « facture STEG 240 DT » ou « qui me doit de l'argent » : la bonne page avec votre montant, ou le chiffre lu dans vos documents. Aussi dans [[mod+k]].", article: "poser-une-question" },

@@ -54,7 +54,7 @@ What to look at (search the customer code with `Ctrl K`):
 | C0002 Hôtel La Corniche | Invoice half paid, and an advance to allocate (`l` on the payment) |
 | C0007, C0009 | Customer exempt from VAT; customer exempt from the stamp |
 | Effets | Cheques in the portfolio, at the bank, cashed and bounced; traites; post-dated cheque |
-| État du stock → Sous le seuil | Articles to reorder with *Réapprovisionner* |
+| État du stock → Sous le seuil | Articles to tick, then reorder with *Réapprovisionner* |
 | Opérations | Transfers to the shop, breakage, monthly counts, one count in progress |
 | Achats | Order partly received (`OFFRE-118`), supplier credit note, 1 % withholding on payments |
 | Produits | Colours and sizes, barcodes, quantity prices, a promotion (`VISS-18V`), an archived article |
@@ -497,6 +497,14 @@ The screens use plain names (`ABC_GROUPS`), the letter is only a mark. Articles 
   - that supplier's price, discount and reference for each article (product-wide record, or
     the variant's own)
   - an order defaults to the supplier's minimum quantity
+- **One list, several suppliers.** A new order without a supplier is a list (`split.tsx`, `split.ts`); receipts and invoices still
+  need theirs first.
+  - Each line goes to the preferred supplier, or else the cheapest after discount (`rankOffers` in `shared/src/purchases.ts`, also used by the
+    replenishment). A supplier's terms for the variant replace those for the whole product. A price of 0 is unknown: nothing is shown.
+  - `POST /api/purchases/orders` makes one draft per supplier, all or none. The list itself isn't stored: lines without a supplier stay on screen.
+  - Choosing a supplier at the top turns the list into an ordinary order at that supplier's prices.
+  - `GET /api/purchases/needs` (`needs.ts`) gives the articles below their threshold, except those on a draft order; with `variantIds`, the
+    lines of those articles, `ordered` telling which are already on an order or a draft.
 - **Late invoices.** *Date de réception* on a supplier invoice moves its TVA to the month it arrived (journal,
   declaration, dossier); empty means the invoice date. When the month of the invoice date is closed, the reception
   date is required, and the goods the invoice brings in are recorded on that day.
@@ -509,11 +517,12 @@ The screens use plain names (`ABC_GROUPS`), the letter is only a mark. Articles 
     one supplier in a year
   - carry the timbre fiscal by default (can be unticked per invoice)
   - get a due date from the supplier's payment terms
-- **Replenishment.** *État du stock → Réapprovisionner* creates one draft order per supplier.
-  - It covers articles whose projected quantity (on hand − reserved + already on order) is below
-    their threshold in the warehouse.
-  - Each article goes to its preferred supplier, or else the cheapest.
-  - The quantity is the shortfall, raised to the supplier's minimum.
+- **Replenishment.** *État du stock → Réapprovisionner* opens a new order with the articles ticked in the list (kept from one
+  tab to another, 500 at most). Nothing is created before *Générer les commandes*.
+  - Any article can be ticked. Below the threshold is judged on the projected quantity in the warehouse: on hand − reserved +
+    already on order.
+  - Each article goes to its preferred supplier, or else the cheapest after discount.
+  - The quantity is the shortfall, raised to the supplier's minimum; that minimum alone when nothing is missing.
 - **Permissions:**
   - per type: `purchases.<type>.view|edit|validate`
   - plus `purchases.documents.cancel` and `purchases.settings.manage`
@@ -775,7 +784,7 @@ Modules never import each other's internals. They meet through two extension poi
   - `sales.documents.payState` and `purchases.documents.payState`: filter those lists by payment state
   - `declaration.typedInBooks`, `declaration.inBooks` and `declaration.months`: what the taxes and the books say of each other
   - `ask.facts` and `ask.story`: answers to a question from the module's data, and the life of a document (see *Asking*)
-  Stock handles the document hooks, adds stock to lookups and gives the CMP; purchases adds supplier terms to lookups;
+  Stock handles the document hooks, adds stock to lookups and gives the CMP; purchases adds supplier terms (or every supplier's offer, with `offers=1`) to lookups;
   payments imputes credit notes, guards cancellations, checks credit limits and adds payment state to lists.
 - **Web slots** (`web/src/modules/slots.tsx`). A screen renders `<Slot name="…" />`, and modules
   contribute components through `WebModule.slots`. Current slots:

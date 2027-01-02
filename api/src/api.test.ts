@@ -828,9 +828,11 @@ describe("purchases", () => {
     const paint = (await variantId("PEINT-ACR-BLA")).variantId;
     const cur = (await level("PEINT-ACR-BLA")).onHand;
     await admin.put("/stock/levels/min", { variantId: paint, warehouseId: main, minQty: cur + 30_000 });
-    const r = await admin.post("/purchases/replenish", { warehouseId: main, variantIds: [paint] });
-    expect(r.status).toBe(200);
-    expect(r.data.created).toHaveLength(1);
+    // asked for by name: the demo data has it on a draft order
+    const missing = async () => (await admin.get(`/purchases/needs?warehouseId=${main}&variantIds=${paint}`)).data.items[0];
+    const { offers: [best], ...need } = await missing();
+    const r = await admin.post("/purchases/orders", { date: "2026-05-04", ext: { stock: { warehouseId: main } }, lines: [{ ...need, supplierId: best.supplierId, unitPrice: best.unitPrice, discountBp: best.discountBp }] });
+    expect(r.status, JSON.stringify(r.data)).toBe(201);
     const order = (await admin.get(`/purchases/documents/${r.data.created[0].id}`)).data;
     expect(order.status).toBe("draft");
     expect(order.supplier.code).toBe("F003");
@@ -838,8 +840,87 @@ describe("purchases", () => {
 
     // once that order is validated the article is no longer short
     await validate(order.id);
-    const again = await admin.post("/purchases/replenish", { warehouseId: main, variantIds: [paint] });
-    expect(again.data.created).toHaveLength(0);
+    expect(await missing()).toMatchObject({ quantity: best.minQty, ordered: true });
+  });
+
+  describe("a list for several suppliers", () => {
+    const line = (variantId: number, supplierId: number, p = {}) => ({ variantId, supplierId, quantity: 2_000, unitPrice: 10_000, discountBp: 0, taxBp: 1900, fodec: false, ...p });
+    const article = async (sku: string, suppliers: object[]) => {
+      const r = await admin.post("/products/items", { sku, name: `Article ${sku}`, type: "stock", variants: [{ sku }], suppliers });
+      expect(r.status, JSON.stringify(r.data)).toBe(201);
+      return r.data.variants[0].id as number;
+    };
+    const offers = async (sku: string) => (await admin.get(`/products/lookup?q=${sku}&offers=1`)).data.items[0].offers;
+    let f2: number, f3: number, cheap: number, starred: number, unknown: number;
+
+    it("gives the offers of each article: preferred first, then the cheapest after discount", async () => {
+      const all = (await admin.get("/purchases/suppliers?pageSize=50")).data.items;
+      f2 = all.find((s: any) => s.code === "F002").id;
+      f3 = all.find((s: any) => s.code === "F003").id;
+      cheap = await article("LIST-CHEAP", [{ supplierId: f1, purchasePrice: 9_500 }, { supplierId: f2, purchasePrice: 10_000, discountBp: 1_000 }, { supplierId: f3, purchasePrice: 0 }]);
+      starred = await article("LIST-STAR", [{ supplierId: f1, purchasePrice: 5_000 }, { supplierId: f3, purchasePrice: 7_000, isPreferred: true }]);
+      unknown = await article("LIST-NEW", []);
+      expect((await offers("LIST-CHEAP")).map((o: any) => o.supplierId)).toEqual([f2, f1, f3]);
+      expect((await offers("LIST-STAR")).map((o: any) => o.supplierId)).toEqual([f3, f1]);
+      expect(await offers("LIST-NEW")).toEqual([]);
+      expect((await admin.get("/products/lookup?q=LIST-STAR")).data.items[0]).not.toHaveProperty("offers");
+    });
+
+    it("leaves out suppliers that are inactive", async () => {
+      const code = "F-OFF";
+      const s = await admin.post("/products/suppliers", { code, name: "Fermé", isActive: false });
+      expect(s.status).toBe(201);
+      await article("LIST-OFF", [{ supplierId: s.data.id, purchasePrice: 1_000, isPreferred: true }, { supplierId: f1, purchasePrice: 2_000 }]);
+      expect((await offers("LIST-OFF")).map((o: any) => o.supplierId)).toEqual([f1]);
+    });
+
+    it("makes one draft per supplier, with the same date, notes and warehouse", async () => {
+      const r = await admin.post("/purchases/orders", {
+        date: "2026-05-04", dueDate: "2026-05-10", notes: "Livrer le matin", ext: { stock: { warehouseId: main } },
+        lines: [line(cheap, f2), line(starred, f3, { unitPrice: 7_000 }), line(unknown, f2, { unitPrice: 0 })],
+      });
+      expect(r.status, JSON.stringify(r.data)).toBe(201);
+      expect(r.data.created.map((c: any) => c.lines)).toEqual([2, 1]);
+      const docs = await Promise.all(r.data.created.map(async (c: any) => (await admin.get(`/purchases/documents/${c.id}`)).data));
+      expect(docs.map((d) => d.supplierId)).toEqual([f2, f3]);
+      for (const d of docs) expect(d).toMatchObject({ type: "order", status: "draft", number: null, date: "2026-05-04", dueDate: "2026-05-10", notes: "Livrer le matin", stamp: 0, ext: { stock: { warehouseId: main } } });
+      expect(docs[0].lines.map((l: any) => l.variantId)).toEqual([cheap, unknown]);
+      expect(docs[1]).toMatchObject({ net: 14_000 });
+    });
+
+    it("makes all the orders or none", async () => {
+      const count = async () => (await admin.get("/purchases/documents?type=order")).data.total;
+      const before = await count();
+      expect(before).toBeGreaterThan(0);
+      expect((await admin.post("/purchases/orders", { date: "2026-05-04", lines: [line(cheap, f2), line(starred, 999_999)] })).status).toBe(422);
+      expect((await admin.post("/purchases/orders", { date: "2026-05-04", lines: [] })).status).toBe(422);
+      expect((await admin.post("/purchases/orders", { date: "2026-05-04", lines: [line(cheap, f2, { quantity: 0 })] })).data.error.fields).toHaveProperty(["lines.0.quantity"]);
+      expect(await count()).toBe(before);
+    });
+
+    it("lists what is below its threshold, article without a supplier included", async () => {
+      for (const d of (await admin.get("/purchases/documents?type=order&status=draft&pageSize=100")).data.items) await admin.del(`/purchases/documents/${d.id}`);
+      for (const variantId of [cheap, unknown]) await admin.put("/stock/levels/min", { variantId, warehouseId: main, minQty: 5_000 });
+      const items = (await admin.get(`/purchases/needs?warehouseId=${main}`)).data.items;
+      expect(items.find((n: any) => n.variantId === cheap)).toMatchObject({ quantity: 5_000, sku: "LIST-CHEAP" });
+      expect(items.find((n: any) => n.variantId === unknown)).toMatchObject({ offers: [] });
+      const r = (await admin.post("/purchases/orders", { date: "2026-05-04", ext: { stock: { warehouseId: main } }, lines: [line(cheap, f2, { quantity: 5_000 })] })).data;
+      // on a draft now: proposing it again would order it twice
+      const left = (await admin.get(`/purchases/needs?warehouseId=${main}`)).data.items.map((n: any) => n.variantId);
+      expect(left).not.toContain(cheap);
+      expect(left).toContain(unknown);
+      expect(r.created).toHaveLength(1);
+    });
+
+    it("gives the lines of the articles ticked in the stock, whatever their threshold, and says which are already ordered", async () => {
+      const items = (await admin.get(`/purchases/needs?warehouseId=${main}&variantIds=${[cheap, starred, unknown]}`)).data.items;
+      const of = (id: number) => items.find((n: any) => n.variantId === id);
+      expect(items).toHaveLength(3);
+      expect(of(cheap)).toMatchObject({ quantity: 5_000, ordered: true }); // on a draft order
+      expect(of(starred)).toMatchObject({ quantity: 1_000, ordered: false }); // no threshold: one
+      expect(of(unknown)).toMatchObject({ quantity: 5_000, ordered: false, offers: [] });
+      expect((await admin.get(`/purchases/needs?warehouseId=${main}&variantIds=`)).data.items).toEqual([]);
+    });
   });
 
   it("is closed to roles without purchase rights", async () => {
@@ -848,6 +929,9 @@ describe("purchases", () => {
     await admin.post("/core/users", { username: "nadia", name: "Nadia", roleIds: [role.id], password: "nadia-pass-123" });
     const nadia = await session("nadia", "nadia-pass-123");
     expect((await nadia.get("/purchases/documents")).status).toBe(403);
+    expect((await nadia.get("/purchases/needs")).status).toBe(403);
+    expect((await nadia.post("/purchases/orders", {})).status).toBe(403);
+    expect((await nadia.get("/products/lookup?q=MART-500&offers=1")).data.items[0]).not.toHaveProperty("offers");
     expect((await nadia.get(`/products/lookup?q=MART-500&supplierId=${f1}`)).data.items[0].purchase).toBeUndefined();
   });
 });

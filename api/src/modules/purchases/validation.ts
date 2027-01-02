@@ -39,6 +39,12 @@ export const purchaseInput = z.object({
 });
 export type PurchaseInput = z.infer<typeof purchaseInput>;
 
+/** A list for several suppliers: each line says whom it is ordered from. */
+export const splitOrdersInput = purchaseInput.pick({ date: true, dueDate: true, notes: true, internalNotes: true, ext: true }).extend({
+  lines: z.array(purchaseLineInput.omit({ sourceLineId: true }).extend({ supplierId: zId })).min(1, "Ajoutez au moins un article.").max(500),
+});
+export type SplitOrdersInput = z.infer<typeof splitOrdersInput>;
+
 export const purchaseConvertInput = z.object({
   type: z.enum(PURCHASE_TYPES),
   sourceIds: z.array(zId).min(1, "Choisissez au moins un document.").max(100),
@@ -50,9 +56,4 @@ export const purchaseSettingsInput = z.object({
   numberFormat: zNumberFormat,
   prefixes: z.object(Object.fromEntries(PURCHASE_TYPES.map((t) => [t, z.string().trim().max(10)])) as Record<(typeof PURCHASE_TYPES)[number], z.ZodString>),
   orderFooter: z.string().max(2000).default(""),
-});
-
-export const replenishInput = z.object({
-  warehouseId: zOptId,
-  variantIds: z.array(zId).max(500).optional(),
 });

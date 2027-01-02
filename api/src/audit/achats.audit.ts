@@ -125,7 +125,11 @@ describe("Achats", () => {
     await valide("purchases", "receipt", f, [ligne(a.id, 1, 20)]);
     const w = (await admin.get("/stock/warehouses/options")).data.find((x: any) => x.isDefault).id;
     fait(await admin.put("/stock/levels/min", { variantId: a.id, warehouseId: w, minQty: q(10) }));
-    const lancer = async () => admin.post("/purchases/replenish", { warehouseId: w, variantIds: [a.id] });
+    const lancer = async () => {
+      const manque = (await admin.get(`/purchases/needs?warehouseId=${w}`)).data.items.filter((n: any) => n.variantId === a.id);
+      if (!manque.length) return { status: 200, data: null };
+      return admin.post("/purchases/orders", { date: jour(0), ext: { stock: { warehouseId: w } }, lines: manque.map((n: any) => ({ ...n, supplierId: n.offers[0].supplierId, unitPrice: n.offers[0].unitPrice })) });
+    };
     fait(await lancer());
     await lancer();
     const cdes = (await admin.get(`/purchases/documents?type=order&supplierId=${f}`)).data.items.length;

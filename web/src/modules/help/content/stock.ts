@@ -122,7 +122,7 @@ export const STOCK: Article[] = [
     id: "reapprovisionner",
     topic: "stock",
     title: "Commander ce qui manque",
-    summary: "{{Réapprovisionner}} prépare une commande par fournisseur pour tous les articles sous leur seuil.",
+    summary: "Cochez les articles dans l'état du stock : {{Réapprovisionner}} en fait une liste à relire, puis une commande par fournisseur.",
     keywords: "réapprovisionnement seuil alerte rupture commander manque minimum",
     routes: ["/stock"],
     right: "purchases.order.edit",
@@ -130,10 +130,11 @@ export const STOCK: Article[] = [
     blocks: [
       { t: "steps", items: [
         "Dans {{État du stock}}, choisissez un dépôt, puis tapez un {{Seuil}} pour les articles importants.",
-        "Onglet {{Sous le seuil}} : ce sont les articles à commander.",
-        "Cliquez sur {{Réapprovisionner}}. Les commandes restent des brouillons : relisez-les avant de valider.",
+        "Cochez les articles à commander. Pour ceux qui manquent, ouvrez l'onglet {{Sous le seuil}} et cochez la case du haut : elle prend toute la page, et {{Tout sélectionner}} prend aussi les autres pages.",
+        "Changez d'onglet si vous voulez en ajouter d'autres : ce qui est coché le reste.",
+        "Cliquez sur {{Réapprovisionner}}. La liste s'ouvre avec les quantités et les fournisseurs : corrigez, puis {{Générer les commandes}}.",
       ] },
-      { t: "p", x: "Le calcul tient compte de ce qui est réservé et de ce qui est déjà en commande. Chaque article va à son fournisseur préféré, sinon au moins cher. Un article sans fournisseur est signalé et laissé de côté." },
+      { t: "p", x: "Le calcul tient compte de ce qui est réservé et de ce qui est déjà en commande. Chaque article va à son fournisseur préféré, sinon au moins cher après remise. Sans seuil, ou si rien ne manque, la quantité proposée est le minimum du fournisseur. L'application prévient quand un article est déjà en commande ou en brouillon." },
     ],
     related: ["commander-fournisseur", "comprendre-stock"],
   },

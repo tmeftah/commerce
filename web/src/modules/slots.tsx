@@ -35,8 +35,8 @@ export interface SlotProps {
   "party.links": { kind: PartyKind; id: number; from: "document" | "card" | "statement" | "payment"; hotkeys?: boolean };
   /** Payment of a filed tax declaration in the accounts: under what there is to pay, or in a row of the list (`compact`). */
   "declaration.payment": { period: string; books: DeclarationInBooks; compact?: boolean };
-  /** Toolbar of the stock levels page (null = all warehouses). */
-  "stock.levels.actions": { warehouseId: number | null };
+  /** Toolbar of the stock levels page (null = all warehouses), with the articles ticked. */
+  "stock.levels.actions": { warehouseId: number | null; variantIds: number[] };
   /** Right column of the product page, for an existing product. */
   "products.editor.aside": { productId: number; productType: string };
 }

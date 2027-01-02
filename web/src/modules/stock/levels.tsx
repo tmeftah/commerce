@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Boxes, ClipboardCheck, Hash, SlidersHorizontal } from "lucide-react";
@@ -7,10 +7,11 @@ import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { copyText } from "@/lib/clipboard";
 import { useSave } from "@/lib/form";
+import { useSelection } from "@/lib/selection";
 import { cn } from "@/lib/utils";
 import { useArticleEntries } from "@/components/article-menu";
 import type { RowMenuDef } from "@/components/row-menu";
-import { ListPage, useServerList } from "@/components/list-page";
+import { ListPage, SelectionCount, SelectionHint, useServerList } from "@/components/list-page";
 import { Button } from "@/components/ui/button";
 import { QtyInput } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -19,17 +20,31 @@ import { Badge, Tabs } from "@/components/ui/misc";
 import { Slot } from "@/modules/slots";
 import { useWarehouses, type LevelRow } from "./api";
 
+/** As many as an order takes. */
+const MAX = 500;
+type Ticked = LevelRow & { id: number };
+const ticked = (r: LevelRow): Ticked => ({ ...r, id: r.variantId });
+
 type Filter = "" | "instock" | "low" | "empty" | "negative";
 
 export function StockPage() {
   const navigate = useNavigate();
-  const { can } = useAuth();
+  const { can, hasModule } = useAuth();
   const [params, setParams] = useSearchParams();
   const warehouses = useWarehouses();
   const warehouseId = Number(params.get("warehouseId")) || null;
   const filter = (params.get("filter") ?? "") as Filter;
   const abc = params.get("abc") ?? "";
-  const list = useServerList<LevelRow>("/stock/levels", { warehouseId, filter, abc }, 50, "", "stock.levels");
+  const levels = useServerList<LevelRow>("/stock/levels", { warehouseId, filter, abc }, 50, "", "stock.levels");
+  const rows = useMemo(() => levels.rows.map(ticked), [levels.rows]);
+  const list = { ...levels, rows } as unknown as ReturnType<typeof useServerList<Ticked>>;
+  // ticked to be ordered: kept from one tab to another, so that a few more can join those below their threshold
+  const canOrder = hasModule("purchases") && can("purchases.order.edit");
+  const selection = useSelection(list, String(warehouseId), MAX);
+  const everything = useSave(() => api.get<{ items: LevelRow[] }>("/stock/levels", { q: levels.q, pageSize: MAX, warehouseId, filter, abc, sort: levels.sort }), {
+    once: true,
+    onSuccess: (r) => selection.set(r.items.map(ticked), true),
+  });
   const groups = useQuery({ queryKey: ["/stock/levels", "abc", warehouseId], queryFn: () => api.get<AbcGroup[]>("/stock/levels/abc", { warehouseId }), placeholderData: keepPreviousData });
   const data = list.query.data as { low?: number } | undefined;
   const canCosts = can("products.costs.view");
@@ -54,7 +69,7 @@ export function StockPage() {
   };
 
   return (
-    <ListPage
+    <ListPage<Ticked>
       title="État du stock"
       tableId="stock.levels"
       subtitle={warehouseId ? warehouses.data?.find((w) => w.id === warehouseId)?.name : "Tous les dépôts"}
@@ -62,12 +77,20 @@ export function StockPage() {
       rowKey={(r) => r.variantId}
       onOpen={(r) => navigate(`/stock/movements?variantId=${r.variantId}${warehouseId ? `&warehouseId=${warehouseId}` : ""}`)}
       menu={menu}
+      selection={canOrder ? selection : undefined}
       searchPlaceholder="Article, référence, code-barres…"
       emptyIcon={<Boxes size={18} />}
       emptyText="Aucun article"
       actions={
         <div className="flex items-center gap-2">
-          <Slot name="stock.levels.actions" warehouseId={warehouseId} />
+          {selection.rows.length > 0 && (
+            <SelectionCount selection={selection} noun="article">
+              {list.total > rows.length && selection.rows.length < Math.min(list.total, MAX) && (
+                <button type="button" disabled={everything.isPending} onClick={() => everything.mutate(undefined)} className="ml-2 underline decoration-border-strong underline-offset-2 hover:text-fg">Tout sélectionner ({Math.min(list.total, MAX)})</button>
+              )}
+            </SelectionCount>
+          )}
+          <Slot name="stock.levels.actions" warehouseId={warehouseId} variantIds={selection.rows.map((r) => r.variantId)} />
           {can("stock.adjustments.manage") && <Button icon={<SlidersHorizontal size={13} />} onClick={() => navigate("/stock/operations/new/adjustment")}>Ajustement</Button>}
           {can("stock.counts.manage") && <Button icon={<ClipboardCheck size={13} />} onClick={() => navigate("/stock/operations/new/count")}>Inventaire</Button>}
         </div>
@@ -99,11 +122,11 @@ export function StockPage() {
         />
       </>}
       footer={
-        list.rows.length > 0 && (
+        list.rows.length > 0 && (canOrder ? <SelectionHint>cochez les articles à commander · Entrée : mouvements de l'article</SelectionHint> : (
           <div className="flex h-9 items-center border-t border-border bg-panel px-6 text-[12px] text-fg-subtle">
             Entrée : mouvements de l'article · réservé = commandes validées non livrées{canCosts && " · valeur au coût d'achat"} · rapide = se vend environ chaque semaine
           </div>
-        )
+        ))
       }
       columns={[
         { key: "sku", header: "Référence", width: "150px", cell: (r) => <span className="font-mono text-[12px] text-fg-muted">{r.sku}</span> },
