@@ -7,7 +7,7 @@ import { hasUnsaved } from "@/lib/unsaved";
 import { BACK_KEYS, FORWARD_KEYS, useHistoryNav } from "@/lib/history";
 import { shortcutLabel, useHotkey } from "@/lib/hotkeys";
 import { useCurrentSection } from "@/lib/nav-section";
-import { cn, isMac, modKey } from "@/lib/utils";
+import { cn, isMac } from "@/lib/utils";
 import { PICTURE } from "@/lib/picture";
 import { HelpPanel } from "@/modules/help/panel";
 import { useHelpState } from "@/modules/help/state";
@@ -17,7 +17,7 @@ import { isInSettings, SETTINGS_KEYS, useSettingsMenu } from "@/modules/settings
 import { SETTINGS_GROUPS } from "@/modules/settings/pages";
 import type { CommandDef, NavItem } from "@/modules/types";
 import { useConfirm } from "./ui/dialog";
-import { CommandPalette } from "./command-palette";
+import { CommandPalette, openCommandPalette } from "./command-palette";
 import { ShortcutsHelp } from "./shortcuts-help";
 import { Kbd } from "./ui/kbd";
 import { toggleTheme } from "./theme";
@@ -127,7 +127,9 @@ function FullLayout() {
         </div>
 
         <button
-          onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: modKey === "⌘", ctrlKey: modKey !== "⌘", bubbles: true }))}
+          type="button"
+          aria-haspopup="dialog"
+          onClick={openCommandPalette}
           className="mx-3 mb-3 flex h-8 items-center gap-2 rounded-md border border-border bg-panel px-2.5 text-[12.5px] text-fg-subtle shadow-soft transition-colors hover:border-border-strong hover:text-fg-muted"
         >
           <Search size={14} />
