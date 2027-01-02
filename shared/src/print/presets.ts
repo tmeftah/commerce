@@ -117,7 +117,9 @@ function totals(add: Add, taxes: boolean, col: string, span: number, colored?: C
     [before, span + 1, label, { color: "#404040" }], [next, 1, amount, { align: "right" }],
   ], { if: when, keep: true }));
   const total: CellStyle = { size: 9.5, b: true, bt: line(), ...colored };
-  add(7, [[before, span + 1, "{Totaux.TTCLibelle}", total], [next, 1, "{Totaux.TTC}", { ...total, align: "right", fmt: "dinars", nowrap: true }]], { keep: true });
+  // over two columns: an amount of millions, in this size, is wider than one
+  const wide = String.fromCharCode(next.charCodeAt(0) - 1);
+  add(7, [[before, span, "{Totaux.TTCLibelle}", total], [wide, 2, "{Totaux.TTC}", { ...total, align: "right", fmt: "dinars", nowrap: true }]], { keep: true });
 }
 /** Amount in words, notes, conditions. */
 function closing(add: Add, kind: PrintKind, cols: number) {

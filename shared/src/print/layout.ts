@@ -58,13 +58,16 @@ export function layoutOf(sheet: Sheet): SheetLayout {
     r = end + 1;
   }
 
-  const edge = (band: "header" | "footer") => (page: number, last: boolean) =>
-    t.rows.flatMap((row, r) => {
+  const edge = (band: "header" | "footer") => (page: number, last: boolean) => {
+    // « Page 1 / 2 » is empty on a single page: the row is there or not depending on the page
+    const here = sheet.at({ page, pages: last ? page : page + 1, before: 0, upTo: Infinity });
+    return t.rows.flatMap((row, r) => {
       if (row.band !== band) return [];
       const on = row.on ?? "all";
-      const here = on === "all" || (on === "first" && page === 1) || (on === "next" && page > 1) || (on === "last" && last) || (on === "notLast" && !last);
-      return here && sheet.isShown(r, null) ? [{ r, item: null }] : [];
+      const printed = on === "all" || (on === "first" && page === 1) || (on === "next" && page > 1) || (on === "last" && last) || (on === "notLast" && !last);
+      return printed && here.isShown(r, null) ? [{ r, item: null }] : [];
     });
+  };
   return { blocks, titles, top: edge("header"), bottom: edge("footer") };
 }
 
@@ -113,6 +116,8 @@ export function paginate(blocks: Pick<Block, "table" | "keep">[], h: Heights): P
     let cut = to;
     while (cut > from && blocks[cut - 1].keep) cut--;
     if (cut > from) to = cut;
+    // the totals never go alone to the next page: the last line goes with them, under its titles
+    if (to - 1 > from && blocks[to]?.table === undefined && blocks[to - 1].table !== undefined && !blocks[to - 2].keep) to--;
     const over = to === from; // taller than a page: it runs over rather than being lost
     if (over) to++;
     used = 0;
