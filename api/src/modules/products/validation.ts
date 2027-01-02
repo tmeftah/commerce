@@ -2,7 +2,10 @@ import { z } from "zod";
 import { IMPORT_MODES } from "@app/shared";
 import { zId, zInt, zOptDate, zOptId, zOptStr, zStr } from "../../lib/http";
 
-const sku = zStr(64).transform((s) => s.toUpperCase().replace(/\s+/g, "-"));
+const toSku = (s: string) => s.trim().toUpperCase().replace(/\s+/g, "-");
+const sku = zStr(64).transform(toSku);
+/** The variant a price or a supplier is for, by its reference as typed. */
+const variantSku = z.string().nullish().transform((s) => (s ? toSku(s) : null));
 
 export const productInput = z.object({
   sku,
@@ -38,7 +41,7 @@ export const productInput = z.object({
     .array(
       z.object({
         supplierId: zId,
-        variantSku: z.string().nullish(),
+        variantSku,
         supplierSku: zOptStr(64),
         supplierName: zOptStr(200),
         purchasePrice: zInt(),
@@ -54,19 +57,21 @@ export const productInput = z.object({
     .array(
       z.object({
         priceListId: zId,
-        variantSku: z.string().nullish(),
+        variantSku,
         price: zInt(),
         minQty: zInt().default(0),
         validFrom: zOptDate,
         validTo: zOptDate,
-      }),
+      }).refine((p) => !p.validFrom || !p.validTo || p.validFrom <= p.validTo, { message: "Cette date est avant le début du prix : il ne s'appliquerait jamais.", path: ["validTo"] }),
     )
     .optional(),
+  /** The version the sheet was opened with (absent: no check, e.g. scripts). */
+  updatedAt: z.string().nullish(),
 });
 
 export type ProductInput = z.infer<typeof productInput>;
 
-const cell = z.union([z.string().max(5000), z.number(), z.boolean(), z.null()]);
+const cell = z.union([z.string().max(100_000), z.number(), z.boolean(), z.null()]);
 export const importInput = z.object({
   fileName: z.string().max(255).nullish(),
   options: z.object({ mode: z.enum(IMPORT_MODES), createMissing: z.boolean(), dryRun: z.boolean() }),

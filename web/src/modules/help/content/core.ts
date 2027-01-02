@@ -236,14 +236,14 @@ export const CORE: Article[] = [
     open: { to: "/admin/roles", label: "Ouvrir les rôles" },
     blocks: [
       { t: "table", head: ["Rôle fourni", "Pour qui"], rows: [
-        ["Gérant", "Tout, sauf les utilisateurs et les rôles"],
+        ["Gérant", "Tout, sauf les utilisateurs, les rôles, la copie des données et les droits réservés ci-dessous"],
         ["Commercial", "Devis, commandes, livraisons, clients. Ne valide pas les factures et ne voit pas les prix d'achat"],
         ["Magasinier", "Réceptions, stock, inventaires"],
         ["Comptable", "Règlements, chèques, soldes, déclarations"],
       ] },
       { t: "p", x: "Une personne peut avoir plusieurs rôles : leurs droits s'ajoutent." },
       { t: "h", x: "Les droits réservés" },
-      { t: "p", x: "Trois droits ne sont pas compris dans {{Tout le module}}, parce qu'ils touchent à ce qui est déjà définitif : corriger une facture validée, faire un avoir sans facture, rouvrir une déclaration. Cochez-les un par un, si vraiment nécessaire." },
+      { t: "p", x: "Quatre droits ne sont pas compris dans {{Tout le module}}, parce qu'ils touchent à ce qui est déjà définitif : corriger une facture validée, faire un avoir sans facture, rouvrir une déclaration, rouvrir un mois ou un exercice comptable. Cochez-les un par un, si vraiment nécessaire." },
       { t: "warn", x: "Vous ne pouvez donner que les droits que vous avez vous-même. Un compte qui a plus de droits que vous ne se change qu'avec un administrateur : identifiant, mot de passe, rôles, désactivation." },
     ],
     related: ["creer-utilisateur"],
@@ -260,7 +260,7 @@ export const CORE: Article[] = [
     blocks: [
       { t: "p", x: "Pour savoir qui a créé un document, le journal n'est pas nécessaire : la colonne {{Créé par}} le dit dans les listes des ventes et des achats, {{Saisi par}} dans celles des règlements. Dans un document ouvert, le nom et l'heure sont sous le titre, avec celui qui l'a validé." },
       { t: "p", x: "**Mot de passe faux** et **Connexion bloquée** : quelqu'un s'est trompé, ou essaie d'entrer. Le détail donne le compte et l'adresse. Si personne chez vous n'est concerné, changez le mot de passe de ce compte." },
-      { t: "p", x: "Cherchez un numéro de document pour retrouver son histoire. Pour une facture corrigée, le motif est aussi affiché sur la facture elle-même." },
+      { t: "p", x: "Cherchez un numéro de document, un nom, ou un mot comme « annulation » ou « client ». Un prix de vente changé y laisse l'ancien et le nouveau. Pour une facture corrigée, le motif est aussi affiché sur la facture elle-même." },
     ],
     related: ["roles-et-droits"],
   },

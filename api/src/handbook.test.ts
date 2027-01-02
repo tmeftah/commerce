@@ -3,6 +3,7 @@
 // What to do then: see "Le manuel intégré" in README.md.
 import fs from "node:fs";
 import path from "node:path";
+import { EXPLICIT_PERMISSIONS } from "@app/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { session, startApp, stopApp } from "./test-app";
 import { ARTICLES, article, articlesFor } from "../../web/src/modules/help/content";
@@ -124,6 +125,20 @@ describe("handbook: the screens", () => {
     const all = `${webText}\n${own}\n${shared}\n${apiSource.map((s) => s.text).join("\n")}`;
     const missing = texts.flatMap(({ at, x }) => [...x.matchAll(/\{\{(.+?)\}\}/g)].map((m) => m[1]).map((name) => name.replace(/^(Regrouper en) .+/, "$1")).filter((name) => !all.includes(name)).map((name) => `${at}: ${name}`));
     expect([...new Set(missing)]).toEqual([]);
+  });
+
+  it("names shortcuts that go somewhere", () => {
+    // the documents give their letter once, for the list and for a new one
+    const letters = [...webText.matchAll(/\bkey: "([a-z])", type: "/g), ...webText.matchAll(/\btype: "\w+",[^}\n]*\bkey: "([a-z])"/g)].map((m) => m[1]);
+    const keys = new Set([...[...webText.matchAll(/"([gc] [a-z,])"/g)].map((m) => m[1]), ...letters.flatMap((k) => [`g ${k}`, `c ${k}`])]);
+    expect(keys.size).toBeGreaterThan(20);
+    const gone = texts.flatMap(({ at, x }) => [...x.matchAll(/\[\[([gc] .)\]\]/g)].filter((m) => !keys.has(m[1])).map((m) => `${at}: ${m[1]}`));
+    expect(gone).toEqual([]);
+  });
+
+  it("counts the rights that « Tout le module » leaves out", () => {
+    const words = ["", "Un", "Deux", "Trois", "Quatre", "Cinq", "Six"];
+    expect(textsOf(article("roles-et-droits")!).join("\n")).toContain(`${words[EXPLICIT_PERMISSIONS.length]} droits ne sont pas compris`);
   });
 
   it("guides to menu entries, buttons and fields that exist", () => {

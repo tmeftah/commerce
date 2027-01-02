@@ -160,7 +160,7 @@ export const SALES: Article[] = [
     id: "prix-et-remises",
     topic: "sales",
     title: "Comprendre le prix et le total d'un document",
-    summary: "Le prix vient de la liste du client. Le total ajoute la FODEC, la TVA et le timbre, dans cet ordre.",
+    summary: "Le prix vient de la liste du client. Le total ajoute le FODEC, la TVA et le timbre, dans cet ordre.",
     keywords: "calcul TVA FODEC timbre HT TTC remise total prix liste promotion millime",
     routes: ["/sales/:id", "/sales/new/:type"],
     blocks: [

@@ -24,7 +24,7 @@ export const MESSAGES: MessageHelp[] = [
   /* ─────────── sales and purchases ─────────── */
   {
     id: "stock-insuffisant",
-    title: "Stock insuffisant — CIM-CPA (2 disponibles)",
+    title: "Stock insuffisant — CIM-CPA (Ciment CPA 42,5) : il manque 8.",
     match: /stock insuffisant/i,
     why: "Vous sortez plus que ce que l'application a en stock dans ce dépôt.",
     fix: [
@@ -295,7 +295,7 @@ export const MESSAGES: MessageHelp[] = [
   {
     id: "modifie-entre-temps",
     title: "Ce brouillon a été modifié entre-temps",
-    match: /modifiée? entre-temps|ont changé depuis l'affichage/i,
+    match: /modifiée? entre-temps|a changé depuis l'ouverture|ont changé depuis l'affichage/i,
     why: "Quelqu'un d'autre l'a enregistré pendant que vous travailliez dessus. Votre version n'a pas été écrite, pour ne pas effacer la sienne.",
     fix: ["Notez ce que vous veniez de changer.", "Cliquez sur {{Recharger}}, puis refaites votre changement."],
   },
@@ -508,13 +508,21 @@ export const MESSAGES: MessageHelp[] = [
     title: "Ce produit est utilisé dans des documents : archivez-le plutôt",
     match: /utilisé(e|es|s)? (dans des documents|ailleurs|par des variantes)|variante déjà utilisée|a un historique de stock|document\(s\) : désactivez|est utilisée|liste par défaut|autre dépôt par défaut|sur ces produits/i,
     why: "Le supprimer effacerait l'historique, ou laisserait des articles sans réglage.",
-    fix: ["Article : {{Archiver}}. Client, dépôt ou liste de prix : décochez {{Actif}}.", "Il n'est plus proposé, et les anciens documents restent lisibles."],
+    fix: ["Article : {{Archiver}}. Client, dépôt ou liste de prix : décochez {{Actif}}.", "Il n'est plus proposé, et les anciens documents restent lisibles.", "Unité, marque ou catégorie : donnez-en d'abord une autre à ses articles."],
     article: "creer-article",
+  },
+  {
+    id: "liste-en-boucle",
+    title: "Cette liste se calculerait depuis elle-même",
+    match: /se calculerait depuis elle-même/i,
+    why: "La liste choisie comme base est elle-même calculée depuis celle-ci. L'application ne saurait pas par quel prix commencer.",
+    fix: ["Choisissez comme base une liste dont les prix sont tapés à la main.", "Ou mettez cette liste en prix saisis, sans calcul."],
+    article: "listes-de-prix",
   },
   {
     id: "existe-deja",
     title: "Cette valeur existe déjà",
-    match: /cette valeur existe déjà|(référence|code-barres).*(double|déjà utilisée?)|même combinaison/i,
+    match: /cette valeur existe déjà|porte déjà ce nom|(référence|code-barres).*(double|déjà utilisée?)|même combinaison/i,
     why: "Une référence, un code ou un code-barres ne peut servir qu'une fois.",
     fix: ["Cherchez la valeur avec [[mod+k]] : l'article existe sans doute déjà.", "Il est introuvable ? Il est peut-être archivé ou inactif."],
     article: "creer-article",

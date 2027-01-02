@@ -6,12 +6,13 @@ import Database from "better-sqlite3";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import {
-  normalizeSearch, parseAmount, parseQty, parseRate, type ImportJob, type ImportMode, type ImportPhase, type ImportResult, type ImportRowResult,
+  normalizeSearch, parseAmount, parseQty, parseRate, PRODUCT_IMPORT_FIELDS, type ImportJob, type ImportMode, type ImportPhase, type ImportResult, type ImportRowResult,
 } from "@app/shared";
 import { db, sqlite, type DB } from "../../db/client";
 import { b, raw, type RawSql } from "../../db/raw";
 import * as schema from "../../db/schema";
 import { attributeValues, attributes, brands, categories, priceLists, suppliers, taxRates, units } from "./schema";
+import { MAX_QUANTITY } from "../../lib/http";
 import { rebuildProductSearch } from "./service";
 
 export interface ImportRow {
@@ -38,6 +39,9 @@ export interface ImportRights {
 
 class RowError extends Error {}
 
+/** As on a document line: 100 million DT at most. A barcode in a price column is far above. */
+const MAX_PRICE = 100_000_000_000;
+
 const norm = (s: string) => normalizeSearch(s);
 const skuOf = (s: string) => s.trim().toUpperCase().replace(/\s+/g, "-");
 
@@ -48,25 +52,35 @@ const text = (v: unknown): string => (v == null ? "" : String(v)).trim();
 function money(v: unknown, label: string): number | null {
   if (v == null || text(v) === "") return null;
   const n = typeof v === "number" ? Math.round(v * 1000) : parseAmount(String(v));
-  if (n == null || n < 0) throw new RowError(`${label} invalide : « ${text(v)} »`);
+  if (n == null || n < 0 || n > MAX_PRICE) throw new RowError(`${label} invalide : « ${text(v)} »`);
   return n;
 }
 
 function qty(v: unknown, label: string): number | null {
   if (v == null || text(v) === "") return null;
   const n = typeof v === "number" ? Math.round(v * 1000) : parseQty(String(v));
-  if (n == null || n < 0) throw new RowError(`${label} invalide : « ${text(v)} »`);
+  if (n == null || n < 0 || n > MAX_QUANTITY) throw new RowError(`${label} invalide : « ${text(v)} »`);
   return n;
 }
 
-/** 19, "19 %", "19,0" or 0.19 → 1900 basis points. */
-function rate(v: unknown, label: string): number | null {
+/** 19, "19 %", "19,0" or 0.19 → 1900 basis points. `fraction` = false: below 1, "0,5" could be 0,5 % or 50 %. */
+function rate(v: unknown, label: string, fraction = true): number | null {
   if (v == null || text(v) === "") return null;
   let n = typeof v === "number" ? Math.round(v * 100) : parseRate(String(v));
   if (n == null || n < 0) throw new RowError(`${label} invalide : « ${text(v)} »`);
-  if (n > 0 && n < 100 && !String(v).includes("%")) n *= 100; // 0.19 → 19 %
+  if (n > 0 && n < 100 && !String(v).includes("%")) {
+    if (!fraction) throw new RowError(`${label} ambiguë : « ${text(v)} ». Écrivez-la avec le signe %, dans une cellule au format Texte (0,5 % ou 50 %).`);
+    n *= 100; // 0.19 → 19 %
+  }
   if (n > 10000) throw new RowError(`${label} invalide : « ${text(v)} »`);
   return n;
+}
+
+/** A code Excel has shortened to 6,19E+12: its digits are lost. */
+function code(v: unknown, label: string): string {
+  const s = text(v);
+  if (/^\d+(?:[.,]\d+)?E\+\d+$/i.test(s)) throw new RowError(`${label} abrégé par Excel : « ${s} ». Mettez la colonne au format Texte dans Excel, puis saisissez le code en entier.`);
+  return s;
 }
 
 function int(v: unknown, label: string): number | null {
@@ -111,6 +125,8 @@ class Refs {
   private values = new Map<string, number>();
   readonly priceLists: Set<number>;
   created: ImportResult["created"] = { categories: [], brands: [], suppliers: [], attributes: [] };
+  /** Ids of what this import created, in order, with its name in `created`. */
+  private news: { kind: keyof ImportResult["created"] | "values"; id: number; label: string }[] = [];
 
   constructor(private tx: DB, private opts: ImportOptions, private rights: ImportRights) {
     this.cats = tx.select({ id: categories.id, name: categories.name, parentId: categories.parentId }).from(categories).all();
@@ -127,7 +143,7 @@ class Refs {
   }
 
   category(path: string): number {
-    const parts = path.split(/\s*(?:>|›|\/|\\)\s*/).map((p) => p.trim()).filter(Boolean);
+    const parts = path.split(/\s*[>›]\s*/).map((p) => p.trim()).filter(Boolean);
     let parentId: number | null = null;
     for (const name of parts) {
       const hit = this.cats.find((c) => c.parentId === parentId && norm(c.name) === norm(name));
@@ -138,7 +154,7 @@ class Refs {
       if (!this.canCreate("catalog")) throw new RowError(`Catégorie inconnue : « ${path} ».`);
       const id: number = this.tx.insert(categories).values({ name, parentId }).returning({ id: categories.id }).get().id;
       this.cats.push({ id, name, parentId });
-      this.created.categories.push(parts.slice(0, parts.indexOf(name) + 1).join(" › "));
+      this.news.push({ kind: "categories", id, label: parts.slice(0, parts.indexOf(name) + 1).join(" › ") });
       parentId = id;
     }
     return parentId!;
@@ -150,7 +166,7 @@ class Refs {
     if (!this.canCreate("catalog")) throw new RowError(`Marque inconnue : « ${name} ».`);
     const id = this.tx.insert(brands).values({ name }).returning({ id: brands.id }).get().id;
     this.brands.set(norm(name), id);
-    this.created.brands.push(name);
+    this.news.push({ kind: "brands", id, label: name });
     return id;
   }
 
@@ -179,7 +195,7 @@ class Refs {
     const code = `F${String(max + 1).padStart(3, "0")}`;
     const id = this.tx.insert(suppliers).values({ code, name: ref, search: normalizeSearch(`${code} ${ref}`) }).returning({ id: suppliers.id }).get().id;
     this.sups.push({ id, code, name: ref });
-    this.created.suppliers.push(`${ref} (${code})`);
+    this.news.push({ kind: "suppliers", id, label: `${ref} (${code})` });
     return id;
   }
 
@@ -189,17 +205,39 @@ class Refs {
       if (!this.canCreate("catalog")) throw new RowError(`Attribut inconnu : « ${attrName} ».`);
       attributeId = this.tx.insert(attributes).values({ name: attrName, position: this.attrs.size }).returning({ id: attributes.id }).get().id;
       this.attrs.set(norm(attrName), attributeId);
-      this.created.attributes.push(attrName);
+      this.news.push({ kind: "attributes", id: attributeId, label: attrName });
     }
     const key = `${attributeId}:${norm(value)}`;
     let valueId = this.values.get(key);
     if (!valueId) {
       const existing = this.tx.select({ id: attributeValues.id, value: attributeValues.value }).from(attributeValues).where(eq(attributeValues.attributeId, attributeId)).all();
       valueId = existing.find((e) => norm(e.value) === norm(value))?.id;
-      if (!valueId) valueId = this.tx.insert(attributeValues).values({ attributeId, value, position: existing.length }).returning({ id: attributeValues.id }).get().id;
+      if (!valueId) {
+        if (!this.canCreate("catalog")) throw new RowError(`Valeur inconnue pour « ${attrName} » : « ${value} ».`);
+        valueId = this.tx.insert(attributeValues).values({ attributeId, value, position: existing.length }).returning({ id: attributeValues.id }).get().id;
+        this.news.push({ kind: "values", id: valueId, label: value });
+      }
       this.values.set(key, valueId);
     }
     return { attributeId, valueId };
+  }
+
+  /** At the end: takes back what was created for rows that ended up in error, and says what stays. */
+  settle(q: RawSql) {
+    const unused: Record<(typeof this.news)[number]["kind"], [table: string, where: string]> = {
+      categories: ["categories", "not exists (select 1 from products where category_id = t.id) and not exists (select 1 from categories c where c.parent_id = t.id)"],
+      brands: ["brands", "not exists (select 1 from products where brand_id = t.id)"],
+      suppliers: ["suppliers", "not exists (select 1 from product_suppliers where supplier_id = t.id)"],
+      values: ["attribute_values", "not exists (select 1 from variant_attribute_values where attribute_value_id = t.id)"],
+      attributes: ["attributes", "not exists (select 1 from product_attributes where attribute_id = t.id) and not exists (select 1 from attribute_values where attribute_id = t.id)"],
+    };
+    // last created first: a sub-category before its parent, the values before their attribute
+    for (const { kind, id, label } of this.news.reverse()) {
+      const [table, where] = unused[kind];
+      const idle = q.get<{ id: number }>(`select t.id from ${table} t where t.id = ? and ${where}`, id);
+      if (idle) q.run(`delete from ${table} where id = ?`, id);
+      else if (kind !== "values") this.created[kind].unshift(label);
+    }
   }
 }
 
@@ -221,12 +259,12 @@ interface Parsed {
 function parseRow(row: ImportRow, refs: Refs, rights: ImportRights): Parsed {
   const v = row.values;
   const has = (k: string) => v[k] != null && text(v[k]) !== "";
-  const sku = skuOf(text(v.sku));
+  const sku = skuOf(code(v.sku, "Référence"));
   if (!sku) throw new RowError("Référence manquante.");
   if (sku.length > 64) throw new RowError("Référence trop longue (64 caractères max).");
   const p: Parsed["product"] = {};
-  if (has("name")) p.name = text(v.name).slice(0, 200);
-  if (has("description")) p.description = text(v.description);
+  if (has("name")) p.name = long(v.name, "Désignation", 200);
+  if (has("description")) p.description = long(v.description, "Description");
   const type = productType(v.type);
   if (type) p.type = type;
   if (has("category")) p.categoryId = refs.category(text(v.category));
@@ -236,8 +274,8 @@ function parseRow(row: ImportRow, refs: Refs, rights: ImportRights): Parsed {
   if (tax != null) p.taxRateId = refs.tax(tax);
   const fodec = bool(v.fodec, "FODEC");
   if (fodec != null) p.fodec = fodec;
-  if (has("tags")) p.tags = text(v.tags).split(/[,;]/).map((t) => t.trim()).filter(Boolean).slice(0, 30);
-  if (has("notes")) p.notes = text(v.notes);
+  if (has("tags")) p.tags = text(v.tags).split(/[,;]/).map((t) => t.trim().slice(0, 50)).filter(Boolean).slice(0, 30);
+  if (has("notes")) p.notes = long(v.notes, "Notes");
   const active = bool(v.active, "Actif");
   if (active != null) p.isActive = active;
 
@@ -252,9 +290,9 @@ function parseRow(row: ImportRow, refs: Refs, rights: ImportRights): Parsed {
     if (!has("supplier")) throw new RowError("Fournisseur manquant pour le prix d'achat ou la référence fournisseur.");
     supplier = {
       supplierId: refs.supplier(text(v.supplier)),
-      supplierSku: has("supplierSku") ? text(v.supplierSku).slice(0, 64) : null,
+      supplierSku: has("supplierSku") ? long(code(v.supplierSku, "Réf. fournisseur"), "Réf. fournisseur", 64) : null,
       purchasePrice: money(v.purchasePrice, "Prix d'achat"),
-      discountBp: rate(v.supplierDiscount, "Remise fournisseur"),
+      discountBp: rate(v.supplierDiscount, "Remise fournisseur", false),
       minQty: qty(v.supplierMinQty, "Quantité minimum"),
       leadTimeDays: int(v.leadTime, "Délai"),
     };
@@ -271,15 +309,29 @@ function parseRow(row: ImportRow, refs: Refs, rights: ImportRights): Parsed {
   return {
     line: row.line,
     sku,
-    parentSku: has("parentSku") ? skuOf(text(v.parentSku)) : null,
+    parentSku: has("parentSku") ? skuOf(code(v.parentSku, "Référence du modèle")) : null,
     product: p,
-    variantName: has("variantName") ? text(v.variantName).slice(0, 200) : null,
+    variantName: has("variantName") ? long(v.variantName, "Désignation de la variante", 200) : null,
     weight: int(v.weight, "Poids"),
-    barcodes: has("barcode") ? [...new Set(text(v.barcode).split(/[;,\s]+/).filter(Boolean))] : [],
+    barcodes: has("barcode") ? barcodesOf(v.barcode) : [],
     attrs,
     supplier,
     prices,
   };
+}
+
+/** Several codes in a cell, unless Excel has shortened the only one ("6,19E+12" has a comma too). */
+function barcodesOf(v: unknown): string[] {
+  const codes = [...new Set(code(v, "Code-barres").split(/[;,\s]+/).filter(Boolean))];
+  for (const c of codes) if (code(c, "Code-barres").length > 64) throw new RowError(`Code-barres trop long : « ${c.slice(0, 20)}… » (64 caractères max).`);
+  return codes;
+}
+
+/** As on the product sheet: too long is refused, never cut without a word. */
+function long(v: unknown, label: string, max = 5000): string {
+  const s = text(v);
+  if (s.length > max) throw new RowError(`${label} : texte trop long (${max === 5000 ? "5 000" : max} caractères max).`);
+  return s;
 }
 
 /* ───────────────────────────── one product (group of rows) ───────────────────────────── */
@@ -298,6 +350,13 @@ const PRODUCT_COLUMNS: Record<keyof Parsed["product"], [string, (v: never) => un
   notes: ["notes", (v: string) => v],
   isActive: ["is_active", (v: boolean) => b(v)],
 };
+
+const PRODUCT_LABELS: Partial<Record<keyof Parsed["product"], string>> = Object.fromEntries(
+  PRODUCT_IMPORT_FIELDS.map((f) => [({ category: "categoryId", brand: "brandId", unit: "unitId", tax: "taxRateId", active: "isActive" } as Record<string, string>)[f.key] ?? f.key, f.label]),
+);
+
+/** Reference of the product itself (of the model, when it has variants). */
+const modelSku = (q: RawSql, productId: number) => q.get<{ sku: string }>("select sku from products where id = ?", productId)!.sku;
 
 /** `update <table> set a = ?, b = ?, updated_at = ? where id = ?` for the given columns. */
 function patch(q: RawSql, table: string, id: number, cols: [string, unknown][]) {
@@ -324,6 +383,21 @@ function writeGroup(q: RawSql, key: string, rows: Parsed[], refs: Refs, opts: Im
   const fields: Parsed["product"] = {};
   for (const r of rows) for (const [k, val] of Object.entries(r.product)) if (!(k in fields)) (fields as Record<string, unknown>)[k] = val;
 
+  const variantCount = () => q.get<{ n: number }>("select count(*) as n from product_variants where product_id = ?", productId)!.n;
+  // « Actif » is said of the variant its row names, once the product has several
+  const perVariant = isGroup || (exists && rows[0].sku !== modelSku(q, productId!) && variantCount() > 1);
+  if (perVariant) delete fields.isActive;
+  // a row that names one variant does not rename or move the others with it
+  let ignored: string[] = [];
+  if (perVariant && !isGroup) {
+    const now = q.get<Record<string, unknown>>("select * from products where id = ?", productId)!;
+    ignored = (Object.keys(fields) as (keyof Parsed["product"])[]).filter((k) => {
+      const [col, conv] = PRODUCT_COLUMNS[k];
+      return now[col] !== conv(fields[k] as never);
+    }).map((k) => PRODUCT_LABELS[k]!);
+    for (const k of Object.keys(fields)) delete (fields as Record<string, unknown>)[k];
+  }
+
   const now = Date.now();
   if (productId == null) {
     if (!fields.name) throw new RowError("Désignation manquante pour créer le produit.");
@@ -343,7 +417,6 @@ function writeGroup(q: RawSql, key: string, rows: Parsed[], refs: Refs, opts: Im
 
   const results: { action: "create" | "update"; reason?: string }[] = [];
   const attrIds = new Set<number>();
-  const variantCount = () => q.get<{ n: number }>("select count(*) as n from product_variants where product_id = ?", productId)!.n;
   for (const r of rows) {
     // variant: by reference; a simple product's single variant carries the product reference
     const existing = q.get<{ id: number; productId: number }>("select id, product_id as productId from product_variants where sku = ?", r.sku);
@@ -359,7 +432,7 @@ function writeGroup(q: RawSql, key: string, rows: Parsed[], refs: Refs, opts: Im
       if (name) cols.push(["name", name]);
       if (r.weight != null) cols.push(["weight_grams", r.weight]);
       patch(q, "product_variants", variantId, cols);
-      results.push({ action: "update" });
+      results.push({ action: "update", reason: ignored.length ? `${ignored.join(", ")} : commun à toutes les variantes, à changer sur la ligne du modèle (${modelSku(q, productId)}).` : undefined });
     } else if (own.length) {
       if (own.length > 1 && (r.barcodes.length || r.attrs.length || r.weight != null)) {
         throw new RowError(`${r.sku} est la référence du modèle, qui a ${own.length} variantes : donnez le code-barres, le poids et les attributs sur la ligne de chaque variante.`);
@@ -379,6 +452,7 @@ function writeGroup(q: RawSql, key: string, rows: Parsed[], refs: Refs, opts: Im
       if (count > 0) q.run("update products set has_variants = 1, updated_at = ? where id = ?", now, productId);
       results.push({ action: exists ? "update" : "create" });
     }
+    if (perVariant && r.product.isActive != null) q.run("update product_variants set is_active = ?, updated_at = ? where id = ?", b(r.product.isActive), now, variantId);
     for (const { attributeId, valueId } of r.attrs) {
       attrIds.add(attributeId);
       // one value per attribute: replace the variant's previous value of that attribute
@@ -427,6 +501,10 @@ function writeGroup(q: RawSql, key: string, rows: Parsed[], refs: Refs, opts: Im
         productId, scopeVariant, pr.priceListId, pr.price, now, now,
       );
     }
+  }
+  // a product is on sale as long as one of its variants is
+  if (perVariant && rows.some((r) => r.product.isActive != null)) {
+    q.run("update products set is_active = exists (select 1 from product_variants where product_id = products.id and is_active = 1) where id = ?", productId);
   }
   for (const attributeId of attrIds) {
     q.run("insert into product_attributes (product_id, attribute_id, position) values (?, ?, ?) on conflict do nothing", productId, attributeId, attributeId);
@@ -547,6 +625,7 @@ async function importInto(conn: Database.Database, d: DB, rows: ImportRow[], opt
       for (const p of group) out.set(p.line, { line: p.line, sku: p.sku, action: "error", messages: [message(e)] });
     }
   }, (i) => groups[i][1].length);
+  conn.transaction(() => refs.settle(q))();
   onProgress?.({ phase: "write", done: total, total });
 
   const list = rows.map((r) => out.get(r.line)!);

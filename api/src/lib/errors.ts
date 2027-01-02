@@ -27,7 +27,8 @@ export function fromSqliteError(e: unknown): AppError | null {
     const col = err.message?.match(/UNIQUE constraint failed: \w+\.(\w+)/)?.[1];
     return conflict("Cette valeur existe déjà.", col ? { [toCamel(col)]: "Cette valeur existe déjà." } : undefined);
   }
-  if (err?.code === "SQLITE_CONSTRAINT_FOREIGNKEY") {
+  // a "restrict" link reports itself as a trigger
+  if (err?.code === "SQLITE_CONSTRAINT_FOREIGNKEY" || (err?.code === "SQLITE_CONSTRAINT_TRIGGER" && /FOREIGN KEY/.test(err.message ?? ""))) {
     return conflict("Cet élément est utilisé ailleurs ou référence un élément inexistant.");
   }
   return null;
