@@ -145,6 +145,9 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
 - **Auth.** Session cookie (`sid`, httpOnly, SameSite=Lax). The DB stores only a sha256
   of the token. Mutations must send `Content-Type: application/json` (CSRF guard).
   Passwords are hashed with scrypt.
+- **Headers.** A Content-Security-Policy lets the pages load only this application (`contentPolicy` in `app.ts`; the inline script of
+  `index.html` is known by its hash). Answers of the API are not kept by the browser (`no-store`), and changes sent by another site
+  (`Sec-Fetch-Site`) are refused.
 - **Permissions.** Permissions are strings `module.resource.action` and are granted to
   roles. `module.*` wildcards are allowed, and superadmins bypass every check. The API
   enforces all checks. The UI only hides what the user can't use.
