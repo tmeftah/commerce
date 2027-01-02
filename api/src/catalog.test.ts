@@ -266,6 +266,14 @@ describe("the lists of the catalogue and the activity log", () => {
   });
 });
 
+describe("import: texts that are too long", () => {
+  it("refuses them instead of cutting them", async () => {
+    const r = await run([{ sku: "LONG-1", name: "x".repeat(201) }, { sku: "LONG-2", name: "y".repeat(200) }]);
+    expect(JSON.stringify(r)).toContain("Désignation : texte trop long (200 caractères max).");
+    expect(await sql("select sku from products where sku like 'LONG-%'")).toEqual([{ sku: "LONG-2" }]);
+  });
+});
+
 describe("roles", () => {
   it("tells two roles apart by more than a capital", async () => {
     const post = (name: string) => admin.post("/core/roles", { name, permissions: [] });

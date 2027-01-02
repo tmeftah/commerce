@@ -263,7 +263,7 @@ function parseRow(row: ImportRow, refs: Refs, rights: ImportRights): Parsed {
   if (!sku) throw new RowError("Référence manquante.");
   if (sku.length > 64) throw new RowError("Référence trop longue (64 caractères max).");
   const p: Parsed["product"] = {};
-  if (has("name")) p.name = text(v.name).slice(0, 200);
+  if (has("name")) p.name = long(v.name, "Désignation", 200);
   if (has("description")) p.description = long(v.description, "Description");
   const type = productType(v.type);
   if (type) p.type = type;
@@ -290,7 +290,7 @@ function parseRow(row: ImportRow, refs: Refs, rights: ImportRights): Parsed {
     if (!has("supplier")) throw new RowError("Fournisseur manquant pour le prix d'achat ou la référence fournisseur.");
     supplier = {
       supplierId: refs.supplier(text(v.supplier)),
-      supplierSku: has("supplierSku") ? code(v.supplierSku, "Réf. fournisseur").slice(0, 64) : null,
+      supplierSku: has("supplierSku") ? long(code(v.supplierSku, "Réf. fournisseur"), "Réf. fournisseur", 64) : null,
       purchasePrice: money(v.purchasePrice, "Prix d'achat"),
       discountBp: rate(v.supplierDiscount, "Remise fournisseur", false),
       minQty: qty(v.supplierMinQty, "Quantité minimum"),
@@ -311,7 +311,7 @@ function parseRow(row: ImportRow, refs: Refs, rights: ImportRights): Parsed {
     sku,
     parentSku: has("parentSku") ? skuOf(code(v.parentSku, "Référence du modèle")) : null,
     product: p,
-    variantName: has("variantName") ? text(v.variantName).slice(0, 200) : null,
+    variantName: has("variantName") ? long(v.variantName, "Désignation de la variante", 200) : null,
     weight: int(v.weight, "Poids"),
     barcodes: has("barcode") ? barcodesOf(v.barcode) : [],
     attrs,
@@ -327,9 +327,10 @@ function barcodesOf(v: unknown): string[] {
   return codes;
 }
 
-function long(v: unknown, label: string): string {
+/** As on the product sheet: too long is refused, never cut without a word. */
+function long(v: unknown, label: string, max = 5000): string {
   const s = text(v);
-  if (s.length > 5000) throw new RowError(`${label} : texte trop long (5 000 caractères max).`);
+  if (s.length > max) throw new RowError(`${label} : texte trop long (${max === 5000 ? "5 000" : max} caractères max).`);
   return s;
 }
 
