@@ -156,18 +156,18 @@ export function PurchasesPage() {
         )
       }
       columns={[
-        { key: "number", header: "N°", width: "140px", cell: (r) => (r.number ? <span className="whitespace-nowrap font-mono text-[12px] font-medium">{r.number}</span> : <span className="text-fg-subtle">Brouillon #{r.id}</span>) },
+        { key: "number", header: "N°", width: "120px", cell: (r) => (r.number ? <span className="whitespace-nowrap font-mono text-[12px] font-medium">{r.number}</span> : <span className="text-fg-subtle">Brouillon #{r.id}</span>) },
         { key: "date", header: "Date", width: "100px", cell: (r) => <span className="tnum text-fg-muted">{formatDate(r.date)}</span> },
         { key: "supplier", header: "Fournisseur", cell: (r) => <span className="font-medium">{r.supplierName}</span> },
-        { key: "ref", header: flow.supplierRefLabel, width: "160px", cell: (r) => <span className="font-mono text-[12px] text-fg-muted">{r.supplierReference}</span> },
+        { key: "ref", header: "Réf. fournisseur", width: "130px", cell: (r) => <span className="font-mono text-[12px] text-fg-muted">{r.supplierReference}</span> },
         ...(flow.hasDueDate
-          ? [{ key: "due", header: flow.dueDateLabel, width: "120px", cell: (r: Row) => <span className="tnum text-fg-muted">{r.dueDate ? formatDate(r.dueDate) : ""}</span> }]
+          ? [{ key: "due", header: flow.dueDateLabel, width: "100px", cell: (r: Row) => <span className="tnum text-fg-muted">{r.dueDate ? formatDate(r.dueDate) : ""}</span> }]
           : []),
-        { key: "net", header: "Total HT", width: "120px", align: "right" as const, cell: (r: Row) => <span className="text-fg-muted">{formatAmount(r.net)}</span> },
-        { key: "total", header: "Total TTC", width: "130px", align: "right" as const, cell: (r: Row) => <span className={r.status === "cancelled" ? "text-fg-subtle line-through" : "font-medium"}>{formatAmount(r.total)}</span> },
+        { key: "net", header: "Total HT", width: "105px", align: "right" as const, cell: (r: Row) => <span className="text-fg-muted">{formatAmount(r.net)}</span> },
+        { key: "total", header: "Total TTC", width: "110px", align: "right" as const, cell: (r: Row) => <span className={r.status === "cancelled" ? "text-fg-subtle line-through" : "font-medium"}>{formatAmount(r.total)}</span> },
         {
           key: "status", header: "Statut", width: "150px",
-          cell: (r: Row) => <span className="flex items-center gap-2"><StatusBadge status={r.status} />{r.closed ? <Badge>Soldée</Badge> : r.derivedCount > 0 && <Badge>{r.pendingLines > 0 ? "Partiel" : "Transformé"}</Badge>}<Slot name="documents.list.status" module="purchases" row={r} /></span>,
+          cell: (r: Row) => <span className="flex flex-wrap items-center gap-x-2 gap-y-1"><StatusBadge status={r.status} />{r.closed ? <Badge>Soldée</Badge> : r.derivedCount > 0 && <Badge>{r.pendingLines > 0 ? "Partiel" : "Transformé"}</Badge>}<Slot name="documents.list.status" module="purchases" row={r} /></span>,
         },
         { key: "user", header: "Créé par", width: "108px", cell: (r: Row) => <CreatedBy name={r.createdByName} /> },
       ]}
