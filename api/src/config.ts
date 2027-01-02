@@ -18,4 +18,6 @@ export const config = {
   modules: (env.MODULES ?? "all").split(",").map((s) => s.trim()).filter(Boolean),
   sessionDays: Number(env.SESSION_DAYS ?? 14),
   cookieSecure: env.COOKIE_SECURE === "true",
+  /** A proxy in front of the app writes the visitor's address in X-Forwarded-For. Without one, visitors could write anything there. */
+  trustProxy: env.TRUST_PROXY === "true",
 };

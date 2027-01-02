@@ -16,7 +16,7 @@ interface Row {
 const ACTIONS: Record<string, string> = {
   create: "Création", update: "Modification", delete: "Suppression", validate: "Validation", cancel: "Annulation",
   convert: "Transformation", correct: "Correction", link: "Rattachement", close: "Commande soldée", reopen: "Réouverture", duplicate: "Duplication", login: "Connexion", archive: "Archivage", restore: "Restauration",
-  deactivate: "Désactivation", password: "Mot de passe", backup: "Sauvegarde",
+  deactivate: "Désactivation", password: "Mot de passe", login_failed: "Mot de passe faux", login_blocked: "Connexion bloquée", backup: "Sauvegarde",
 };
 
 export function AuditPage() {

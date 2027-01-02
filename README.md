@@ -110,6 +110,7 @@ the host in `./data` (the SQLite DB) and `./backups`. Migrations run automatical
 | `DOMAIN` | | Domain served through Traefik; empty = no Traefik |
 | `TRAEFIK_NETWORK` / `TRAEFIK_ENTRYPOINT` / `TRAEFIK_CERTRESOLVER` | traefik / websecure / letsencrypt | Names used by your Traefik |
 | `COOKIE_SECURE` | false | `true` behind HTTPS; always `true` when `DOMAIN` is set |
+| `TRUST_PROXY` | false | `true` behind another proxy that adds the visitor's address to `X-Forwarded-For`; always `true` when `DOMAIN` is set |
 | `SESSION_DAYS` | 14 | Session lifetime |
 | `BACKUP_INTERVAL_HOURS` / `BACKUP_KEEP` | 24 / 30 | Automatic backups |
 | `BACKUP_COPY_PATH` | | Second folder that receives a copy of each automatic backup |
@@ -265,7 +266,9 @@ The engine has no DOM and is tested in `shared/src/print/print.test.ts`.
   rights they hold. Administrator accounts are changed by administrators only, and the password of
   an account with more rights can't be reset by someone with fewer.
 - **Wrong passwords.** After 8 attempts from one address (30 from anywhere) on the same account,
-  login waits 10 minutes. The proxy must add the visitor's address to `X-Forwarded-For` (Traefik does).
+  login waits 10 minutes. Behind a proxy the address is the last one of `X-Forwarded-For` (`TRUST_PROXY`, on with Traefik); without one,
+  that header is ignored. The limit of 30 does not hold back an address the account is already connected from, so that a stranger can't
+  keep its owner out. Wrong passwords are in the activity log: the first one, and when login starts to wait.
 - **New password.** Changing it disconnects the account's other devices.
 - **Purchase costs.** Without *Voir les prix d'achat*, the app does not send costs, suppliers, or how
   a price list is calculated (those who manage price lists still see that). Purchase documents show their prices to whoever may view them.

@@ -390,6 +390,8 @@ describe("security", () => {
   });
 
   it("limits wrong passwords whatever address is claimed", async () => {
+    const { config } = await import("./config");
+    config.trustProxy = true;
     ok(await admin.post("/core/users", user("cible")));
     // the visitor changes the first address, the proxy adds the real one at the end; all sent at once
     const first = await Promise.all(Array.from({ length: 12 }, (_, i) => login("cible", "faux", `10.0.0.${i}, 41.1.1.1`)));
@@ -400,6 +402,29 @@ describe("security", () => {
     const many = await Promise.all(Array.from({ length: 35 }, (_, i) => login("cible", "faux", `41.2.2.${i}`)));
     expect(many.filter((s) => s === 401)).toHaveLength(30);
     expect(await login("cible", "un-bon-secret", "41.3.3.3")).toBe(429);
+    // the owner is connected from there: a stranger can't keep them out
+    expect(await login("cible", "un-bon-secret", "41.1.1.2")).toBe(200);
+    const said = (await admin.get("/core/audit?q=cible")).data.items.map((a: any) => a.action);
+    expect(said.filter((a: string) => a === "login_blocked").length).toBeGreaterThanOrEqual(2);
+    expect(said.filter((a: string) => a === "login_failed").length).toBeLessThanOrEqual(2); // not one line for each
+    // without a proxy, the header is only what the visitor wrote
+    config.trustProxy = false;
+    ok(await admin.post("/core/users", user("directe")));
+    const direct = await Promise.all(Array.from({ length: 12 }, (_, i) => login("directe", "faux", `41.4.4.${i}`)));
+    expect(direct.filter((s) => s === 429)).toHaveLength(4);
+  });
+
+  it("refuses changes sent by another site, and keeps answers out of the cache", async () => {
+    const send = (headers: Record<string, string>) => app.request("http://test/api/auth/logout", { method: "POST", headers, body: "{}" });
+    const json = { "content-type": "application/json; charset=utf-8" };
+    expect((await send(json)).status).toBe(200);
+    expect((await send({ ...json, "sec-fetch-site": "same-origin" })).status).toBe(200);
+    for (const site of ["same-site", "cross-site"]) expect((await send({ ...json, "sec-fetch-site": site })).status).toBe(403);
+    for (const type of ["text/plain; x=application/json", "text/plain", ""]) expect((await send({ "content-type": type })).status, type).toBe(415);
+    const r = await app.request("http://test/api/health");
+    expect(r.headers.get("cache-control")).toBe("no-store");
+    expect(r.headers.get("content-security-policy")).toMatch(/default-src 'self'; script-src 'self';.*object-src 'none'/);
+    expect((await app.request("http://test/api/theme/style.css")).headers.get("cache-control")).toBe("no-cache");
   });
 
   it("disconnects the other devices when the password changes", async () => {
