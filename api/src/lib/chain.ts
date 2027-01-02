@@ -1,6 +1,8 @@
 import { sql } from "drizzle-orm";
-import { formatAmount, type TaxGroup } from "@app/shared";
+import { formatAmount, roundHalfUp, type TaxGroup } from "@app/shared";
+import { getSetting } from "../core/services";
 import type { Tx } from "../db/client";
+import { isModuleEnabled } from "../modules/hooks";
 import { conflict, forbidden, notFound, validationError } from "./errors";
 import { frDate } from "./http";
 
@@ -218,10 +220,14 @@ export function correctedPrice(tx: Tx, module: ChainModule, line: Priced & { id:
  * Quantity of an order line `l` (document `d`) still to deliver or receive. A unit delivered and a unit
  * invoiced may be the same one: the larger of the two totals of the whole chain is served, not their sum.
  * Drafts serve nothing yet; a closed order waits for nothing more.
+ * When invoices don't move the stock (setting), they deliver nothing: only BL and receipts serve an order.
  * `+cd.type`: with the index on the type, SQLite reads every BL and invoice for each order line.
  */
 export const openQuantitySql = (module: ChainModule) => {
   const { lines, docs, mover } = TABLES[module];
+  const moves = getSetting("stock", { invoiceMovesStock: true, supplierInvoiceMovesStock: true });
+  const invoices = (module === "sales" ? moves.invoiceMovesStock : moves.supplierInvoiceMovesStock) || !isModuleEnabled("stock") ? sql`` // one that moved goods before the setting was changed still counts
+    : sql`and (cd.type <> 'invoice' or exists (select 1 from stock_movements m where m.source_type = ${module} and m.source_line_id = c.id))`;
   return sql`(case when d.closed_at is not null then 0 else max(0, l.quantity - coalesce((
     with recursive tree(id) as (
       select x.id from ${lines} x where x.source_line_id = l.id
@@ -230,9 +236,47 @@ export const openQuantitySql = (module: ChainModule) => {
     )
     select max(q) from (
       select sum(c.quantity - ${keptSql(module, "c.id")}) as q from ${lines} c join ${docs} cd on cd.id = c.document_id
-      where c.id in (select id from tree) and +cd.type in (${mover}, 'invoice') and +cd.status = 'validated' group by cd.type)
+      where c.id in (select id from tree) and +cd.type in (${mover}, 'invoice') and +cd.status = 'validated' ${invoices} group by cd.type)
   ), 0)) end)`;
 };
+
+/**
+ * BL or receipts dated before that day with something that no invoice covers, and what it is worth TTC. The invoice may have been
+ * made from the order: for the whole chain, goods moved minus goods invoiced, and the last ones moved are those still waiting.
+ */
+export function uninvoicedGoods(tx: Tx, module: ChainModule, before: string): { id: number; number: string; party: number; amount: number }[] {
+  const { lines, docs, party, mover } = TABLES[module];
+  const moved = (own: ReturnType<typeof sql>) => sql`select l.id, l.document_id, l.quantity, l.total, d.number, d.date, d.${party} as party,
+      (select coalesce(sum(i.quantity - ${keptSql(module, "i.id")}), 0) from ${lines} i join ${docs} di on di.id = i.document_id where i.source_line_id = l.id and di.type = 'invoice' and di.status = 'validated') as billed
+    from ${lines} l join ${docs} d on d.id = l.document_id where d.type = ${mover} and d.status = 'validated' and l.quantity > 0 and ${own}`;
+  const waiting = tx.all<{ id: number }>(sql`select id from (${moved(sql`d.date < ${before}`)}) where quantity > billed`);
+  const out = new Map<number, { id: number; number: string; party: number; amount: number }>();
+  const seen = new Set<number>();
+  for (const { id } of waiting) {
+    const root = tx.get<{ id: number }>(sql`
+      with recursive up(id, source_line_id, depth) as (
+        select id, source_line_id, 0 from ${lines} where id = ${id}
+        union all
+        select l.id, l.source_line_id, up.depth + 1 from ${lines} l join up on l.id = up.source_line_id where up.depth < 20
+      ) select id from up order by depth desc limit 1`)!.id;
+    if (seen.has(root)) continue;
+    seen.add(root);
+    const tree = sql`(with recursive tree(id) as (select ${root} union all select l.id from ${lines} l join tree t on l.source_line_id = t.id) select id from tree)`;
+    const goods = tx.all<{ document_id: number; quantity: number; total: number; number: string; date: string; party: number; billed: number }>(sql`${moved(sql`l.id in ${tree}`)} order by d.date desc, d.id desc, l.id desc`);
+    const invoiced = tx.get<{ q: number }>(sql`select coalesce(sum(l.quantity - ${keptSql(module, "l.id")}), 0) as q from ${lines} l join ${docs} d on d.id = l.document_id where l.id in ${tree} and +d.type = 'invoice' and +d.status = 'validated'`)!.q;
+    let left = goods.reduce((n, g) => n + g.quantity, 0) - invoiced;
+    for (const g of goods) {
+      const open = Math.min(left, g.quantity - g.billed);
+      if (open <= 0) continue;
+      left -= open;
+      if (g.date >= before) continue;
+      const doc = out.get(g.document_id) ?? { id: g.document_id, number: g.number, party: g.party, amount: 0 };
+      doc.amount += roundHalfUp((g.total * open) / g.quantity);
+      out.set(g.document_id, doc);
+    }
+  }
+  return [...out.values()].sort((a, b) => b.amount - a.amount);
+}
 
 /** Closes a validated order whose rest will not come ("solder"), or opens it again. */
 export function setOrderClosed(tx: Tx, module: ChainModule, id: number, reason: string | null) {

@@ -276,7 +276,7 @@ function ImportDialog({ file, v, onClose }: { file: { name: string; lines: State
     <Dialog open onOpenChange={(o) => !o && onClose()} title={`Importer dans ${v.label}`} description={file.name} onSubmit={() => save.mutate(undefined)} className="w-[min(680px,calc(100vw-32px))]"
       footer={<><Button variant="ghost" onClick={onClose} shortcut="escape">Annuler</Button><Button variant="primary" type="submit" loading={save.isPending} shortcut="mod+enter">Importer {file.lines.length} lignes</Button></>}>
       <p className="text-[13px]">Du {formatDate(dates[0])} au {formatDate(dates.at(-1))} : <span className="tnum">{formatAmount(sum(1))}</span> DT reçus, <span className="tnum">{formatAmount(sum(-1))}</span> DT sortis.</p>
-      {file.skipped > 0 && <p className="mt-1 text-[12.5px] text-warn">{file.skipped} ligne{file.skipped > 1 ? "s" : ""} sans date lisible : à ajouter dans le fichier.</p>}
+      {file.skipped > 0 && <p className="mt-1 text-[12.5px] text-warn">{file.skipped} ligne{file.skipped > 1 ? "s" : ""} dont la date ou le montant ne se lit pas : à corriger dans le fichier, puis à importer de nouveau.</p>}
       <table className="mt-3 w-full text-[12.5px]">
         <tbody>{file.lines.slice(0, 8).map((l, i) => <tr key={i}><td className="border-b border-border/70 py-1.5 pr-3 tnum text-fg-muted">{formatDate(l.date)}</td><td className="border-b border-border/70 py-1.5">{l.label}</td><td className="border-b border-border/70 py-1.5 text-right tnum">{l.amount < 0 ? "−" : "+"}{formatAmount(Math.abs(l.amount))}</td></tr>)}</tbody>
       </table>

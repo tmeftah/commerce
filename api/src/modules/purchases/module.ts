@@ -215,9 +215,10 @@ const documentsRoutes = new Hono<AppEnv>()
   })
   .post("/:id/cancel", requirePerm(PUP.cancel), async (c) => {
     const user = c.get("user");
-    const d = getDoc(idParam(c));
-    assertDoc(user, d.type, "view");
+    const id = idParam(c);
+    assertDoc(user, getDoc(id).type, "view");
     const { reason } = await body(c, z.object({ reason: zStr(500) }));
+    const d = getDoc(id); // read after the body: a second click may have cancelled it meanwhile
     if (d.status !== "validated") throw conflict("Seul un document validé peut être annulé (supprimez un brouillon).");
     const active = db
       .select({ n: count() })

@@ -224,3 +224,21 @@ describe("the same payment sent several times at once", () => {
     }
   });
 });
+
+describe("a payment cancelled while something else happens to it", () => {
+  it("is cancelled once", async () => {
+    const p = await ok(pay("customer", await party("customer"), 50_000));
+    const sent = await Promise.all(["Erreur", "Doublon"].map((reason) => admin.post(`/payments/payments/${p.id}/cancel`, { reason })));
+    expect(sent.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(await rows("select id from audit_log where action = 'cancel' and entity = 'payments.payment' and entity_id = ?", p.id)).toHaveLength(1);
+  });
+
+  it("is never both cancelled and on a deposit slip", async () => {
+    for (let i = 0; i < 5; i++) {
+      const p = await ok(pay("customer", await party("customer"), 50_000, cheque()));
+      await Promise.all([admin.post(`/payments/payments/${p.id}/cancel`, { reason: "Erreur" }), effect(p.id, "deposited")]);
+      const [now] = await rows("select status, instrument_status as state from payments where id = ?", p.id);
+      expect([now.status, now.state]).not.toEqual(["cancelled", "deposited"]);
+    }
+  });
+});

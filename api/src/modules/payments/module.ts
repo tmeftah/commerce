@@ -236,10 +236,11 @@ const paymentRoutes = new Hono<AppEnv>()
   })
   .put("/:id/certificate", async (c) => {
     const user = c.get("user");
-    const p = loadPayment(idParam(c));
+    const id = idParam(c);
+    const { withholdingRef, withholdingCode } = await body(c, certificateInput);
+    const p = loadPayment(id);
     if (!p) throw notFound("Règlement introuvable.");
     assertKind(user, p.partyKind, "edit");
-    const { withholdingRef, withholdingCode } = await body(c, certificateInput);
     if (p.status !== "validated") throw conflict("Ce règlement est annulé.");
     if (!p.withholding) throw conflict("Ce règlement n'a pas de retenue à la source.");
     db.transaction((tx) => {
@@ -251,10 +252,11 @@ const paymentRoutes = new Hono<AppEnv>()
   })
   .post("/:id/cancel", requirePerm(PAY.cancel), async (c) => {
     const user = c.get("user");
-    const p = loadPayment(idParam(c));
+    const id = idParam(c);
+    const { reason } = await body(c, z.object({ reason: zStr(500) }));
+    const p = loadPayment(id); // read after the body: it may have been cancelled or deposited meanwhile
     if (!p) throw notFound("Règlement introuvable.");
     assertKind(user, p.partyKind, "view");
-    const { reason } = await body(c, z.object({ reason: zStr(500) }));
     if (p.status !== "validated") throw conflict("Ce règlement est déjà annulé.");
     if (p.instrumentStatus === "deposited") throw conflict("Cet effet est sur un bordereau de remise : retirez-le du bordereau d'abord.");
     db.transaction((tx) => {

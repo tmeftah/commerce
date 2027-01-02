@@ -400,9 +400,9 @@ export const MESSAGES: MessageHelp[] = [
   {
     id: "ecriture-de-reprise",
     title: "Cette écriture reprend celle du 31 décembre : changez ou supprimez celle-là, elle suivra.",
-    match: /écriture reprend celle du 31 décembre/i,
+    match: /écriture reprend celle du 31 décembre|déjà reprise le 1er janvier/i,
     why: "Une dépense ou une vente rattachée à l'année a son écriture contraire au 1er janvier. Les deux vont ensemble.",
-    fix: ["Ouvrez l'écriture du 31 décembre, dans Clôture → {{Rattacher à l'année}} ou dans {{Écritures}}.", "Modifiez-la ou supprimez-la : celle du 1er janvier fait de même."],
+    fix: ["Ouvrez l'écriture du 31 décembre, dans Clôture → {{Rattacher à l'année}} ou dans {{Écritures}}.", "Modifiez-la ou supprimez-la : celle du 1er janvier fait de même.", "Déjà validée : il n'y a rien à annuler, le 1er janvier s'en charge. Si le montant était faux, rouvrez décembre pour le changer."],
     article: "valider-et-cloturer",
   },
   {
@@ -416,7 +416,7 @@ export const MESSAGES: MessageHelp[] = [
   {
     id: "compte-non-supprimable",
     title: "Ce compte a déjà servi : il ne peut plus être supprimé.",
-    match: /compte fait partie du plan comptable|compte sert aux écritures automatiques|compte a déjà servi/i,
+    match: /compte fait partie du plan comptable|compte sert aux écritures automatiques|compte a déjà servi|compte a son journal/i,
     why: "Des écritures ou des réglages utilisent ce compte, ou il appartient au plan comptable officiel.",
     fix: ["Laissez-le : un compte sans mouvement n'apparaît pas dans la balance.", "S'il sert aux écritures automatiques, choisissez-en un autre dans Paramètres → Automatismes."],
     article: "comptes-et-balance",
@@ -456,9 +456,9 @@ export const MESSAGES: MessageHelp[] = [
   {
     id: "immobilisation-figee",
     title: "Les amortissements de 2026 sont enregistrés avec ce bien",
-    match: /amortissements de .+ sont enregistrés avec ce bien|bien a été cédé|bien est déjà cédé/i,
+    match: /amortissements de .+ sont enregistrés avec ce bien|bien a été cédé|bien est déjà cédé|bien n'est pas cédé|celle d'une cession|de la cession est validée|argent de cette vente est rapproché/i,
     why: "Le bien est déjà compté dans une écriture de fin d'année, ou il est sorti des livres.",
-    fix: ["Pour le changer, retirez d'abord les amortissements dans Clôture → {{Fin d'exercice}}, puis enregistrez-les de nouveau.", "Un bien cédé reste dans la liste, pour mémoire."],
+    fix: ["Pour le changer, retirez d'abord les amortissements dans Clôture → {{Fin d'exercice}}, puis enregistrez-les de nouveau.", "Un bien cédé reste dans la liste, pour mémoire. Cédé par erreur : ouvrez-le et cliquez sur {{Annuler la cession}}. Si le mois de la cession est validé, il faut d'abord le rouvrir."],
     article: "immobilisations",
   },
   {
@@ -526,6 +526,14 @@ export const MESSAGES: MessageHelp[] = [
     why: "Une catégorie se range dans une autre, pas dans elle-même.",
     fix: ["Choisissez une autre {{Catégorie parente}}, ou laissez vide."],
     article: "listes-de-prix",
+  },
+  {
+    id: "depot-du-document",
+    title: "Le dépôt est désactivé, ou les documents d'origine ont plusieurs dépôts",
+    match: /sera enregistrée dans «|documents d'origine ont plusieurs dépôts/i,
+    why: "Un document n'utilise qu'un dépôt. Le message dit lequel : ce n'est pas celui qui était prévu pour toute la marchandise.",
+    fix: ["La marchandise est bien là ? Validez.", "Sinon, fermez et choisissez le bon dépôt dans le document.", "Commandes de plusieurs dépôts ? Faites un document par dépôt."],
+    article: "depots",
   },
   {
     id: "depot",

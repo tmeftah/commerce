@@ -12,7 +12,7 @@ import { runHook } from "../hooks";
 import type { AppEnv } from "../types";
 import { createAccount, deleteAccount, listAccounts, renameAccount } from "./accounts";
 import { assetsFromPurchase, assetsToCreate, notAnAsset, purchasesForAssets, recheckLine } from "./asset-lines";
-import { deleteAsset, disposeAsset, listAssets, saveAsset } from "./assets";
+import { deleteAsset, disposeAsset, listAssets, saveAsset, undoDisposal } from "./assets";
 import { bankAccounts, bankView, bookLine, deleteLine, ignoreLine, importStatement, matchLine, matchSure, partyInvoices, payFromLine, release, settleInstruments } from "./bank";
 import { followAccounts, bookCutoff, bookDepreciation, bookIncomeTax, bookStock, closeYear, monthStates, openingView, removeYearEntry, reopenFrom, saveOpening, startLedger, validateUntil, yearView } from "./closing";
 import { chooseAccount, createEntry, deleteEntry, deleteModel, letterLines, listModels, loadEntry, saveModel, markReviewed, recordOperation, reverseEntry, unletter, updateEntry } from "./entries";
@@ -293,6 +293,13 @@ const assets = new Hono<AppEnv>()
       audit(c.get("user"), "dispose", "ledger.asset", idParam(c), "Immobilisation cédée", input, tx);
     });
     return c.json({ ok: true });
+  })
+  .delete("/:id/dispose", requirePerm(LG.assets), (c) => {
+    db.transaction((tx) => {
+      const a = undoDisposal(idParam(c), tx);
+      audit(c.get("user"), "update", "ledger.asset", a.id, `${a.label} : cession annulée`, { date: a.disposedOn, price: a.salePrice }, tx);
+    });
+    return c.json({ ok: true });
   });
 
 const taxInput = z.object({
@@ -367,7 +374,7 @@ const closing = new Hono<AppEnv>()
     if (!remove && (step === "stock" || step === "tax") && amount == null) throw validationError({ amount: "Montant requis." });
     db.transaction((tx) => {
       syncLedger(tx);
-      if (remove) removeYearEntry(year, step, tx);
+      if (remove) removeYearEntry(year, step, c.get("user"), tx);
       else if (step === "cutoff") bookCutoff(year, c.get("user"), tx);
       else if (step === "stock") bookStock(year, amount!, c.get("user"), tx);
       else if (step === "tax") bookIncomeTax(year, amount!, c.get("user"), tx);

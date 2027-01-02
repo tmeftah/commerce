@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, lte, ne, sql } from "drizzle-orm";
 import { formatQty, type DocumentType } from "@app/shared";
 import { users } from "../../core/schema";
 import { can } from "../../core/auth";
@@ -60,6 +60,20 @@ export function warehouseForDocument(tx: Tx, ext: Record<string, unknown> | null
   return defaultWarehouseId(tx);
 }
 
+/** The same in SQL, for a document `d`. */
+export const documentWarehouseSql = (def: number) => sql`coalesce((select w.id from warehouses w where w.id = json_extract(d.ext, '$.stock.warehouseId') and w.is_active = 1), ${def})`;
+
+/** Goods about to move elsewhere than the user may think: depot closed since, or orders of several depots in one document. */
+function warehouseIssues(tx: Tx, module: ChainModule, doc: { id: number; ext: Record<string, unknown> }, issues: Issue[]) {
+  const nameOf = (id: number) => tx.select({ name: warehouses.name }).from(warehouses).where(eq(warehouses.id, id)).get()?.name ?? "";
+  const used = warehouseForDocument(tx, doc.ext);
+  const wanted = Number((doc.ext?.stock as { warehouseId?: unknown } | undefined)?.warehouseId);
+  if (wanted && wanted !== used) issues.push({ level: "warn", message: `Le dépôt « ${nameOf(wanted)} » est désactivé : la marchandise sera enregistrée dans « ${nameOf(used)} ».` });
+  const { docs, links } = CHAINS[module];
+  const sources = tx.all<{ id: number }>(sql`select distinct ${documentWarehouseSql(defaultWarehouseId(tx))} as id from ${links} k join ${docs} d on d.id = k.source_id where k.target_id = ${doc.id}`).map((w) => w.id);
+  if (sources.length > 1) issues.push({ level: "warn", message: `Les documents d'origine ont plusieurs dépôts (${sources.map(nameOf).join(", ")}) : toute la marchandise sera enregistrée dans « ${nameOf(used)} ».` });
+}
+
 /* ───────────────────────────── ledger ───────────────────────────── */
 
 export interface MovementInput {
@@ -73,7 +87,7 @@ export interface MovementInput {
   sourceLineId?: number | null;
   reference?: string | null;
   userId?: number | null;
-  /** Actual unit cost (receipts); defaults to the article's current cost. */
+  /** Actual unit cost (receipts), null when the price isn't known; left out: the article's current cost. */
   unitCost?: number | null;
 }
 
@@ -83,15 +97,6 @@ export function currentCost(tx: Tx, variantId: number, productId?: number): numb
   if (avg != null) return avg;
   const pid = productId ?? tx.select({ p: variants.productId }).from(variants).where(eq(variants.id, variantId)).get()?.p;
   return pid ? bestCost(variantId, pid, tx) : null;
-}
-
-/** Average cost before a receipt, when none is stored yet: what the stock on hand was entered at. */
-function costOnHand(tx: Tx, variantId: number): number | null {
-  const stored = tx.select({ c: stockCosts.avgCost }).from(stockCosts).where(eq(stockCosts.variantId, variantId)).get()?.c;
-  if (stored != null) return stored;
-  // not the supplier price: validating the receipt may just have changed it
-  const last = tx.select({ c: stockMovements.unitCost }).from(stockMovements).where(eq(stockMovements.variantId, variantId)).orderBy(desc(stockMovements.id)).limit(1).get()?.c;
-  return last ?? currentCost(tx, variantId);
 }
 
 const storeCost = (tx: Tx, variantId: number, avgCost: number) =>
@@ -144,19 +149,32 @@ const isReturn = (m: { kind: MovementKind; sourceType: string | null; sourceLine
 /**
  * Rebuilds the CMP from the movements, as if the cancelled receipts and the goods sent back to the
  * supplier had never come in: taking one receipt out of an average can't be done on the average alone.
+ * Until the first receipt the goods are worth their reference cost; a receipt without price changes nothing.
  */
 function recomputeAverageCost(tx: Tx, variantId: number) {
-  const moves = tx.all<{ id: number; quantity: number; kind: MovementKind; unitCost: number | null; sourceType: string | null; sourceLineId: number | null; cancelled: number }>(sql`
-    select m.id, m.quantity, m.kind, m.unit_cost as unitCost, m.source_type as sourceType, m.source_line_id as sourceLineId,
+  const moves = tx.all<{ id: number; quantity: number; kind: MovementKind; unitCost: number | null; sourceType: string | null; sourceId: number; sourceLineId: number | null; cancelled: number }>(sql`
+    select m.id, m.quantity, m.kind, m.unit_cost as unitCost, m.source_type as sourceType, m.source_id as sourceId, m.source_line_id as sourceLineId,
       (m.source_type = 'purchases' and exists (select 1 from purchase_documents d where d.id = m.source_id and d.status = 'cancelled')) as cancelled
     from stock_movements m where m.variant_id = ${variantId} order by m.id`);
+  // of a cancelled receipt, what a credit note had sent back stays in: the credit note takes it off
+  const gone = new Map<number, number>();
+  for (const m of moves) if (m.cancelled && m.kind === "receipt_cancel") gone.set(m.sourceLineId!, (gone.get(m.sourceLineId!) ?? 0) - m.quantity);
+  for (const m of moves) {
+    if (!m.cancelled || m.kind !== "receipt" || m.quantity <= (gone.get(m.sourceLineId!) ?? 0)) continue;
+    m.quantity -= gone.get(m.sourceLineId!) ?? 0;
+    m.cancelled = 0;
+    gone.delete(m.sourceLineId!);
+  }
   const { taken, rest } = returnedReceipts(tx, moves);
   let onHand = 0;
   let avg: number | null = null;
-  let removed = false;
+  let bought = false;
+  // receipts that count for nothing in the end: until they went, the other movements carried their cost
+  const removed = new Set<number>();
   for (const m of moves) {
     if (m.cancelled) {
-      removed = true;
+      if (m.kind === "receipt") removed.add(m.sourceId);
+      else removed.delete(m.sourceId);
       continue;
     }
     if (isReturn(m)) {
@@ -167,25 +185,20 @@ function recomputeAverageCost(tx: Tx, variantId: number) {
     }
     const back = taken.get(m.id) ?? 0;
     const quantity = m.quantity - back;
-    if (back) removed = true;
+    if (back) removed.add(m.sourceId);
     if (back && !quantity) continue;
-    if (m.kind === "receipt" && m.unitCost) {
+    if (m.kind === "receipt") {
       const held = Math.max(0, onHand);
-      avg = avg == null ? m.unitCost : Math.round((held * avg + quantity * m.unitCost) / (held + quantity));
-    } else if (!removed || quantity > 0) avg ??= m.unitCost || null; // later outputs carry the cost of what was removed
+      if (m.unitCost) {
+        avg = avg == null ? m.unitCost : Math.round((held * avg + quantity * m.unitCost) / (held + quantity));
+        bought = true;
+      }
+    } else if (!bought && !removed.size) avg = m.unitCost ?? avg;
     onHand += quantity;
   }
-  if (avg != null) storeCost(tx, variantId, avg);
+  // nothing was ever bought: the reference cost goes on, and follows the supplier's price
+  if (avg != null && (bought || taken.size)) storeCost(tx, variantId, avg);
   else tx.delete(stockCosts).where(eq(stockCosts.variantId, variantId)).run();
-}
-
-/** CMP after receiving `qty` at `unitCost`: (stock × CMP + qty × cost) / (stock + qty). */
-function updateAverageCost(tx: Tx, variantId: number, qty: number, unitCost: number) {
-  if (qty <= 0) return;
-  const onHand = Math.max(0, tx.select({ q: sql<number>`coalesce(sum(${stockLevels.quantity}), 0)` }).from(stockLevels).where(eq(stockLevels.variantId, variantId)).get()!.q);
-  const prev = costOnHand(tx, variantId) ?? unitCost;
-  const avg = onHand + qty > 0 ? Math.round((onHand * prev + qty * unitCost) / (onHand + qty)) : unitCost;
-  storeCost(tx, variantId, avg);
 }
 
 export function levelOf(tx: Tx, variantId: number, warehouseId: number): number {
@@ -203,12 +216,15 @@ function lastMovement(tx: Tx, ago = 0): number {
     .get()?.id ?? 0;
 }
 
-/** Quantity on hand right after a given movement. */
+/**
+ * Quantity the application should have had when an article was counted, after a given movement. The differences of other
+ * counts since then are kept: they say what was there all along, no goods moved.
+ */
 function levelAfter(tx: Tx, variantId: number, warehouseId: number, movementId: number): number {
   const since = tx
     .select({ q: sql<number>`coalesce(sum(${stockMovements.quantity}), 0)` })
     .from(stockMovements)
-    .where(and(eq(stockMovements.variantId, variantId), eq(stockMovements.warehouseId, warehouseId), gt(stockMovements.id, movementId)))
+    .where(and(eq(stockMovements.variantId, variantId), eq(stockMovements.warehouseId, warehouseId), gt(stockMovements.id, movementId), ne(stockMovements.kind, "count")))
     .get()!.q;
   return levelOf(tx, variantId, warehouseId) - since;
 }
@@ -229,7 +245,7 @@ export function postMovements(tx: Tx, moves: MovementInput[], opts: { check?: { 
     if (!m.quantity) continue;
     const productId = tx.select({ p: variants.productId }).from(variants).where(eq(variants.id, m.variantId)).get()?.p;
     if (!productId) throw notFound("Article introuvable.");
-    tx.insert(stockMovements).values({ ...m, unitCost: m.unitCost ?? currentCost(tx, m.variantId, productId) }).run();
+    tx.insert(stockMovements).values({ ...m, unitCost: m.unitCost === undefined ? currentCost(tx, m.variantId, productId) : m.unitCost }).run();
     tx.insert(stockLevels)
       .values({ variantId: m.variantId, warehouseId: m.warehouseId, quantity: m.quantity })
       .onConflictDoUpdate({ target: [stockLevels.variantId, stockLevels.warehouseId], set: { quantity: sql`${stockLevels.quantity} + ${m.quantity}` } })
@@ -255,8 +271,8 @@ function reportShortages(tx: Tx, places: [variantId: number, warehouseId: number
 /* ───────────────────────────── sales documents ───────────────────────────── */
 
 const CHAINS = {
-  sales: { lines: sql.raw("sales_document_lines"), docs: sql.raw("sales_documents"), mover: "delivery", kind: "sale", cancel: "sale_cancel", sign: -1 },
-  purchases: { lines: sql.raw("purchase_document_lines"), docs: sql.raw("purchase_documents"), mover: "receipt", kind: "receipt", cancel: "receipt_cancel", sign: 1 },
+  sales: { lines: sql.raw("sales_document_lines"), docs: sql.raw("sales_documents"), links: sql.raw("sales_document_links"), mover: "delivery", kind: "sale", cancel: "sale_cancel", sign: -1 },
+  purchases: { lines: sql.raw("purchase_document_lines"), docs: sql.raw("purchase_documents"), links: sql.raw("purchase_document_links"), mover: "receipt", kind: "receipt", cancel: "receipt_cancel", sign: 1 },
 } as const;
 type ChainModule = keyof typeof CHAINS;
 
@@ -272,6 +288,8 @@ interface ChainLine {
   cost: number;
   /** What this line itself took out (sales) or brought in (purchases), cancellations deducted. */
   moved: number;
+  /** An article kept in stock, not a service. */
+  tracked: number;
 }
 
 /** Top of a line's transformation chain (devis line of a BL line, for instance). */
@@ -302,7 +320,8 @@ function chainState(tx: Tx, module: ChainModule, root: { id: number; quantity: n
     select l.id, l.document_id as documentId, d.type, d.number, d.ext, l.variant_id as variantId,
       l.quantity - ${sql.raw(keptQuantity(module, "l.id"))} as quantity, l.net + l.fodec_amount as cost,
       (select coalesce(sum(m.quantity), 0) * ${sign} from stock_movements m
-       where m.source_type = ${module} and m.source_line_id = l.id and m.kind in (${kind}, ${cancel})) as moved
+       where m.source_type = ${module} and m.source_line_id = l.id and m.kind in (${kind}, ${cancel})) as moved,
+      exists (select 1 from product_variants v join products p on p.id = v.product_id where v.id = l.variant_id and p.type = 'stock') as tracked
     from ${lines} l join ${docs} d on d.id = l.document_id
     where l.id in (select id from tree) and d.status = 'validated' and d.type in (${mover}, 'invoice')
     order by d.type = 'invoice', d.id, l.id`);
@@ -338,7 +357,7 @@ function takeOver(tx: Tx, module: ChainModule, documentId: number): (ChainLine &
     let missing = state.missing;
     for (const l of state.lines) {
       const take = Math.min(missing, l.quantity - l.moved);
-      if (take <= 0 || !l.variantId) continue;
+      if (take <= 0 || !l.tracked) continue;
       out.push({ ...l, take });
       missing -= take;
     }
@@ -408,6 +427,7 @@ export function onSalesDocumentValidated(tx: Tx, doc: SalesDocumentEvent, user: 
     .from(stockMovements)
     .where(and(eq(stockMovements.sourceType, "sales"), eq(stockMovements.sourceId, doc.id), eq(stockMovements.kind, "sale")))
     .all();
+  if (rows.length) warehouseIssues(tx, "sales", doc, issues);
   reportShortages(tx, rows.map((r) => [r.variantId, r.warehouseId]), user, issues);
 }
 
@@ -497,14 +517,16 @@ export function onPurchaseDocumentValidated(tx: Tx, doc: PurchaseDocumentEvent, 
     for (const v of sent) recomputeAverageCost(tx, v);
     return;
   }
+  const received = new Set<number>();
   for (const l of lines) {
     const qty = quantityToMove(tx, "purchases", l);
     if (qty <= 0) continue;
     const unitCost = l.quantity ? Math.round(((l.net + l.fodecAmount) * 1000) / l.quantity) : 0;
-    // no price on the receipt: the goods come in at the current average, which stays as it is
-    if (unitCost > 0) updateAverageCost(tx, l.variantId!, qty, unitCost);
-    postMovements(tx, [{ ...base, variantId: l.variantId!, quantity: qty, kind: "receipt", sourceLineId: l.id, unitCost: unitCost || costOnHand(tx, l.variantId!) }]);
+    postMovements(tx, [{ ...base, variantId: l.variantId!, quantity: qty, kind: "receipt", sourceLineId: l.id, unitCost: unitCost || null }]);
+    received.add(l.variantId!);
   }
+  if (received.size) warehouseIssues(tx, "purchases", doc, issues);
+  for (const v of received) recomputeAverageCost(tx, v);
 }
 
 /**
@@ -545,9 +567,9 @@ export function repriceReceipts(tx: Tx, documentId: number) {
         inv.left -= n;
         left -= n;
       }
-      const own = r.cost || currentCost(tx, r.variantId) || 0;
-      const unitCost = Math.round((value + left * own) / r.moved);
-      if (!unitCost) continue;
+      // received without a price: what is not invoiced yet is worth what was invoiced, or nothing is known
+      const priced = r.cost ? r.moved : r.moved - left;
+      const unitCost = priced ? Math.round((value + (r.cost ? left * r.cost : 0)) / priced) || null : null;
       const changed = tx.run(sql`update stock_movements set unit_cost = ${unitCost} where source_type = 'purchases' and source_line_id = ${r.id} and kind = 'receipt' and unit_cost is not ${unitCost}`).changes;
       if (changed) touched.add(r.variantId);
     }
@@ -563,8 +585,18 @@ export function onPurchaseDocumentCancelled(tx: Tx, doc: PurchaseDocumentEvent, 
     .where(and(eq(stockMovements.sourceType, "purchases"), eq(stockMovements.sourceId, doc.id), inArray(stockMovements.kind, ["receipt", "purchase_return"])))
     .all();
   const base = { date: doc.date, sourceType: "purchases" as const, userId: user?.id ?? null };
+  // what a credit note already sent back (invoice made from the order, beside this receipt) doesn't leave twice
+  const held = new Map<number, number>();
+  const leaving = (m: (typeof moved)[number]) => {
+    if (m.kind !== "receipt" || !m.sourceLineId) return m.quantity;
+    const root = chainRoot(tx, "purchases", m.sourceLineId).id;
+    const left = held.get(root) ?? stillOut(tx, "purchases", m.sourceLineId);
+    const quantity = Math.max(0, Math.min(m.quantity, left));
+    held.set(root, left - quantity);
+    return quantity;
+  };
   const back = moved.map((m) => ({
-    ...base, variantId: m.variantId, warehouseId: m.warehouseId, quantity: -m.quantity,
+    ...base, variantId: m.variantId, warehouseId: m.warehouseId, quantity: -leaving(m),
     kind: m.kind === "receipt" ? ("receipt_cancel" as const) : ("purchase_return_cancel" as const),
     sourceId: doc.id, sourceLineId: m.sourceLineId, reference: doc.number, unitCost: m.unitCost,
   }));
@@ -600,7 +632,7 @@ export function reservedQuantities(tx: Tx = db, variantIds?: number[]): Map<stri
   const filter = variantIds ? sql`and l.variant_id in (${sql.join(variantIds.map((v) => sql`${v}`), sql`, `)})` : sql``;
   const rows = tx.all<{ variantId: number; warehouseId: number; qty: number }>(sql`
     select l.variant_id as variantId,
-           coalesce(json_extract(d.ext, '$.stock.warehouseId'), ${def}) as warehouseId,
+           ${documentWarehouseSql(def)} as warehouseId,
            sum(${openQuantitySql("sales")}) as qty
     from sales_document_lines l join sales_documents d on d.id = l.document_id
     where d.type = 'order' and d.status = 'validated' and l.variant_id is not null ${filter}
@@ -684,7 +716,7 @@ export function writeOperation(tx: Tx, input: OperationInput, userId: number | n
 }
 
 /** Posts the operation's movements and gives it its number. */
-export function validateOperation(tx: Tx, id: number, user: AuthUser | null, sentVersion?: string | null): string {
+export function validateOperation(tx: Tx, id: number, user: AuthUser | null, sentVersion?: string | null, issues?: Issue[]): string {
   const op = tx.select().from(stockOperations).where(eq(stockOperations.id, id)).get();
   if (!op) throw notFound("Opération introuvable.");
   if (op.status !== "draft") throw conflict("Cette opération est déjà validée.");
@@ -700,7 +732,7 @@ export function validateOperation(tx: Tx, id: number, user: AuthUser | null, sen
   const base = { date: op.date, sourceType: "operation" as const, sourceId: op.id, reference: number, userId: user?.id ?? null };
 
   if (op.type === "adjustment") {
-    postMovements(tx, lines.map((l) => ({ ...base, warehouseId: op.warehouseId, variantId: l.variantId, quantity: l.quantity, kind: "adjustment" as const, sourceLineId: l.id })), { check: { user } });
+    postMovements(tx, lines.map((l) => ({ ...base, warehouseId: op.warehouseId, variantId: l.variantId, quantity: l.quantity, kind: "adjustment" as const, sourceLineId: l.id })), { check: { user, issues } });
   } else if (op.type === "transfer") {
     postMovements(
       tx,
@@ -708,7 +740,7 @@ export function validateOperation(tx: Tx, id: number, user: AuthUser | null, sen
         { ...base, warehouseId: op.warehouseId, variantId: l.variantId, quantity: -l.quantity, kind: "transfer_out" as const, sourceLineId: l.id },
         { ...base, warehouseId: op.targetWarehouseId!, variantId: l.variantId, quantity: l.quantity, kind: "transfer_in" as const, sourceLineId: l.id },
       ]),
-      { check: { user } },
+      { check: { user, issues } },
     );
   } else {
     // count: record what the system expected when the article was counted, and post that difference.
