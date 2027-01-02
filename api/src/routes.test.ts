@@ -283,6 +283,7 @@ function routes(w: Awaited<ReturnType<typeof world>>): Record<string, Call[]> {
     on("PUT /stock/operations/:id", [right], { ids, body: w.operationBody(type) });
     on("DELETE /stock/operations/:id", [right], { ids });
     on("POST /stock/operations/:id/validate", ["stock.operations.validate"], { ids, body: {} });
+    if (type === "adjustment") on("GET /stock/operations/:id/check", ["stock.operations.validate"], { ids });
   }
   on("GET /stock/warehouses/options", ANYONE); // names only, for the pickers
   on("GET /stock/warehouses", [...LEVELS, ...WAREHOUSES]);
