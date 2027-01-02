@@ -88,7 +88,7 @@ export function StockPage() {
       subtitle={warehouseId ? warehouses.data?.find((w) => w.id === warehouseId)?.name : "Tous les dépôts"}
       list={list}
       rowKey={(r) => r.variantId}
-      onOpen={(r) => navigate(movements(r, warehouseId))}
+      onOpen={can("stock.movements.view") ? (r) => navigate(movements(r, warehouseId)) : undefined}
       menu={menu}
       selection={canOrder ? selection : undefined}
       clickSelects
@@ -148,7 +148,7 @@ export function StockPage() {
         ))
       }
       columns={[
-        { key: "sku", header: "Référence", width: "150px", cell: (r) => <span className="font-mono text-[12px] text-fg-muted">{r.sku}</span> },
+        { key: "sku", header: "Référence", width: "130px", cell: (r) => <span className="font-mono text-[12px] text-fg-muted">{r.sku}</span> },
         { key: "label", header: "Article", cell: (r) => <span className="font-medium">{r.label}</span> },
         {
           key: "abc", header: "Classe", width: "104px",
@@ -159,16 +159,16 @@ export function StockPage() {
             </span>
           ),
         },
-        { key: "onHand", header: "En stock", width: "120px", align: "right", cell: (r) => {
+        { key: "onHand", header: "En stock", width: "100px", align: "right", cell: (r) => {
           const qty = <Qty value={r.onHand} unit={r.unit} className={r.onHand < 0 ? "text-danger" : ""} />;
           if (!can("stock.movements.view")) return qty;
           return <Link to={movements(r, warehouseId)} tabIndex={-1} title="Voir ses mouvements" onClick={(e) => e.stopPropagation()} className="-mx-1.5 rounded px-1.5 py-1 underline decoration-border-strong decoration-dotted underline-offset-4 hover:bg-muted hover:decoration-solid">{qty}</Link>;
         } },
-        { key: "reserved", header: "Réservé", width: "100px", align: "right", cell: (r) => (r.reserved ? <Qty value={r.reserved} className="text-fg-muted" /> : <span className="text-fg-subtle">—</span>) },
-        { key: "available", header: "Disponible", width: "110px", align: "right", cell: (r) => <Qty value={r.available} className={r.available <= 0 ? "font-medium text-danger" : "font-medium"} /> },
-        { key: "cover", header: "Stock pour", width: "110px", align: "right", cell: (r) => <span className={cn("tnum", r.cover != null && r.cover <= SOON ? "font-medium text-danger" : "text-fg-muted")} title="Au rythme des ventes des 90 derniers jours">{r.cover == null ? "—" : r.cover > 365 ? "plus d'un an" : `${r.cover} ${r.cover > 1 ? "jours" : "jour"}`}</span> },
+        { key: "reserved", header: "Réservé", width: "85px", align: "right", cell: (r) => (r.reserved ? <Qty value={r.reserved} className="text-fg-muted" /> : <span className="text-fg-subtle">—</span>) },
+        { key: "available", header: "Disponible", width: "100px", align: "right", cell: (r) => <Qty value={r.available} className={r.available <= 0 ? "font-medium text-danger" : "font-medium"} /> },
+        { key: "cover", header: "Stock pour", width: "100px", align: "right", cell: (r) => <span className={cn("tnum", r.cover != null && r.cover <= SOON ? "font-medium text-danger" : "text-fg-muted")} title="Au rythme des ventes des 90 derniers jours">{r.cover == null ? "—" : r.cover > 365 ? "plus d'un an" : `${r.cover} ${r.cover > 1 ? "jours" : "jour"}`}</span> },
         {
-          key: "min", header: "Seuil", width: canMin ? "130px" : "110px", align: "right",
+          key: "min", header: "Seuil", width: canMin ? "115px" : "110px", align: "right",
           cell: (r) => (canMin ? <MinQtyCell row={r} warehouseId={warehouseId!} /> : (
             <span className="inline-flex items-center gap-2">
               {isLow(r) && <Badge tone="warn">bas</Badge>}
@@ -177,7 +177,7 @@ export function StockPage() {
           )),
         },
         ...(canCosts
-          ? [{ key: "value", header: "Valeur", width: "120px", align: "right" as const, cell: (r: LevelRow) => <span className="tnum text-fg-muted">{r.value != null ? formatAmount(r.value) : "—"}</span> }]
+          ? [{ key: "value", header: "Valeur", width: "105px", align: "right" as const, cell: (r: LevelRow) => <span className="tnum text-fg-muted">{r.value != null ? formatAmount(r.value) : "—"}</span> }]
           : []),
       ]}
     />

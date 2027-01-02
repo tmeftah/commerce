@@ -18,7 +18,7 @@ const variants: Record<Variant, string> = {
   secondary: "bg-panel text-fg border border-border hover:bg-hover shadow-soft",
   outline: "bg-transparent text-fg border border-border hover:bg-hover",
   ghost: "bg-transparent text-fg-muted hover:text-fg hover:bg-hover",
-  danger: "bg-panel text-danger border border-border hover:bg-danger hover:text-white hover:border-danger",
+  danger: "bg-panel text-danger border border-border hover:bg-danger hover:text-panel hover:border-danger",
 };
 const sizes: Record<Size, string> = {
   sm: "h-7 px-2.5 gap-1.5 text-[12px]",

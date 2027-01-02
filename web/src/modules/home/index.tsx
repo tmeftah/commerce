@@ -1,7 +1,9 @@
 import { LayoutDashboard, Radar } from "lucide-react";
 import { Navigate } from "react-router";
+import { page } from "@/lib/pages";
 import type { WebModule } from "../types";
-import { Dashboard } from "./dashboard";
+
+const Dashboard = page(() => import("./dashboard"), "Dashboard");
 
 /** Pseudo-module always present: the start page. It took in the radar, whose address and shortcut still lead there. */
 export const homeModule: WebModule = {

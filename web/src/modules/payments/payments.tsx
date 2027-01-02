@@ -80,7 +80,7 @@ export function PaymentsPage() {
         />
       }
       columns={[
-        { key: "number", header: "N°", width: "130px", cell: (r) => <span className="font-mono text-[12px] font-medium">{r.number}</span> },
+        { key: "number", header: "N°", width: "115px", cell: (r) => <span className="font-mono text-[12px] font-medium">{r.number}</span> },
         { key: "date", header: "Date", width: "100px", cell: (r) => <span className="tnum text-fg-muted">{formatDate(r.date)}</span> },
         {
           key: "party", header: kind === "customer" ? "Client" : "Fournisseur",
@@ -91,7 +91,7 @@ export function PaymentsPage() {
             </span>
           ),
         },
-        { key: "method", header: "Mode", width: "200px", cell: (r) => <span className="text-fg-muted"><MethodText method={r.method} number={r.instrumentNumber ?? r.reference} /></span> },
+        { key: "method", header: "Mode", width: "165px", cell: (r) => <span className="text-fg-muted"><MethodText method={r.method} number={r.instrumentNumber ?? r.reference} /></span> },
         {
           key: "state", header: "État", width: "150px",
           cell: (r) => r.status === "cancelled" ? <span className="text-[12px] text-fg-subtle">Annulé</span>
@@ -102,7 +102,7 @@ export function PaymentsPage() {
           key: "alloc", header: "Lettrage", width: "120px",
           cell: (r) => r.status === "cancelled" ? null : r.allocated >= r.amount + r.withholding ? <span className="text-[12px] text-fg-subtle">Lettré</span> : <Badge tone="warn">Acompte {formatAmount(r.amount + r.withholding - r.allocated)}</Badge>,
         },
-        { key: "amount", header: "Montant", width: "130px", align: "right", cell: (r) => <span className={r.status === "cancelled" ? "text-fg-subtle line-through" : "font-medium"}>{formatAmount(tab !== "refunds" && r.direction !== NORMAL_DIRECTION[kind] ? -r.amount : r.amount)}</span> },
+        { key: "amount", header: "Montant", width: "110px", align: "right", cell: (r) => <span className={r.status === "cancelled" ? "text-fg-subtle line-through" : "font-medium"}>{formatAmount(tab !== "refunds" && r.direction !== NORMAL_DIRECTION[kind] ? -r.amount : r.amount)}</span> },
         { key: "user", header: "Saisi par", width: "108px", cell: (r) => <CreatedBy name={r.createdByName} /> },
       ]}
     />

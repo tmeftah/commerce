@@ -117,17 +117,14 @@ export function ProductStockCard({ productId, productType }: SlotProps["products
       </div>
       {multi && (
         <div className="mt-3 flex flex-col border-t border-border pt-2 text-[12px]">
-          {variants.map((v) => (
-            <Link
-              key={v.variantId}
-              to={`/stock/movements?variantId=${v.variantId}`}
-              className="flex h-7 items-center justify-between gap-2 rounded px-1 text-fg-muted hover:bg-hover hover:text-fg"
-              title={warehouses.map((w) => `${w.name} : ${formatQty(v.byWarehouse[w.id]?.quantity ?? 0)}`).join("\n")}
-            >
-              <span className="truncate">{v.name ?? v.sku}</span>
-              <span className={cn("tnum", v.available <= 0 && "text-danger")}>{formatQty(v.available)}</span>
-            </Link>
-          ))}
+          {variants.map((v) => {
+            const title = warehouses.map((w) => `${w.name} : ${formatQty(v.byWarehouse[w.id]?.quantity ?? 0)}`).join("\n");
+            const line = <><span className="truncate">{v.name ?? v.sku}</span><span className={cn("tnum", v.available <= 0 && "text-danger")}>{formatQty(v.available)}</span></>;
+            const look = "flex h-7 items-center justify-between gap-2 rounded px-1 text-fg-muted";
+            return can("stock.movements.view")
+              ? <Link key={v.variantId} to={`/stock/movements?variantId=${v.variantId}`} title={title} className={cn(look, "hover:bg-hover hover:text-fg")}>{line}</Link>
+              : <div key={v.variantId} title={title} className={look}>{line}</div>;
+          })}
         </div>
       )}
     </Card>

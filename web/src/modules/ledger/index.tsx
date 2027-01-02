@@ -1,16 +1,20 @@
 import { Boxes, ChartColumn, House, ListTree, LockKeyhole, NotebookPen, Scale } from "lucide-react";
+import { page } from "@/lib/pages";
 import type { WebModule } from "../types";
-import { AccountPage, AccountsPage } from "./accounts";
 import { RIGHTS } from "./api";
-import { AssetsPage } from "./assets";
-import { BankPage } from "./bank";
-import { ClosingPage } from "./closing";
 import { DeclarationPayment } from "./declaration-payment";
-import { EntriesPage } from "./entries";
-import { LedgerHomePage } from "./home";
 import { PurchaseAssets } from "./purchase-assets";
 import { ledgerSections } from "./settings";
-import { PrintStatements, StatementsPage } from "./statements";
+
+const AccountPage = page(() => import("./accounts"), "AccountPage");
+const AccountsPage = page(() => import("./accounts"), "AccountsPage");
+const AssetsPage = page(() => import("./assets"), "AssetsPage");
+const BankPage = page(() => import("./bank"), "BankPage");
+const ClosingPage = page(() => import("./closing"), "ClosingPage");
+const EntriesPage = page(() => import("./entries"), "EntriesPage");
+const LedgerHomePage = page(() => import("./home"), "LedgerHomePage");
+const PrintStatements = page(() => import("./statements"), "PrintStatements");
+const StatementsPage = page(() => import("./statements"), "StatementsPage");
 
 const perm = RIGHTS.view;
 

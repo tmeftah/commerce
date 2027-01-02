@@ -1,7 +1,9 @@
 import { Printer } from "lucide-react";
+import { page } from "@/lib/pages";
 import type { WebModule } from "../types";
-import { TemplateEditor } from "./editor";
-import { TemplatesPage } from "./templates";
+
+const TemplateEditor = page(() => import("./editor"), "TemplateEditor");
+const TemplatesPage = page(() => import("./templates"), "TemplatesPage");
 
 const MANAGE = "printing.templates.manage";
 

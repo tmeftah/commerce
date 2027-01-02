@@ -277,7 +277,7 @@ function Editor() {
         subtitle={d ? `Créé par ${d.createdByName ?? "—"} le ${formatDateTime(d.createdAt)}${d.validatedAt ? ` · validé par ${d.validatedByName ?? "—"} le ${formatDateTime(d.validatedAt)}` : ""}` : HELP[type]}
         actions={
           <>
-            {d?.status === "validated" && d.number && (
+            {d?.status === "validated" && d.number && can("stock.movements.view") && (
               <Link to={`/stock/movements?q=${encodeURIComponent(d.number)}`} className="text-[12.5px] text-fg-muted hover:text-fg hover:underline">Voir les mouvements</Link>
             )}
             {editable && id && (

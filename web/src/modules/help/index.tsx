@@ -1,9 +1,16 @@
 import { BookOpen, Megaphone, StickyNote } from "lucide-react";
 import { Navigate } from "react-router";
+import { page } from "@/lib/pages";
 import type { WebModule } from "../types";
-import { MemoryPage } from "./memory";
-import { NewsPage } from "./news";
-import { ArticlePage, AssistantPage, CasePage, ChapterPage, CoverPage, MessagePage } from "./pages";
+
+const MemoryPage = page(() => import("./memory"), "MemoryPage");
+const NewsPage = page(() => import("./news"), "NewsPage");
+const ArticlePage = page(() => import("./pages"), "ArticlePage");
+const AssistantPage = page(() => import("./pages"), "AssistantPage");
+const CasePage = page(() => import("./pages"), "CasePage");
+const ChapterPage = page(() => import("./pages"), "ChapterPage");
+const CoverPage = page(() => import("./pages"), "CoverPage");
+const MessagePage = page(() => import("./pages"), "MessagePage");
 
 /** Pseudo-module always present: the handbook. Its content is in content/ and cases/, checked by api/src/handbook.test.ts. */
 export const helpModule: WebModule = {

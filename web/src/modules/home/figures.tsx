@@ -212,7 +212,7 @@ export function Figures({ figures, range, onOpen, editing }: { figures: RadarFig
         ) : i === 0 && f.abc ? (
           <div key={f.id} className={frame(i)}><AbcLarge figure={f} onOpen={() => onOpen(f)} /></div>
         ) : (
-          <button key={f.id} type="button" onClick={() => onOpen(f)} aria-label={`${f.label} : voir le détail`} className={cn(frame(i), "transition-colors hover:border-border-strong")}>
+          <button key={f.id} type="button" onClick={() => onOpen(f)} title="Voir le détail" className={cn(frame(i), "transition-colors hover:border-border-strong")}>
             <Tile figure={f} range={range} large={i === 0} />
           </button>
         ))}

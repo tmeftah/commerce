@@ -9,7 +9,7 @@ export COMMIT := $(shell git describe --tags --always --dirty 2>/dev/null)
 .DEFAULT_GOAL := help
 .PHONY: help dev dev-up dev-down dev-logs dev-shell dev-backup dev-reset db-generate seed-demo audit \
         env prod prod-down prod-logs prod-restart prod-shell backup backups restore reset-password \
-        install test typecheck build clean
+        install test screens typecheck build clean
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage: make \033[1m<target>\033[0m\n"} /^[a-zA-Z_-]+:.*?##/ { printf "  \033[1m%-16s\033[0m %s\n", $$1, $$2 } /^##@/ { printf "\n\033[2m%s\033[0m\n", substr($$0, 5) }' $(MAKEFILE_LIST)
@@ -93,6 +93,9 @@ test: ## Run unit tests
 
 audit: ## Replay the daily-use audit and rewrite docs/audit/RESULTATS.md
 	cd api && npx vitest run --config audit.config.ts
+
+screens: ## Open every screen of a running instance in Chrome (URL=http://localhost:8080 APP_PASSWORD=…, reads only)
+	node web/scripts/screens.mjs $(or $(URL),http://localhost:8080)
 
 typecheck: ## Type-check every package
 	npm run typecheck

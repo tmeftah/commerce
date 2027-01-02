@@ -297,6 +297,8 @@ export const CORE: Article[] = [
       { t: "p", x: "{{Thème clair / sombre}} ne change que votre écran. Les couleurs et le logo, eux, sont [les mêmes pour toute l'équipe](apparence)." },
       { t: "faq", items: [
         { q: "« Session expirée » pendant une saisie", a: "Tapez votre mot de passe dans la fenêtre : votre saisie est toujours là." },
+        { q: "« Chargement impossible »", a: "Le serveur ne répond pas. Vérifiez qu'il est allumé et que votre poste est sur le même réseau, puis {{Réessayer}}. Internet n'est pas nécessaire si le serveur est dans vos locaux." },
+        { q: "« Écran à recharger » ou « Cet écran n'a pas pu s'afficher »", a: "Cliquez sur {{Recharger la page}}. La première fois, l'application vient souvent d'être mise à jour. Ce qui était enregistré l'est toujours ; si cela recommence, prévenez votre support." },
         { q: "« Trop de tentatives »", a: "Après plusieurs mots de passe faux, attendez 10 minutes. Mot de passe oublié ? Un administrateur peut vous en donner un nouveau." },
       ] },
     ],

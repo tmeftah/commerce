@@ -135,6 +135,20 @@ describe("pages", () => {
     expect(cuts(paginate(blocks(12, () => ({ keep: true })), h(100)))).toEqual([[0, 10], [10, 12]]);
     expect(cuts(paginate(blocks(3), h(100, { block: () => 150 })))).toEqual([[0, 1], [1, 2], [2, 3]]);
   });
+  it("never leaves the totals alone on the last page", () => {
+    const list = blocks(12, (i) => (i < 10 ? { table: 1 } : {}));
+    const p = paginate(list, h(100));
+    expect(cuts(p)).toEqual([[0, 9], [9, 12]]);
+    expect(p[1].resumes).toBe(1); // the titles of the columns with them
+  });
+  it("numbers the pages of every document that comes with the application, when there are several", () => {
+    for (const kind of PRINT_KIND_IDS) for (const preset of presetsOf(kind)) {
+      const sheet = new Sheet(kind, presetTemplate(kind, preset), samplePrintData(kind));
+      const number = (page: number, last: boolean, pages: number) => layoutOf(sheet).bottom(page, last).flatMap(({ r }) => sheet.template.rows[r].cells.map((_, c) => sheet.at({ page, pages, before: 0, upTo: 1 }).text(r, c, null).text)).filter((x) => x.startsWith("Page "));
+      if (!sheet.template.rows.some((r) => r.cells.some((c) => c?.t?.includes("Page.Pagination")))) continue;
+      expect([kind, preset, number(1, false, 2), number(2, true, 2), number(1, true, 1)]).toEqual([kind, preset, ["Page 1 / 2"], ["Page 2 / 2"], []]);
+    }
+  });
   it("prints a roll in one piece, and an empty document on one page", () => {
     expect(cuts(paginate(blocks(500), h(null)))).toEqual([[0, 500]]);
     expect(cuts(paginate([], h(100)))).toEqual([[0, 0]]);
@@ -243,6 +257,15 @@ describe("the templates that come with the application", () => {
   });
   it("have no numbered field, which would say nothing to a user", () => {
     expect(PRINT_KIND_IDS.flatMap((k) => fieldsOf(k).filter((f) => /\d/.test(f.key)).map((f) => f.key))).toEqual([]);
+  });
+  it("leave room for an amount of millions to pay", () => {
+    for (const kind of PRINT_KIND_IDS) for (const preset of presetsOf(kind)) {
+      const t = presetTemplate(kind, preset);
+      if (t.page.size !== "A4") continue;
+      for (const row of t.rows) row.cells.forEach((cell, c) => {
+        if (cell?.t === "{Totaux.TTC}" && cell.s?.fmt === "dinars") expect([kind, preset, t.cols.slice(c, c + (cell.cs ?? 1)).reduce((a, b) => a + b, 0) >= 36]).toEqual([kind, preset, true]);
+      });
+    }
   });
   it("print every total that is not zero, and all the rates of TVA", () => {
     const data = samplePrintData("sales.invoice");

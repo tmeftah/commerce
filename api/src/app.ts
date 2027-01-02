@@ -93,10 +93,14 @@ export function createApp() {
   // Production: serve the built web app (SPA fallback to index.html).
   if (config.webDir && fs.existsSync(config.webDir)) {
     const root = path.relative(process.cwd(), config.webDir);
-    app.use("/assets/*", serveStatic({ root, onFound: (_p, c) => c.header("Cache-Control", "public, max-age=31536000, immutable") }));
-    app.use("*", serveStatic({ root }));
+    app.use("/assets/*", serveStatic({ root, precompressed: true, onFound: (_p, c) => c.header("Cache-Control", "public, max-age=31536000, immutable") }));
+    // a file of the version before, asked by a tab left open: never the page in its place
+    app.get("/assets/*", (c) => c.text("Fichier introuvable", 404));
+    // the page names the files of this version: asked again each time, or an upgrade leaves a blank screen
+    const fresh = "no-cache";
+    app.use("*", serveStatic({ root, onFound: (_p, c) => c.header("Cache-Control", fresh) }));
     const index = fs.readFileSync(path.join(config.webDir, "index.html"), "utf8");
-    app.get("*", (c) => c.html(index));
+    app.get("*", (c) => c.html(index, 200, { "Cache-Control": fresh }));
   }
 
   app.onError((thrown, c) => {
