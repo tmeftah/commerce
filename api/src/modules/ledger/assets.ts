@@ -17,21 +17,37 @@ export function depreciationAccount(account: string, tx: Tx = db): string {
   for (let c = `28${account.slice(1)}`; c.length > 2; c = c.slice(0, -1)) if (accountExists(c, tx)) return c;
   return "28";
 }
-export function planOf(a: AssetRow, tx: Tx = db): AssetPlan {
+/** Closed years in which nothing was written off: what they missed goes to the next year that books it. */
+function missedYears(tx: Tx): Set<string> {
+  const booked = new Set(raw().all<{ y: string }>("select distinct substr(e.date, 1, 4) as y from ledger_entries e join ledger_lines l on l.entry_id = e.id where e.journal <> 'AN' and coalesce(e.source_key, '') not like 'disposal:%' and l.account like '28%' and l.credit > 0").map((r) => r.y));
+  return new Set(closedYears(tx).map((c) => c.year).filter((y) => !booked.has(y)));
+}
+export function planOf(a: AssetRow, tx: Tx = db, missed = missedYears(tx)): AssetPlan {
   const { years } = depreciationPlan({ cost: a.cost, rateBp: a.rateBp, startDate: a.startDate, disposedOn: a.disposedOn, opening: a.openingDepreciation, keptFrom: ledgerSettings(tx).startedOn ?? a.startDate });
-  const from = a.bookedFrom;
-  const missed = from ? years.filter((y) => y.year < from).reduce((n, y) => n + y.amount, 0) : 0;
-  if (!from || !missed) return { years };
-  const rest = years.filter((y) => y.year > from);
-  return { years: [{ year: from, amount: missed + (years.find((y) => y.year === from)?.amount ?? 0) }, ...rest] };
+  // entered after its first years were closed, or closed without booking them. The year of the sale was booked with it
+  const skipped = (y: string) => (a.bookedFrom != null && y < a.bookedFrom) || (missed.has(y) && y !== a.disposedOn?.slice(0, 4));
+  if (!years.some((y) => skipped(y.year))) return { years };
+  const out: AssetPlan["years"] = [];
+  let late = 0;
+  for (const y of years) {
+    if (skipped(y.year)) late += y.amount;
+    else { out.push({ year: y.year, amount: y.amount + late }); late = 0; }
+  }
+  if (late) {
+    let y = Number(years.at(-1)!.year) + 1;
+    while (skipped(String(y))) y++;
+    out.push({ year: String(y), amount: late });
+  }
+  return { years: out };
 }
 
 export function listAssets(year: string, tx: Tx = db) {
   const invoices = new Map(raw().all<{ id: number; doc: number; number: string }>(
     `select a.id, d.id as doc, coalesce(d.supplier_reference, d.number) as number from ledger_assets a left join purchase_document_lines l on l.id = a.purchase_line_id
      join purchase_documents d on d.id = coalesce(l.document_id, case when a.origin like 'purchases:%' then cast(substr(a.origin, 11) as integer) end)`).map((r) => [r.id, { id: r.doc, number: r.number }]));
+  const missed = missedYears(tx);
   return tx.select().from(ledgerAssets).orderBy(ledgerAssets.startDate, ledgerAssets.id).all().map((a) => {
-    const plan = planOf(a, tx);
+    const plan = planOf(a, tx, missed);
     const row = plan.years.find((y) => y.year === year);
     const before = a.openingDepreciation + plan.years.filter((y) => y.year < year).reduce((n, y) => n + y.amount, 0);
     const amount = row?.amount ?? 0;
@@ -67,6 +83,7 @@ export function saveAsset(input: AssetInput, id: number | null, tx: Tx = db): { 
   const a = assetRow(id, tx);
   // the name and the notes may always change
   const changed = a.cost !== input.cost || a.rateBp !== input.rateBp || a.startDate !== input.startDate || a.account !== input.account || a.openingDepreciation !== input.openingDepreciation;
+  if (changed && a.disposedOn) throw conflict("Ce bien a été cédé : annulez d'abord sa cession pour changer ses chiffres.");
   if (changed) assertNotBooked(a);
   tx.update(ledgerAssets).set(changed ? { ...input, bookedFrom: more.bookedFrom } : input).where(eq(ledgerAssets.id, id)).run();
   return { id, moved: a.account !== input.account ? a.purchaseLineId : null };
@@ -76,6 +93,18 @@ export function deleteAsset(id: number, tx: Tx = db) {
   assertNotBooked(a);
   if (a.disposedOn) throw conflict("Ce bien a été cédé : il reste dans la liste.");
   tx.delete(ledgerAssets).where(eq(ledgerAssets.id, id)).run();
+  return a;
+}
+
+/** Sold by mistake, on the wrong day or for another price: the asset comes back, and the entry of the sale goes. */
+export function undoDisposal(id: number, tx: Tx = db) {
+  const a = assetRow(id, tx);
+  if (!a.disposedOn) throw conflict("Ce bien n'est pas cédé.");
+  const e = raw().get<{ id: number; number: string | null; line: number | null }>("select id, number, bank_line_id as line from ledger_entries where source_key = ?", `disposal:${id}`);
+  if (e?.number) throw conflict(`L'écriture ${e.number} de la cession est validée : rouvrez d'abord son mois dans « Clôture ».`);
+  if (e?.line) throw conflict("L'argent de cette vente est rapproché du relevé de banque : détachez-le d'abord dans « Banque ».");
+  if (e) tx.delete(ledgerEntries).where(eq(ledgerEntries.id, e.id)).run();
+  tx.update(ledgerAssets).set({ disposedOn: null, salePrice: null }).where(eq(ledgerAssets.id, id)).run();
   return a;
 }
 

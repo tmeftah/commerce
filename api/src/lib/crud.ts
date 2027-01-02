@@ -1,4 +1,4 @@
-import { and, asc, count, eq, like, or, type SQL } from "drizzle-orm";
+import { and, asc, count, eq, type SQL } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { Hono } from "hono";
 import type { z } from "zod";
@@ -8,6 +8,7 @@ import { db, type Tx } from "../db/client";
 import type { AppEnv } from "../modules/types";
 import { fromSqliteError, notFound } from "./errors";
 import { body, idParam, pageQuery, paged } from "./http";
+import { hasWords } from "./search";
 
 interface CrudOptions<T extends SQLiteTable & { id: SQLiteColumn }, S extends z.ZodType> {
   table: T;
@@ -24,6 +25,8 @@ interface CrudOptions<T extends SQLiteTable & { id: SQLiteColumn }, S extends z.
   afterWrite?: (tx: Tx, id: number, input: z.infer<S>) => void;
   /** Builds the full object returned by GET /:id, POST and PUT. */
   load?: (id: number) => unknown;
+  /** The list gives these full objects too: what is edited from it is then complete. */
+  withAll?: boolean;
   /** Extra filter from query string. */
   filter?: (q: Record<string, string | undefined>) => SQL | undefined;
   /** Default: hard delete. */
@@ -50,7 +53,7 @@ export function crud<T extends SQLiteTable & { id: SQLiteColumn }, S extends z.Z
   return new Hono<AppEnv>()
     .get("/", requirePerm(...view, o.managePerm), (c) => {
       const p = pageQuery(c, 200);
-      const search = p.q && o.searchColumns?.length ? or(...o.searchColumns.map((col) => like(col, `%${p.q}%`))) : undefined;
+      const search = p.q && o.searchColumns?.length ? hasWords(o.searchColumns, p.q) : undefined;
       const extra = o.filter?.(c.req.query());
       const cond = and(search, extra);
       const items = db
@@ -60,7 +63,8 @@ export function crud<T extends SQLiteTable & { id: SQLiteColumn }, S extends z.Z
         .orderBy(...(o.orderBy ?? [o.table.id]).map((col) => asc(col)))
         .limit(p.pageSize)
         .offset(p.offset)
-        .all();
+        .all()
+        .map((r) => (o.withAll ? load((r as { id: number }).id) : r));
       const total = db.select({ n: count() }).from(o.table as SQLiteTable).where(cond).get()!.n;
       return c.json(paged(items, total, p));
     })
@@ -97,11 +101,9 @@ export function crud<T extends SQLiteTable & { id: SQLiteColumn }, S extends z.Z
     .delete("/:id", requirePerm(o.managePerm), (c) => {
       const id = idParam(c);
       o.beforeDelete?.(id);
-      write(() => {
-        const r = db.delete(o.table).where(eq(o.table.id, id)).run();
-        if (!r.changes) throw notFound();
-      });
-      audit(c.get("user"), "delete", o.entity, id);
+      const gone = write(() => db.delete(o.table).where(eq(o.table.id, id)).returning().get());
+      if (!gone) throw notFound();
+      audit(c.get("user"), "delete", o.entity, id, o.label?.(gone));
       return c.json({ ok: true });
     });
 }

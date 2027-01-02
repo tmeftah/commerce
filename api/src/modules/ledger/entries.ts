@@ -70,6 +70,7 @@ function ownEntry(id: number, tx: Tx) {
   const e = entryRow(id, tx);
   if (e.number) throw conflict(`L'écriture ${e.number} est validée : enregistrez une écriture inverse au lieu de la changer.`);
   if (e.sourceKey?.startsWith("mirror:")) throw conflict("Cette écriture reprend celle du 31 décembre : changez ou supprimez celle-là, elle suivra.");
+  if (e.sourceKey?.startsWith("disposal:")) throw conflict("Cette écriture est celle d'une cession : annulez-la sur la fiche du bien, dans « Immobilisations ».");
   if (e.sourceKey) throw conflict("Cette écriture suit son document : corrigez le document, elle changera avec lui.");
   return e;
 }
@@ -94,9 +95,12 @@ export function reverseEntry(id: number, date: string, user: AuthUser | null, tx
   const e = entryRow(id, tx);
   if (e.sourceKey?.includes("#")) throw conflict("Cette écriture fait partie d'une correction déjà faite : elle est annulée par sa voisine.");
   if (e.sourceKey && e.hash) throw conflict("Cette écriture suit son document : annulez ou corrigez le document, l'écriture inverse se fera toute seule.");
+  if (mirrored(id)) throw conflict("Cette écriture est déjà reprise le 1er janvier par son écriture contraire : une deuxième la compterait deux fois.");
+  if (e.sourceKey?.startsWith("disposal:")) throw conflict("Cette écriture est celle d'une cession : annulez-la sur la fiche du bien, dans « Immobilisations ».");
   if (date < e.date) throw validationError({ date: `L'écriture inverse ne peut pas être avant celle du ${frDate(e.date)}.` });
   const lines = tx.select().from(ledgerLines).where(eq(ledgerLines.entryId, id)).orderBy(ledgerLines.position).all().map((l) => ({ ...l, debit: l.credit, credit: l.debit }));
-  return createEntry({ journal: e.journal, date, label: `Annulation : ${e.label}`, piece: e.piece, lines }, user, tx);
+  // the journal of the opening balances counts as what was there on the first day, whatever the date
+  return createEntry({ journal: e.journal === "AN" ? "OD" : e.journal, date, label: `Annulation : ${e.label}`, piece: e.piece, lines }, user, tx);
 }
 
 /** An operation described in plain words (rent, salary, loan…), turned into its entry. */

@@ -3,6 +3,7 @@ import { tejMatricule } from "@app/shared";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth";
 import { api } from "@/lib/api";
+import { useSave } from "@/lib/form";
 import { formatDate } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { DateInput } from "@/components/ui/date-input";
@@ -71,11 +72,14 @@ function ClosingDate() {
   );
 }
 
-const Backup = () => (
-  <SettingRow id="backup" group hint="Une copie de toutes vos données, à ranger hors du magasin. Elle contient vos clients, vos prix et vos comptes : ne l'envoyez pas par une messagerie publique.">
-    <Button icon={<Download size={14} />} onClick={() => (window.location.href = "/api/core/backup")}>Télécharger une sauvegarde</Button>
-  </SettingRow>
-);
+function Backup() {
+  const file = useSave(() => api.download("/core/backup"), { once: true, success: "Sauvegarde téléchargée" });
+  return (
+    <SettingRow id="backup" group hint="Une copie de toutes vos données, à ranger hors du magasin. Elle contient vos clients, vos prix et vos comptes : ne l'envoyez pas par une messagerie publique.">
+      <Button icon={<Download size={14} />} loading={file.isPending} onClick={() => file.mutate(undefined)}>Télécharger une sauvegarde</Button>
+    </SettingRow>
+  );
+}
 
 export const coreSections: SettingsSection[] = [
   ...appearanceSections,

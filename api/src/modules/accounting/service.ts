@@ -176,9 +176,11 @@ const MAX_ITEMS = 8;
 function uninvoicedTax(from: string, to: string, until: string | undefined, tx: Tx) {
   const quota = new ChainQuota(tx, "sales", "invoice", { validatedOnly: true, until });
   const out = new Map<number, { id: number; number: string; name: string; tax: number }>();
-  for (const l of raw().all<{ line: number; quantity: number; vat: number; id: number; number: string; name: string }>(
+  const lines = raw().all<{ line: number; quantity: number; vat: number; id: number; number: string; name: string }>(
     `select l.id as line, l.quantity, l.tax as vat, d.id, d.number, c.name from sales_documents d join customers c on c.id = d.customer_id join sales_document_lines l on l.document_id = d.id
-     where d.type = 'delivery' and d.status = 'validated' and d.date between ? and ? and l.quantity > 0 order by d.date, d.id, l.position`, from, to)) {
+     where d.type = 'delivery' and d.status = 'validated' and d.date between ? and ? and l.quantity > 0 order by d.date, d.id, l.position`, from, to);
+  quota.preload(lines.map((l) => l.line));
+  for (const l of lines) {
     const left = quota.takeUpTo(l.line, l.quantity);
     if (!left) continue;
     const doc = out.get(l.id) ?? { id: l.id, number: l.number, name: l.name, tax: 0 };

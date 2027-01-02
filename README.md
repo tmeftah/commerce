@@ -35,7 +35,7 @@ banks are invented.
 
 | Account (password `demo1234`) | Role |
 |---|---|
-| `gerant` | Everything except users and roles |
+| `gerant` | Everything except users, roles, downloading a backup and the rights kept for the administrator |
 | `commercial` | Quotes, orders, deliveries, customers; no purchase prices |
 | `magasin` | Receipts, stock, inventories |
 | `compta` | Payments, cheques, balances, statements, tax declarations |
@@ -44,8 +44,7 @@ What to look at (search the customer code with `Ctrl K`):
 
 | Where | What it shows |
 |---|---|
-| Tableau de bord | Twelve months of revenue, best sellers, drafts |
-| Dashboard | Key figures, what needs action, what to watch, money expected over six weeks |
+| Tableau de bord | Key figures, what needs action, what to watch, money expected over six weeks |
 | Factures → draft of C0006 | Sale at a loss and free article: press *Valider* as `gerant` to see the warnings |
 | Bons de livraison → draft of C0004 | More than the stock: refused to `commercial`, `gerant` can confirm |
 | C0011 Chantiers du Littoral | Overdue invoices of several ages, a bounced cheque, credit limit exceeded, *relevé de compte* |
@@ -59,7 +58,7 @@ What to look at (search the customer code with `Ctrl K`):
 | Achats | Order partly received (`OFFRE-118`), supplier credit note, 1 % withholding on payments |
 | Produits | Colours and sizes, barcodes, quantity prices, a promotion (`VISS-18V`), an archived article |
 | Déclarations | Every month filed but the last one: open it, enter the payroll, read the checks, *Marquer déposée* |
-| Société | A closed period: documents of the months declared can't be cancelled |
+| Paramètres → Clôture et sauvegarde | A closed period: documents of the months declared can't be cancelled |
 | Journal d'activité | Who did what, on each day |
 | C0013 Ancien Client | Bought during the first year, then stopped: archived, with its history |
 
@@ -89,6 +88,7 @@ One container serves the API and the built web app. A second container runs a ba
 `BACKUP_KEEP` files. Data lives on
 the host in `./data` (the SQLite DB) and `./backups`. Migrations run automatically on start.
 
+- `BACKUP_INTERVAL_HOURS` is a number from 1 to 720. Any other value counts as 24.
 - `BACKUP_KEEP` must be a whole number of at least 1. Any other value counts as 30.
 - Each backup is checked before it gets its name. If it fails, or if the database is damaged, no old backup is deleted.
 - The second copy catches up by itself: each run copies every backup that is missing there.
@@ -96,11 +96,17 @@ the host in `./data` (the SQLite DB) and `./backups`. Migrations run automatical
   a copy on the same disk, to those who may download backups. It reads this in `backups/etat.json`.
 - Migrations run with foreign keys off, so rebuilding a table can't delete the rows that point to it. If a
   migration leaves broken links, all of it is undone and the app stops at startup, saying which.
+- On `make prod`, `make prod-restart` or a reboot, the requests under way get their answer before the app stops (8 s at most).
+- **What runs:** `curl -s http://localhost:8080/api/health` answers the version (first release of the change log) and the commit
+  the image was built from, as does the first line of `make prod-logs`. It answers an error when the database can't be read.
+- The logs of each container are kept up to 50 MB. An unexpected error is written there with the request that caused it.
+- When the disk has less than 1 GB left, the dashboard says so to those who may download backups.
 - **Before a migration, the database is backed up** to `backups/avant-mise-a-jour-*.db` (the newest 5 are kept, apart
   from the periodic ones). If that backup fails, a full disk for example, nothing is migrated and the app doesn't start.
 - **Going back after a bad update:** check out the previous version, `make prod`, then
   `make restore FILE=avant-mise-a-jour-….db`. In that order: the newer version would migrate the restored database
-  again. What was entered since the update is lost.
+  again. What was entered since the update is lost. From 0.9 on, the previous version refuses to open a database of a
+  newer one, so `make prod` ends with « unhealthy »: this is expected, the restore that follows starts the app.
 
 | `.env` | Default | |
 |---|---|---|
@@ -126,7 +132,7 @@ the host in `./data` (the SQLite DB) and `./backups`. Migrations run automatical
 | `dev-backup`, `dev-reset` | Back up / delete the dev DB |
 | `prod`, `prod-down`, `prod-logs`, `prod-restart`, `prod-shell` | Production stack |
 | `backup`, `backups` | Back up production now / list backups |
-| `restore FILE=…` | Restore a backup. A damaged file, or one that isn't from this app, is refused and nothing changes. The current DB, latest entries included, is kept as `data/commerce.db.before-restore-*` |
+| `restore FILE=…` | Restore a backup. A damaged file, one that isn't from this app or one from a newer version is refused and nothing changes. The current DB, latest entries included, is kept as `data/commerce.db.before-restore-*` |
 | `reset-password LOGIN=… PASS=…` | Reset a user's password |
 | `screens URL=…` | Open every screen of a running instance (see *Tests*) |
 | `install`, `test`, `typecheck`, `build`, `clean` | Local tooling |
@@ -297,7 +303,8 @@ The engine has no DOM and is tested in `shared/src/print/print.test.ts`.
     that existed before migration `0005` keep it off, so their prices did not change.
 - **Promotions.** A price with an **end date** that is lower than the usual one is a promotion, also
   through a list based on another. A price with only a start date is a new tariff. `resolvePrice`
-  gives the usual price as `regularHt`.
+  gives the usual price as `regularHt`. Of several promotions on the same day, the lowest wins; one that is
+  not below the usual price (a quantity break, a newer tariff) is ignored.
   - On every sales document, the line shows a **Promo** badge (the usual price is in its tooltip)
     and the print adds « Promotion : au lieu de … HT ». The article search shows the badge too.
   - The product list shows it for promotions running today in the price list on screen, and the
@@ -321,6 +328,11 @@ The engine has no DOM and is tested in `shared/src/print/print.test.ts`.
   These on-screen warnings are hidden from users without `products.costs.view`. Validation applies
   the loss control to everyone (see *Sales documents*).
 - Products and variants used by a document or a stock movement can't be deleted, only archived.
+- **Saving the sheet.** It sends back the `updatedAt` it was opened with: if the product, its prices or its suppliers
+  changed since (a colleague, a receipt), the API answers 409 `stale` and the sheet reloads. Variants are matched by
+  id, then by reference. The log keeps the old and the new selling prices.
+- **Search.** `hasWords` (`api/src/lib/search.ts`) for the small lists, `searchWords` for products: every word, in any
+  order, without accents or case; `%` and `_` are plain characters; "4x40" finds "4 × 40" and "600w" finds "600 W".
 - A price list can't be deleted while it is the default, holds prices, or is used by a customer or another list;
   nor can a unit, brand or category that has products.
 
@@ -329,7 +341,7 @@ The engine has no DOM and is tested in `shared/src/print/print.test.ts`.
 `Produits → Importer` (or `Ctrl K` → « Importer des produits ») opens a four-step wizard:
 
 1. **Fichier**: drop a `.csv` file (separator `;` `,` tab or `|`, UTF-8 or Windows-1252) or an
-   `.xlsx` file, and choose the sheet and header row. Old `.xls` files are refused: save them as
+   `.xlsx` file, and choose the sheet and header row (proposed: the first row that looks like titles). Old `.xls` files are refused: save them as
    `.xlsx` first. A CSV template can be downloaded.
 2. **Correspondance**: map each column to a field. Columns are matched from their French header
    names (Référence, Désignation, Prix d'achat HT, TVA…) and price-list names. The mapping is
@@ -356,6 +368,9 @@ Rules:
   Their attribute columns (Taille, Couleur…) give the variant values.
   A row whose reference is the model's updates the product itself and its common prices, and creates no variant.
   Variants with their own price keep it, and the preview says so. A barcode, weight or attribute on such a row is an error.
+  The row of an existing variant changes that variant only: a different name, TVA or category is left out with a message.
+- A reference or barcode that Excel turned into `6,19E+12` is an error, and so is a supplier discount below 1 without `%`
+  (is `0,1` 10 % or 0,1 %?). Categories, brands… created for a row that fails are removed.
 - Categories accept paths (`Outillage > Clés`). Missing categories, brands, suppliers and
   attribute values are created only when « Créer les éléments manquants » is ticked and the user
   has the matching rights.

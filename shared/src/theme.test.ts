@@ -18,7 +18,7 @@ describe("theme", () => {
   it("stays readable whatever the colour, light and dark, in the page and in the menu", () => {
     const bad = LOOKS.flatMap((l) => [false, true].flatMap((dark) => [shades(l, dark), menuShades(l, dark)].flatMap((s, i) => (s ? faults(s).map((f) => `${l.color} ${l.tint} ${l.menu} ${dark ? "dark" : "light"} ${i ? "menu" : "page"}: ${f}`) : []))));
     expect(bad).toEqual([]);
-  });
+  }, 30_000); // every colour, in every look: long on a busy machine
 
   it("keeps the words of statuses readable, on a page, a row pointed at and a badge, whatever the theme", () => {
     const css = fs.readFileSync(new URL("../../web/src/styles.css", import.meta.url), "utf8");

@@ -1,11 +1,12 @@
-import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
-import { BP, effectiveTaxBp, normalizeSearch, roundHalfUp, htFromTtc, ttcFromHt, type UnitCost } from "@app/shared";
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { BP, effectiveTaxBp, formatAmount, formatQty, normalizeSearch, roundHalfUp, htFromTtc, ttcFromHt, type UnitCost } from "@app/shared";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import type Database from "better-sqlite3";
 import { db, sqlite, type Tx } from "../../db/client";
 import { raw } from "../../db/raw";
 import { closest } from "../../lib/ask";
-import { conflict, validationError } from "../../lib/errors";
+import { AppError, conflict, validationError } from "../../lib/errors";
+import { escapeLike } from "../../lib/search";
 import {
   attributeValues, attributes, barcodes, brands, categories, priceLists, productAttributes, productPrices,
   productSuppliers, products, suppliers, taxRates, variantAttributeValues, variants,
@@ -14,7 +15,7 @@ import type { ProductInput } from "./validation";
 import { runHook } from "../hooks";
 
 export { localToday as today } from "../../lib/http";
-import { localToday as today } from "../../lib/http";
+import { frDate, localToday as today } from "../../lib/http";
 
 /* ───────────────────────────── pricing ───────────────────────────── */
 
@@ -47,12 +48,12 @@ function productTax(tx: Tx, productId: number): { taxBp: number; effectiveBp: nu
   return { taxBp, effectiveBp: effectiveTaxBp(taxBp, !!r?.fodec) };
 }
 
-/** Net purchase cost from the best supplier line (variant-specific first, preferred first, then cheapest). */
+/** Net purchase cost from the best supplier line (variant-specific first, preferred first, then cheapest). A price of 0 is one not known yet. */
 export function bestCost(variantId: number, productId: number, tx: Tx = db): number | null {
   const r = tx
     .select({ price: productSuppliers.purchasePrice, disc: productSuppliers.discountBp })
     .from(productSuppliers)
-    .where(and(eq(productSuppliers.productId, productId), or(eq(productSuppliers.variantId, variantId), isNull(productSuppliers.variantId))))
+    .where(and(eq(productSuppliers.productId, productId), or(eq(productSuppliers.variantId, variantId), isNull(productSuppliers.variantId)), gt(productSuppliers.purchasePrice, 0)))
     .orderBy(sql`${productSuppliers.variantId} is null`, desc(productSuppliers.isPreferred), asc(productSuppliers.purchasePrice))
     .limit(1)
     .get();
@@ -83,7 +84,7 @@ export function unitCosts(variantIds: number[], tx: Tx = db): Map<number, UnitCo
 
 /**
  * Resolves the unit price of a variant in a price list for a quantity at a date.
- * Explicit prices win (variant-specific over product-wide, highest qty break that applies, promotion over usual price);
+ * Explicit prices win (variant-specific over product-wide, highest qty break that applies, a lower promotion over the usual price);
  * otherwise falls back to the list's basis (another list or the purchase cost) with its adjustment.
  *
  * A promotion is a price with an end date that is lower than the usual one, directly or through the
@@ -152,7 +153,7 @@ function findPrice(
 ): (ResolvedPrice & { until?: string | null }) | null {
   const v = tx.select({ productId: variants.productId }).from(variants).where(eq(variants.id, variantId)).get();
   const list = tx.select().from(priceLists).where(eq(priceLists.id, priceListId)).get();
-  if (!v || !list || depth > 5) return null;
+  if (!v || !list || depth > 20) return null; // lists can't turn in circles (see the routes): only a guard
   const { taxBp, effectiveBp } = productTax(tx, v.productId);
   const make = (amount: number, includesTax: boolean, source: ResolvedPrice["source"]): ResolvedPrice => {
     const ht = includesTax ? htFromTtc(amount, effectiveBp) : amount;
@@ -160,8 +161,8 @@ function findPrice(
     return { priceListId, ht, ttc, taxBp, source, ...(includesTax && effectiveBp ? { exactTtc: amount } : {}) };
   };
 
-  const explicit = tx
-    .select({ price: productPrices.price, validTo: productPrices.validTo })
+  const applicable = tx
+    .select({ price: productPrices.price, validTo: productPrices.validTo, variantId: productPrices.variantId })
     .from(productPrices)
     .where(
       and(
@@ -178,8 +179,11 @@ function findPrice(
       // a promotion (dated) beats the usual price, whichever was entered first; then the latest one to start
       sql`${productPrices.validFrom} is null and ${productPrices.validTo} is null`, desc(productPrices.validFrom), asc(productPrices.id),
     )
-    .limit(1)
-    .get();
+    .all();
+  const usual = applicable[0];
+  // a promotion counts whatever the quantity or the start date of the usual price: the lowest one of the same scope
+  const promo = applicable.filter((p) => p.validTo && p.variantId === usual.variantId && p.price < usual.price).sort((a, b) => a.price - b.price)[0];
+  const explicit = promo ?? usual;
   if (explicit) return { ...make(explicit.price, list.pricesIncludeTax, "explicit"), until: explicit.validTo };
 
   const factor = (n: number) => roundHalfUp((n * (BP + list.adjustmentBp)) / BP);
@@ -232,8 +236,9 @@ export function askedArticles(words: string[]): { product: string | null; rows: 
 /**
  * Rewrites the normalized search text of a product and of each of its variants. Plain SQL on the
  * connection (inside whatever transaction is open on it): imports call this for every product.
+ * `touch` = false: the product itself has not changed (its category was renamed), open sheets stay valid.
  */
-export function rebuildProductSearch(productId: number, conn: Database.Database = sqlite) {
+export function rebuildProductSearch(productId: number, conn: Database.Database = sqlite, touch = true) {
   const q = raw(conn);
   const p = q.get<{ sku: string; name: string; tags: string | null; brand: string | null; category: string | null }>(
     `select p.sku, p.name, p.tags, b.name as brand, c.name as category from products p
@@ -256,7 +261,7 @@ export function rebuildProductSearch(productId: number, conn: Database.Database 
   const text = [base, ...vs.flatMap((v) => [v.sku, v.name]), ...codes.map((c) => c.code), ...sups.flatMap((s) => [s.sku, s.name])]
     .filter(Boolean)
     .join(" ");
-  q.run("update products set search = ?, updated_at = ? where id = ?", normalizeSearch(text), now, productId);
+  q.run("update products set search = ?, updated_at = case when ? then ? else updated_at end where id = ?", normalizeSearch(text), touch ? 1 : 0, now, productId);
 
   // per-variant text: shared product words + only this variant's own refs
   for (const v of vs) {
@@ -269,14 +274,31 @@ export function rebuildProductSearch(productId: number, conn: Database.Database 
   }
 }
 
-/** Builds a WHERE fragment matching every search word (accent-insensitive). */
+/** `%` and `_` typed in a search are characters like the others. To use with `escape '\\'`. */
+/**
+ * Builds a WHERE fragment matching every search word (accent-insensitive). Sizes and measures are
+ * found however they are spaced: "4x40" = "4 × 40", "600w" = "600 W".
+ */
 export function searchWords(column: SQLiteColumn, q: string) {
-  const words = normalizeSearch(q).split(" ").filter(Boolean).slice(0, 8);
+  const text = normalizeSearch(q).replace(/(\d)\s*[x×]\s*(?=\d)/g, "$1x");
+  const words = text.split(" ").filter(Boolean).slice(0, 8);
   if (!words.length) return undefined;
-  return and(...words.map((w) => sql`${column} like ${"%" + w.replace(/[%_]/g, "") + "%"}`));
+  const has = (w: string, size: boolean) =>
+    size ? sql`replace(replace(${column}, '×', 'x'), ' x ', 'x') like ${`%${escapeLike(w)}%`} escape '\\'` : sql`${column} like ${`%${escapeLike(w)}%`} escape '\\'`;
+  return and(...words.map((w) => {
+    const measure = /^(\d+(?:[.,]\d+)?)([a-z]{1,3})$/.exec(w);
+    return measure ? or(has(w, false), has(`${measure[1]} ${measure[2]}`, false)) : has(w, /\dx\d/.test(w));
+  }));
 }
 
 /* ───────────────────────────── load ───────────────────────────── */
+
+/** When the sheet last changed: the product itself, its prices, or a supplier price written by a receipt. */
+function sheetVersion(id: number, tx: Tx = db): Date | null {
+  const r = tx.all<{ at: number | null }>(sql`select max(at) as at from (
+    select updated_at as at from products where id = ${id} union all select updated_at from product_prices where product_id = ${id} union all select updated_at from product_suppliers where product_id = ${id})`)[0];
+  return r?.at ? new Date(r.at) : null;
+}
 
 export function loadProduct(id: number, opts: { costs: boolean }) {
   const p = db.select().from(products).where(eq(products.id, id)).get();
@@ -336,6 +358,7 @@ export function loadProduct(id: number, opts: { costs: boolean }) {
   const { search: _search, ...product } = p; // holds the names and references of the suppliers
   return {
     ...product,
+    updatedAt: sheetVersion(id) ?? product.updatedAt,
     attributes: attrs,
     variants: vs.map((v) => ({
       id: v.id, sku: v.sku, name: v.name, isDefault: v.isDefault, isActive: v.isActive, weightGrams: v.weightGrams,
@@ -355,6 +378,28 @@ export function loadProduct(id: number, opts: { costs: boolean }) {
 /** Documents and stock operations using these variants, across modules. */
 export const variantUsage = (variantIds: number[], tx: Tx = db): number =>
   variantIds.length ? runHook("products.usage", tx, variantIds).reduce((a, b) => a + b, 0) : 0;
+
+/**
+ * Selling prices of a product now; the function returned compares them with those after a change,
+ * in the words of the activity log: "Détail : 10,000 → 12,000".
+ */
+export function priceChanges(productId: number, tx: Tx): () => string[] {
+  const read = () =>
+    new Map(
+      tx.select({ p: productPrices, list: priceLists.name, variant: variants.name, sku: variants.sku }).from(productPrices)
+        .innerJoin(priceLists, eq(priceLists.id, productPrices.priceListId)).leftJoin(variants, eq(variants.id, productPrices.variantId))
+        .where(eq(productPrices.productId, productId)).orderBy(asc(productPrices.priceListId), asc(productPrices.id)).all()
+        .map(({ p, list, variant, sku }) => [
+          [list, sku && (variant ?? sku), p.minQty && `dès ${formatQty(p.minQty)}`, p.validFrom && `du ${frDate(p.validFrom)}`, p.validTo && `au ${frDate(p.validTo)}`].filter(Boolean).join(" "), p.price,
+        ]),
+    );
+  const before = read();
+  return () => {
+    const after = read();
+    const say = (n: number | undefined) => (n == null ? "aucun" : formatAmount(n));
+    return [...new Set([...before.keys(), ...after.keys()])].filter((k) => before.get(k) !== after.get(k)).map((k) => `${k} : ${say(before.get(k))} → ${say(after.get(k))}`);
+  };
+}
 
 /* ───────────────────────────── save ───────────────────────────── */
 
@@ -389,8 +434,12 @@ export function saveProduct(tx: Tx, input: ProductInput, existingId?: number): n
 
   let productId: number;
   if (existingId) {
-    const r = tx.update(products).set(row).where(eq(products.id, existingId)).run();
-    if (!r.changes) throw conflict("Produit introuvable.");
+    const version = sheetVersion(existingId, tx);
+    if (!version) throw conflict("Produit introuvable.");
+    if (input.updatedAt && new Date(input.updatedAt).getTime() !== version.getTime()) {
+      throw new AppError(409, "stale", "Cet article a changé depuis l'ouverture de la fiche (autre utilisateur, import ou réception). Rechargez-le avant de continuer.");
+    }
+    tx.update(products).set(row).where(eq(products.id, existingId)).run();
     productId = existingId;
   } else {
     productId = tx.insert(products).values(row).returning({ id: products.id }).get().id;
@@ -404,12 +453,28 @@ export function saveProduct(tx: Tx, input: ProductInput, existingId?: number): n
       .run();
   }
 
-  // ---- variants (matched by id, then by sku, so ids stay stable for documents)
-  const existing = tx.select({ id: variants.id, sku: variants.sku }).from(variants).where(eq(variants.productId, productId)).all();
-  const keep = new Set<number>();
+  // ---- variants (matched by id, so ids stay stable for documents)
+  const existing = tx.select({ id: variants.id, sku: variants.sku, name: variants.name }).from(variants).where(eq(variants.productId, productId)).all();
+  const links = existing.length ? tx.select().from(variantAttributeValues).where(inArray(variantAttributeValues.variantId, existing.map((e) => e.id))).all() : [];
+  const combo = (ids: number[]) => [...ids].sort((a, b) => a - b).join(",");
+  const claimed = new Set(variantsIn.map((v) => v.id).filter((x) => existing.some((e) => e.id === x)));
+  // without an id: the same reference is the same variant, unless it now stands for something else ("Vert" in place of "Noir")
+  const matches = variantsIn.map((v) =>
+    existing.find((e) => e.id === v.id) ??
+    existing.find((e) => !claimed.has(e.id) && e.sku.toUpperCase() === v.sku.toUpperCase()
+      && (!claimed.size || (combo(links.filter((l) => l.variantId === e.id).map((l) => l.attributeValueId)) === combo(v.valueIds) && (v.valueIds.length > 0 || e.name === v.name)))));
+  const removed = existing.filter((e) => !matches.includes(e));
+  if (removed.length && variantUsage(removed.map((e) => e.id), tx)) {
+    throw conflict(`Variante déjà utilisée (${removed.map((e) => e.sku).join(", ")}) : désactivez-la au lieu de la supprimer.`);
+  }
+  if (removed.length) tx.delete(variants).where(inArray(variants.id, removed.map((e) => e.id))).run();
+  // references and barcodes may be swapped: free them all before giving them again
+  if (existing.length) tx.delete(barcodes).where(inArray(barcodes.variantId, existing.map((e) => e.id))).run();
+  matches.forEach((m, i) => m && m.sku !== variantsIn[i].sku && tx.update(variants).set({ sku: `~${m.id}` }).where(eq(variants.id, m.id)).run());
+
   const idBySku = new Map<string, number>();
   variantsIn.forEach((v, i) => {
-    const match = existing.find((e) => (v.id && e.id === v.id) || e.sku.toUpperCase() === v.sku.toUpperCase());
+    const match = matches[i];
     const values = { productId, sku: v.sku, name: v.name, isActive: v.isActive, weightGrams: v.weightGrams, position: i, isDefault: i === 0 };
     let vid: number;
     if (match) {
@@ -418,21 +483,13 @@ export function saveProduct(tx: Tx, input: ProductInput, existingId?: number): n
     } else {
       vid = tx.insert(variants).values(values).returning({ id: variants.id }).get().id;
     }
-    keep.add(vid);
     idBySku.set(v.sku.toUpperCase(), vid);
     tx.delete(variantAttributeValues).where(eq(variantAttributeValues.variantId, vid)).run();
     if (v.valueIds.length) {
       tx.insert(variantAttributeValues).values(v.valueIds.map((attributeValueId) => ({ variantId: vid, attributeValueId }))).run();
     }
-    tx.delete(barcodes).where(eq(barcodes.variantId, vid)).run();
     if (v.barcodes.length) tx.insert(barcodes).values(v.barcodes.map((b) => ({ variantId: vid, code: b.code, kind: b.kind }))).run();
   });
-  const removed = existing.filter((e) => !keep.has(e.id)).map((e) => e.id);
-  if (removed.length && variantUsage(removed, tx)) {
-    const skus = existing.filter((e) => removed.includes(e.id)).map((e) => e.sku).join(", ");
-    throw conflict(`Variante déjà utilisée (${skus}) : désactivez-la au lieu de la supprimer.`);
-  }
-  if (removed.length) tx.delete(variants).where(inArray(variants.id, removed)).run();
 
   const variantRef = (sku: string | null | undefined, field: string) => {
     if (!sku) return null;
@@ -443,18 +500,19 @@ export function saveProduct(tx: Tx, input: ProductInput, existingId?: number): n
 
   // ---- suppliers
   if (input.suppliers) {
-    tx.delete(productSuppliers).where(eq(productSuppliers.productId, productId)).run();
-    if (input.suppliers.length) {
-      tx.insert(productSuppliers)
-        .values(
-          input.suppliers.map((s) => ({
-            productId, variantId: variantRef(s.variantSku, "suppliers"), supplierId: s.supplierId, supplierSku: s.supplierSku,
-            supplierName: s.supplierName, purchasePrice: s.purchasePrice, discountBp: s.discountBp, minQty: s.minQty,
-            leadTimeDays: s.leadTimeDays, isPreferred: s.isPreferred, notes: s.notes,
-          })),
-        )
-        .run();
+    // the rows keep their id: a receipt remembers the one whose price it changed, to give it back when it is cancelled
+    const rows = tx.select({ id: productSuppliers.id, supplierId: productSuppliers.supplierId, variantId: productSuppliers.variantId }).from(productSuppliers).where(eq(productSuppliers.productId, productId)).all();
+    for (const s of input.suppliers) {
+      const values = {
+        productId, variantId: variantRef(s.variantSku, "suppliers"), supplierId: s.supplierId, supplierSku: s.supplierSku,
+        supplierName: s.supplierName, purchasePrice: s.purchasePrice, discountBp: s.discountBp, minQty: s.minQty,
+        leadTimeDays: s.leadTimeDays, isPreferred: s.isPreferred, notes: s.notes,
+      };
+      const at = rows.findIndex((r) => r.supplierId === values.supplierId && r.variantId === values.variantId);
+      if (at < 0) tx.insert(productSuppliers).values(values).run();
+      else tx.update(productSuppliers).set(values).where(eq(productSuppliers.id, rows.splice(at, 1)[0].id)).run();
     }
+    if (rows.length) tx.delete(productSuppliers).where(inArray(productSuppliers.id, rows.map((r) => r.id))).run();
   }
 
   // ---- prices

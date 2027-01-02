@@ -303,10 +303,12 @@ describe("operations", () => {
   };
 
   it("never prunes every backup because of a wrong setting", async () => {
-    const { backupsToKeep, pruneBackups } = await import("./lib/backup");
+    const { backupHours, backupsToKeep, pruneBackups } = await import("./lib/backup");
     for (const v of ["", "30 jours", "0", "-1", "2.5"]) expect(backupsToKeep(v)).toBe(30);
     expect(backupsToKeep(undefined)).toBe(30);
     expect(backupsToKeep("7")).toBe(7);
+    for (const v of ["", "12h", "0", "-1", "9999"]) expect(backupHours(v)).toBe(24);
+    expect([backupHours(undefined), backupHours("6"), backupHours("1,5")]).toEqual([24, 6, 1.5]);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "commerce-keep-"));
     for (const d of [1, 2, 3]) fs.writeFileSync(path.join(dir, `commerce-2026-01-0${d}.db`), "");
     expect(() => pruneBackups(0, dir)).toThrow();
@@ -342,6 +344,8 @@ describe("operations", () => {
     saved.close();
     const { latestBackupAge } = await import("./lib/backup");
     expect(latestBackupAge()).toBeNull();
+    // the app does not have this migration: a database that does is refused as one of a newer version
+    sqlite.exec("delete from __drizzle_migrations where created_at = (select max(created_at) from __drizzle_migrations)");
   });
 
   it("undoes a migration that breaks links, at every start, with one backup", async () => {

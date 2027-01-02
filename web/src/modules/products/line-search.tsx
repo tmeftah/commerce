@@ -32,7 +32,8 @@ export interface LookupItem {
 type LookupResult = { items: LookupItem[]; exact: boolean };
 /** Hands a barcode scanned in another field over to the article search of the page. */
 export const scanArticle = (code: string) => document.getElementById("line-search")?.dispatchEvent(new CustomEvent("scan", { detail: code }));
-const QTY_PREFIX = /^(\d+(?:[.,]\d+)?)\s*[*x×]\s*(.+)$/i;
+/** "3*ref", and "3xref" unless a size follows: "4x40" is a screw, not four articles "40". */
+const QTY_PREFIX = /^(\d+(?:[.,]\d+)?)\s*(?:\*|[x×](?!\s*\d{1,4}(?!\d)))\s*(.+)$/i;
 
 /**
  * Article entry for document lines: type a name, reference or barcode, Enter adds it.

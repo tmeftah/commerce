@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { config } from "../config";
@@ -34,6 +35,13 @@ async function writeBackup(file: string, source: Database.Database, accept: (par
   try {
     await source.backup(part);
     assertSound(part);
+    // one file, that can be read without leaving a -wal and a -shm next to it
+    const copy = new Database(part);
+    try {
+      copy.pragma("journal_mode = DELETE");
+    } finally {
+      copy.close();
+    }
     if (accept(part)) fs.renameSync(part, file);
   } finally {
     for (const ext of ["", "-wal", "-shm", "-journal"]) fs.rmSync(part + ext, { force: true });
@@ -52,12 +60,35 @@ export async function backupDatabase(dir = config.backupDir, source: Database.Da
   return file;
 }
 
+/**
+ * A backup to send to someone, apart from those of the server: it must not count as the backup of the day, nor push
+ * an old one out. The file is deleted at once and stays readable until it is closed.
+ */
+export async function backupToSend(): Promise<{ fd: number; size: number; name: string }> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "commerce-backup-"));
+  try {
+    const file = await backupDatabase(dir);
+    return { fd: fs.openSync(file, "r"), size: fs.statSync(file).size, name: path.basename(file) };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 /** Number of backups to keep. Anything but a whole number from 1 up (empty, "30 jours", 0) means the default. */
 export function backupsToKeep(value: string | undefined, fallback = 30): number {
   if (value === undefined) return fallback;
   const n = /^\s*\d+\s*$/.test(value) ? Number(value) : 0;
   if (n >= 1) return n;
   console.warn(`BACKUP_KEEP="${value}" is not a number of files: keeping ${fallback}.`);
+  return fallback;
+}
+
+/** Hours between two backups. Anything but a number from 1 to 720 (empty, "12h", 0) means the default: the service would stop, or never rest. */
+export function backupHours(value: string | undefined, fallback = 24): number {
+  if (value === undefined) return fallback;
+  const n = value.trim() ? Number(value.trim().replace(",", ".")) : Number.NaN;
+  if (n >= 1 && n <= 720) return n;
+  console.warn(`BACKUP_INTERVAL_HOURS="${value}" is not a number of hours from 1 to 720: every ${fallback} hours.`);
   return fallback;
 }
 
