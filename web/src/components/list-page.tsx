@@ -122,6 +122,7 @@ export function ListPage<T>({
   searchPlaceholder = "Rechercher…",
   footer,
   selection,
+  clickSelects,
   menu,
   tableId,
   totalNote,
@@ -145,6 +146,8 @@ export function ListPage<T>({
   footer?: ReactNode;
   /** Rows can be ticked. See `useSelection`. */
   selection?: Selection<T>;
+  /** A click on a row ticks it instead of opening it. */
+  clickSelects?: boolean;
   /** Right-click menu of a row. */
   menu?: (r: T) => RowMenuDef;
   /** Lets each user hide and move the columns. Must not change afterwards. */
@@ -245,6 +248,7 @@ export function ListPage<T>({
           onActiveChange={setActive}
           selected={selection?.keys}
           onSelect={selection?.set}
+          clickSelects={clickSelects && !!selection}
           menu={rowMenu}
           tableId={tableId}
           sums={list.query.data?.sums}

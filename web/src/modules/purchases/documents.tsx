@@ -1,13 +1,15 @@
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { FileText, Shuffle } from "lucide-react";
+import { ArrowLeft, FileText, Shuffle, Trash2 } from "lucide-react";
 import { formatAmount, PURCHASE_FLOW, PURCHASE_LABELS, type DocumentStatus, type SettlementState, type PurchaseType } from "@app/shared";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useSave } from "@/lib/form";
+import { useBack } from "@/lib/history";
+import { useHotkey } from "@/lib/hotkeys";
 import { useListTags } from "@/lib/list-tags";
 import { useSelection } from "@/lib/selection";
 import { formatDate, todayISO } from "@/lib/utils";
-import { selectionMenu, useDocumentMenu } from "@/components/document-menu";
+import { selectionMenu, useDocumentMenu, useDraftRemoval } from "@/components/document-menu";
 import { ListPage, SelectionCount, SelectionHint, useServerList } from "@/components/list-page";
 import { Button } from "@/components/ui/button";
 import { Slot } from "@/modules/slots";
@@ -46,6 +48,8 @@ export function PurchasesPage() {
   const { can, hasModule } = useAuth();
   const status = params.get("status") ?? "";
   const supplierId = params.get("supplierId");
+  // one party's documents are opened from its card or statement: the way back leads there
+  const back = useBack(`/purchases/t/${slug}`);
   const filter = useListTags({
     path: "/purchases/documents/tags",
     params: { type, status },
@@ -61,7 +65,9 @@ export function PurchasesPage() {
   };
   const selection = useSelection(list, JSON.stringify([type, status, supplierId, filter.param]), 100);
   const selected = selection.rows;
+  useHotkey("escape", () => (selected.length ? selection.clear() : back()), { enabled: !!supplierId });
   const documentMenu = useDocumentMenu("purchases");
+  const drafts = useDraftRemoval("purchases", selection);
 
   const convert = useSave((t: PurchaseType) => api.post<PurchaseDocument>("/purchases/documents/convert", { type: t, sourceIds: selected.map((r) => r.id), date: todayISO() }), {
     invalidate: [["/purchases/documents"]],
@@ -75,6 +81,7 @@ export function PurchasesPage() {
   const labels = PURCHASE_LABELS[type];
   const flow = PURCHASE_FLOW[type];
   const targets = flow.targets.filter((t) => can(purchasePerm(t, "edit")));
+  const canDelete = can(purchasePerm(type, "edit"));
   const selectionOk = selected.length > 0 && selected.every((r) => r.status === "validated") && new Set(selected.map((r) => r.supplierId)).size === 1;
   const blocked = selectionOk ? undefined : "Documents validés d'un même fournisseur uniquement";
 
@@ -90,7 +97,12 @@ export function PurchasesPage() {
         { tag: `date:${r.date.slice(0, 7)}` },
         ...(r.type === "invoice" && r.payment ? [{ tag: `pay:${r.payment.state}` }] : []),
       ]}
-      title={labels.many}
+      title={supplierId ? (
+        <span className="flex items-center gap-2.5">
+          <button type="button" onClick={back} aria-label="Retour" className="rounded p-0.5 text-fg-subtle hover:bg-hover hover:text-fg" title="Retour (Esc)"><ArrowLeft size={16} /></button>
+          {labels.many}
+        </span>
+      ) : labels.many}
       subtitle={supplierId ? <>Fournisseur : {list.rows[0]?.supplierName ?? "—"} · <Link className="hover:text-fg hover:underline" to={`/purchases/t/${slug}`}>Voir tous les fournisseurs</Link></> : undefined}
       list={list}
       rowKey={(r) => r.id}
@@ -100,17 +112,18 @@ export function PurchasesPage() {
       searchPlaceholder="N°, fournisseur, réf. fournisseur…"
       emptyIcon={<FileText size={18} />}
       emptyText="Aucun document"
-      selection={targets.length ? selection : undefined}
+      selection={targets.length || canDelete ? selection : undefined}
       menu={(r) =>
         selected.length > 1 && selection.keys.has(r.id)
-          ? selectionMenu("purchases", { count: selected.length, targets, blocked, convert: (t) => convert.mutate(t as PurchaseType), clear: selection.clear })
+          ? selectionMenu("purchases", { count: selected.length, targets, blocked, convert: (t) => convert.mutate(t as PurchaseType), drafts: canDelete ? drafts : undefined, clear: selection.clear })
           : documentMenu({ ...r, partyId: r.supplierId })
       }
       actions={
         selected.length > 0 && (
           <div className="flex items-center gap-2">
             <SelectionCount selection={selection} />
-            {targets.map((t) => (
+            {canDelete && drafts.count > 0 && <Button icon={<Trash2 size={13} />} loading={drafts.pending} onClick={() => void drafts.run()}>{drafts.label}</Button>}
+            {!(canDelete && drafts.only) && targets.map((t) => (
               <Button
                 key={t}
                 icon={<Shuffle size={13} />}
@@ -138,8 +151,8 @@ export function PurchasesPage() {
         />
       }
       footer={
-        list.rows.length > 0 && targets.length > 0 && (
-          <SelectionHint>cochez-en plusieurs pour les regrouper</SelectionHint>
+        list.rows.length > 0 && (targets.length > 0 || canDelete) && (
+          <SelectionHint>{[targets.length > 0 && "cochez-en plusieurs pour les regrouper", canDelete && "cochez des brouillons pour les supprimer"].filter(Boolean).join(" · ")}</SelectionHint>
         )
       }
       columns={[

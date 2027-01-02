@@ -1,10 +1,11 @@
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { ArrowLeftRight, X } from "lucide-react";
+import { ArrowLeft, ArrowLeftRight, X } from "lucide-react";
 import { formatQty } from "@app/shared";
+import { useBack } from "@/lib/history";
+import { useHotkey } from "@/lib/hotkeys";
 import { formatDate } from "@/lib/utils";
 import { cn } from "@/lib/utils";
 import { ListPage, useServerList } from "@/components/list-page";
-import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { MOVEMENT_LABELS, useWarehouses, type MovementKind } from "./api";
 
@@ -49,6 +50,10 @@ export function MovementsPage() {
   const list = useServerList<Movement>("/stock/movements", { variantId, warehouseId, kind }, 50, "", "stock.movements");
   const article = variantId ? list.rows[0] : null;
 
+  // the movements of one article are opened from a list or a sheet: back to it as it was, selection included
+  const back = useBack(`/stock${warehouseId ? `?warehouseId=${warehouseId}` : ""}`);
+  useHotkey("escape", back, { enabled: !!variantId });
+
   const setParam = (k: string, v: string | null) => {
     const next = new URLSearchParams(params);
     if (v) next.set(k, v);
@@ -58,7 +63,12 @@ export function MovementsPage() {
 
   return (
     <ListPage
-      title="Mouvements de stock"
+      title={variantId ? (
+        <span className="flex items-center gap-2.5">
+          <button type="button" onClick={back} aria-label="Retour" className="rounded p-0.5 text-fg-subtle hover:bg-hover hover:text-fg" title="Retour (Esc)"><ArrowLeft size={16} /></button>
+          Mouvements de stock
+        </span>
+      ) : "Mouvements de stock"}
       tableId="stock.movements"
       subtitle={
         variantId ? (
@@ -83,7 +93,6 @@ export function MovementsPage() {
           <Select className="w-[170px]" value={kind} onChange={(e) => setParam("kind", e.target.value || null)} aria-label="Type">
             {KIND_FILTERS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
           </Select>
-          {variantId && <Button variant="ghost" onClick={() => navigate(`/stock?${warehouseId ? `warehouseId=${warehouseId}` : ""}`)}>État du stock</Button>}
         </div>
       }
       columns={[

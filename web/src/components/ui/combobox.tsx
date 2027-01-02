@@ -32,6 +32,9 @@ interface AutocompleteProps {
   onCreate?: (q: string) => void;
   createLabel?: string;
   className?: string;
+  /** Width of the list, when the field is too narrow for it. */
+  listClassName?: string;
+  "aria-label"?: string;
   autoFocus?: boolean;
   renderItem?: (o: ComboOption) => ReactNode;
 }
@@ -42,7 +45,7 @@ interface AutocompleteProps {
  * Backspace on an empty field clears the selection.
  */
 export const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
-  ({ selectedLabel, selectedValue, items, query, onQuery, onSelect, placeholder = "Choisir…", emptyLabel = "Aucun résultat", loading, invalid, disabled, allowClear = true, onCreate, createLabel = "Créer", className, autoFocus, renderItem }, ref) => {
+  ({ selectedLabel, selectedValue, items, query, onQuery, onSelect, placeholder = "Choisir…", emptyLabel = "Aucun résultat", loading, invalid, disabled, allowClear = true, onCreate, createLabel = "Créer", className, listClassName, "aria-label": ariaLabel, autoFocus, renderItem }, ref) => {
     const [open, setOpen] = useState(false);
     const [editing, setEditing] = useState(false);
     const [active, setActive] = useState(0);
@@ -73,6 +76,7 @@ export const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
               autoFocus={autoFocus}
               disabled={disabled}
               role="combobox"
+              aria-label={ariaLabel}
               aria-expanded={open}
               aria-invalid={invalid || undefined}
               autoComplete="off"
@@ -133,7 +137,7 @@ export const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
             onCloseAutoFocus={(e) => e.preventDefault()}
             onInteractOutside={(e) => anchorRef.current?.contains(e.target as Node) && e.preventDefault()}
             onMouseDown={(e) => e.preventDefault()} // keep focus in the input
-            className="z-50 w-[var(--radix-popover-trigger-width)] min-w-[240px] overflow-hidden rounded-lg border border-border bg-panel shadow-pop animate-pop"
+            className={cn("z-50 w-[var(--radix-popover-trigger-width)] min-w-[240px] overflow-hidden rounded-lg border border-border bg-panel shadow-pop animate-pop", listClassName)}
           >
             <div ref={listRef} role="listbox" className="max-h-[280px] overflow-y-auto p-1">
               {loading && !items.length && <div className="px-3 py-4 text-center text-[12.5px] text-fg-subtle">Recherche…</div>}

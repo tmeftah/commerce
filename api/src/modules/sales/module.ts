@@ -11,7 +11,7 @@ import { nextCode } from "../../lib/codes";
 import { crud } from "../../lib/crud";
 import { assertNotInvoicedAgain, candidateDocuments, doubleEntries, keptQuantity, openQuantitySql, setOrderClosed } from "../../lib/chain";
 import { conflict, forbidden, notFound } from "../../lib/errors";
-import { body, idParam, localToday, pageQuery, paged, sentVersion, zInt, zStr } from "../../lib/http";
+import { body, draftsInput, idParam, localToday, pageQuery, paged, sentVersion, zInt, zStr } from "../../lib/http";
 import { byText, sorting } from "../../lib/sort";
 import { zNumberFormat } from "../../lib/numbering";
 import { searchWords } from "../products/service";
@@ -320,6 +320,22 @@ const documentsRoutes = new Hono<AppEnv>()
       audit(user, "reopen", "sales.document", d.id, docLabel(d.type, d.number, d.id), undefined, tx);
     });
     return c.json(loadDocument(d.id));
+  })
+  /** Deletes the drafts ticked in a list, all or none. One that is already gone is no reason to refuse. */
+  .post("/delete", async (c) => {
+    const user = c.get("user");
+    const { ids } = await body(c, draftsInput);
+    const deleted = db.transaction((tx) => {
+      const docs = tx.select({ id: salesDocuments.id, type: salesDocuments.type, status: salesDocuments.status, number: salesDocuments.number }).from(salesDocuments).where(inArray(salesDocuments.id, ids)).all();
+      for (const d of docs) {
+        assertDoc(user, d.type, "edit");
+        if (d.status !== "draft") throw conflict(`Seuls les brouillons peuvent être supprimés : ${docLabel(d.type, d.number, d.id)} n'en est plus un. Rien n'a été supprimé.`);
+      }
+      tx.delete(salesDocuments).where(inArray(salesDocuments.id, docs.map((d) => d.id))).run();
+      for (const d of docs) audit(user, "delete", "sales.document", d.id, docLabel(d.type, null, d.id), undefined, tx);
+      return docs.length;
+    });
+    return c.json({ deleted });
   })
   .post("/convert", async (c) => {
     const user = c.get("user");

@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CornerDownLeft, Search } from "lucide-react";
 import { toast } from "sonner";
-import { formatAmount, formatQty } from "@app/shared";
+import { formatAmount, formatQty, type SupplierOffer } from "@app/shared";
 import { api, errorMessage } from "@/lib/api";
 import { cn, useDebounced } from "@/lib/utils";
 import { Kbd } from "@/components/ui/kbd";
@@ -25,6 +25,8 @@ export interface LookupItem {
   stock?: { warehouseId: number; onHand: number; available: number } | null;
   /** Added by the purchases module when a supplierId is given (null: not bought from that supplier yet). */
   purchase?: { unitPrice: number; discountBp: number; supplierSku: string | null; minQty: number | null; leadTimeDays: number | null } | null;
+  /** Added by the purchases module on request (`offers`): what each supplier asks, the one to order from first. */
+  offers?: SupplierOffer[];
 }
 
 type LookupResult = { items: LookupItem[]; exact: boolean };
@@ -44,6 +46,7 @@ export function LineSearch({
   showPrice = true,
   priceOf: customPrice,
   hintOf,
+  noPrice = "sans prix",
   placeholder = "Ajouter un article : nom, référence ou code-barres…   (3*ref pour la quantité)",
   autoFocus,
 }: {
@@ -57,7 +60,9 @@ export function LineSearch({
   /** Price shown in the results (default: the sale price of the chosen price list). */
   priceOf?: (i: LookupItem) => number | null;
   /** Small text before the stock/price columns (e.g. the supplier's reference). */
-  hintOf?: (i: LookupItem) => string | null | undefined;
+  hintOf?: (i: LookupItem) => ReactNode;
+  /** Said of an article without a price. */
+  noPrice?: string;
   placeholder?: string;
   autoFocus?: boolean;
 }) {
@@ -172,7 +177,7 @@ export function LineSearch({
                 {hintOf && <span className="max-w-[140px] truncate font-mono text-[11px] text-fg-subtle">{hintOf(i)}</span>}
                 {i.stock !== undefined && <StockHint stock={i.stock} unit={i.unit} />}
                 {showPrice && !customPrice && i.regularHt != null && <Badge tone="promo">Promo</Badge>}
-                {showPrice && <span className="w-[110px] text-right tnum">{priceOf(i) != null ? `${formatAmount(priceOf(i)!)} HT` : <span className="text-fg-subtle">sans prix</span>}</span>}
+                {showPrice && <span className="w-[110px] text-right tnum">{priceOf(i) != null ? `${formatAmount(priceOf(i)!)} HT` : <span className="text-fg-subtle">{noPrice}</span>}</span>}
               </span>
               <CornerDownLeft size={13} className={cn("shrink-0 text-fg-subtle", k !== active && "invisible")} />
             </button>

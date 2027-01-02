@@ -74,6 +74,8 @@ export const zOptStr = (max = 2000) =>
     .transform((v) => (v ? v : null));
 export const zId = z.number({ error: "Requis." }).int().positive();
 export const zOptId = zId.nullish().transform((v) => v ?? null);
+/** Drafts ticked in a list, to delete at once. */
+export const draftsInput = z.object({ ids: z.array(zId).min(1, "Choisissez au moins un brouillon.").max(100) });
 /** Integer in the smallest unit (millimes / thousandths / bp). */
 export const zInt = (min = 0) => z.number({ error: "Nombre requis." }).int("Nombre entier requis.").min(min, `Minimum ${min}.`);
 /** Quantity in thousandths: 10 million units at most. A barcode typed as a quantity is far above. */

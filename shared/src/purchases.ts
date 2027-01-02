@@ -1,3 +1,5 @@
+import { roundHalfUp } from "./money";
+
 /**
  * Purchase documents: same model as sales (header + lines, typed, transformable),
  * with the supplier on the other side. Amounts use the same computation (computeDocument).
@@ -28,3 +30,32 @@ export const PURCHASE_FLOW: Record<PurchaseType, PurchaseTypeDef> = {
   invoice: { targets: ["credit_note", "receipt"], stamped: true, hasDueDate: true, dueDateLabel: "Échéance", supplierRefLabel: "N° facture fournisseur" },
   credit_note: { targets: [], stamped: false, hasDueDate: false, dueDateLabel: "", supplierRefLabel: "N° avoir fournisseur" },
 };
+
+/* ───────────────────────────── one list, several suppliers ───────────────────────────── */
+
+/** What a supplier asks for an article. A price of 0 means that it isn't known. */
+export interface SupplierOffer {
+  supplierId: number;
+  name: string;
+  unitPrice: number; // millimes HT, before discount
+  discountBp: number;
+  supplierSku: string | null;
+  minQty: number;
+  leadTimeDays: number | null;
+  preferred: boolean;
+}
+
+/** Price really paid: two suppliers are compared after their discounts. */
+export const offerNet = (o: Pick<SupplierOffer, "unitPrice" | "discountBp">) => roundHalfUp((o.unitPrice * (10_000 - o.discountBp)) / 10_000);
+
+/** Who to order from first: the preferred supplier, then the cheapest; those without a price come last. */
+export const rankOffers = (offers: SupplierOffer[]): SupplierOffer[] =>
+  [...offers].sort((a, b) => Number(b.preferred) - Number(a.preferred) || Number(!a.unitPrice) - Number(!b.unitPrice) || offerNet(a) - offerNet(b) || a.name.localeCompare(b.name));
+
+/** The cheapest offer below the net price of a line, among the suppliers who sell that quantity. */
+export function cheaperOffer(offers: SupplierOffer[], line: { quantity: number; unitPrice: number; discountBp: number }): SupplierOffer | null {
+  if (!line.unitPrice) return null; // nothing to compare with
+  return offers
+    .filter((o) => o.unitPrice > 0 && o.minQty <= line.quantity && offerNet(o) < offerNet(line))
+    .sort((a, b) => offerNet(a) - offerNet(b))[0] ?? null;
+}

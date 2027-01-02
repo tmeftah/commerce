@@ -50,6 +50,13 @@ export function useDocumentQuestions(module: DocModule) {
       })) !== false;
     },
     remove: async () => (await confirm({ title: "Supprimer ce brouillon ?", danger: true, confirmLabel: "Supprimer" })) !== false,
+    /** Several at once. `kept`: how many of the ticked documents are not drafts, and stay. */
+    removeDrafts: async (n: number, kept: number) =>
+      (await confirm({
+        title: n > 1 ? `Supprimer ces ${n} brouillons ?` : "Supprimer ce brouillon ?",
+        message: `${n > 1 ? "Ils ne pourront pas être récupérés." : "Il ne pourra pas être récupéré."}${kept ? ` ${kept > 1 ? `Les ${kept} autres documents cochés ne sont pas des brouillons : ils restent.` : "L'autre document coché n'est pas un brouillon : il reste."}` : ""}`,
+        danger: true, confirmLabel: "Supprimer",
+      })) !== false,
     /** The reason, or false. */
     close: () =>
       confirm({
