@@ -95,6 +95,7 @@ export interface ProductForm {
   variants: VariantForm[];
   prices: PriceForm[];
   suppliers?: SupplierLineForm[];
+  updatedAt?: string | null;
 }
 
 export interface ProductDetail extends ProductForm {

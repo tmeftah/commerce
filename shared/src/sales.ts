@@ -196,14 +196,14 @@ export const describeCost = (c: UnitCost, format: (m: number) => string) => `${C
 
 /**
  * Net purchase price from supplier lines, as the server picks it: lines for this variant first,
- * then the preferred one, then the cheapest; supplier discount deducted.
+ * then the preferred one, then the cheapest; supplier discount deducted. No price (or 0) is not a cost.
  */
 export function supplierNetCost(
   rows: { supplierId: number | null; variantSku: string | null; purchasePrice: number | null; discountBp: number | null; isPreferred: boolean }[],
   variantSku: string | null,
 ): number | null {
   const best = rows
-    .filter((r) => r.supplierId && r.purchasePrice != null && (r.variantSku == null || r.variantSku === variantSku))
+    .filter((r) => r.supplierId && r.purchasePrice && (r.variantSku == null || r.variantSku === variantSku))
     .sort((a, b) => Number(a.variantSku == null) - Number(b.variantSku == null) || Number(b.isPreferred) - Number(a.isPreferred) || a.purchasePrice! - b.purchasePrice!)[0];
   return best ? roundHalfUp((best.purchasePrice! * (BP - (best.discountBp ?? 0))) / BP) : null;
 }

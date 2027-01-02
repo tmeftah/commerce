@@ -1,6 +1,6 @@
 import { and, asc, count, desc, eq, gte, inArray, like, lte, or, sql, type SQL } from "drizzle-orm";
 import { Hono } from "hono";
-import { ABC_CLASSES, coverDays, FAST_SALES, normalizeSearch, type AbcClass } from "@app/shared";
+import { ABC_CLASSES, coverDays, FAST_SALES, normalizeSearch, type AbcClass, formatQty } from "@app/shared";
 import { can, requirePerm } from "../../core/auth";
 import { users } from "../../core/schema";
 import { audit, setSetting } from "../../core/services";
@@ -45,7 +45,7 @@ const unitCostSql = sql`coalesce(
   (select sc.avg_cost from stock_costs sc where sc.variant_id = v.id),
   (select cast(round(ps.purchase_price * (10000 - ps.discount_bp) / 10000.0) as integer)
    from product_suppliers ps
-   where ps.product_id = v.product_id and (ps.variant_id = v.id or ps.variant_id is null)
+   where ps.product_id = v.product_id and (ps.variant_id = v.id or ps.variant_id is null) and ps.purchase_price > 0
    order by ps.variant_id is null, ps.is_preferred desc, ps.purchase_price asc limit 1))`;
 
 interface LevelRow {
@@ -145,7 +145,8 @@ const levelsRoutes = new Hono<AppEnv>()
       .values({ variantId: input.variantId, warehouseId: input.warehouseId, quantity: 0, minQty: input.minQty })
       .onConflictDoUpdate({ target: [stockLevels.variantId, stockLevels.warehouseId], set: { minQty: input.minQty } })
       .run();
-    audit(c.get("user"), "update", "stock.min_qty", input.variantId, undefined, input);
+    const { sku } = db.select({ sku: variants.sku }).from(variants).where(eq(variants.id, input.variantId)).get()!;
+    audit(c.get("user"), "update", "stock.min_qty", input.variantId, `${sku} : ${input.minQty == null ? "aucun seuil" : formatQty(input.minQty)}`, input);
     return c.json({ ok: true });
   })
   /** Per-variant, per-warehouse quantities of a product (product page card). */
