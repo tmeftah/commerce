@@ -165,7 +165,7 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
 - **Block, warn or ignore.** Sales at a loss, free lines and negative stock each have a mode in the
   settings: block (default), warn, or nothing. When blocked, a user with the matching override
   permission gets a warning and can confirm.
-- **Check before validation.** `GET /api/sales|purchases/documents/:id/check` runs the validation and
+- **Check before validation.** `GET /api/sales|purchases/documents/:id/check` (and `/api/stock/operations/:id/check`) runs the validation and
   rolls it back. The confirmation dialog lists what it found.
 - **Dates.** Posting dates can't be in the future. *Paramètres → Clôture et sauvegarde*
   closes everything up to a date: no document, payment or stock movement of that period can be
@@ -472,14 +472,16 @@ Rules:
   - cancelling a document reverses its movements; when an invoice validated before the BL is
     cancelled, the BL that stands takes its goods over in the ledger
 - **Reserved** = validated orders not yet delivered or invoiced: ordered minus the larger of the two,
-  over the whole chain. A draft BL keeps the reservation; a closed order has none. **Available** = on hand − reserved.
+  over the whole chain. A draft BL keeps the reservation; a closed order has none. When direct invoices don't move the stock (setting), an invoice frees nothing:
+  the goods are still promised until the BL. **Available** = on hand − reserved.
 - **Operations**, all drafts until validated (then numbered `AJ26-…`, `TR26-…`, `INV26-…` and immutable):
   - adjustment: signed changes with a reason (casse, perte, stock initial…)
   - transfer between two warehouses
   - inventory count: posts the difference with the stock **at the time each article was counted**, so
     it can be validated later: sales and receipts made since then stand (count 20, sell 5, validate →
     15). The line shows « −5 depuis le comptage »; « Déjà compris » says that the count already
-    includes them (BL typed in after the goods left). A *full* count also sets every uncounted
+    includes them (BL typed in after the goods left). When two sheets count the same article, the last one
+    validated has the last word, its difference is not added to the first. A *full* count also sets every uncounted
     article of the warehouse to zero, except what came in since the count started.
 - Negative stock is blocked by default: validations that would go below zero are refused, except for
   `stock.negative.override`. *Paramètres → Contrôles* can change this to a warning or allow it.
@@ -501,6 +503,7 @@ Rules:
   - The supplier's invoice has the last word: goods received at 20 and invoiced at 25 are valued at 25.
     Validation warns about the difference, and cancelling the invoice brings the receipt price back.
   - A receipt at price 0 leaves the CMP unchanged, and validation warns about it.
+  - There is one computation, a replay of the ledger (`recomputeAverageCost`), so that what is cancelled leaves no trace in the cost.
 - Only products of type "Article stocké" are tracked; services and consumables are not.
 
 ### ABC analysis
