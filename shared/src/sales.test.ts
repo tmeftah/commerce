@@ -21,6 +21,10 @@ describe("money", () => {
     expect(parseAmount("1 234,5")).toBe(1234500);
     expect(parseAmount("0,001")).toBe(1);
     expect(parseAmount("abc")).toBeNull();
+    // pasted from elsewhere, with thousands
+    expect(parseAmount("1.234,500")).toBe(1234500);
+    expect(parseAmount("1,234,567.5 DT")).toBe(1234567500);
+    expect(parseAmount("1.23,5")).toBeNull();
     expect(parseQty("2,5")).toBe(2500);
     expect(parseRate("19 %")).toBe(1900);
   });
