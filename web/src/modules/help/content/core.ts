@@ -244,7 +244,7 @@ export const CORE: Article[] = [
       { t: "p", x: "Une personne peut avoir plusieurs rôles : leurs droits s'ajoutent." },
       { t: "h", x: "Les droits réservés" },
       { t: "p", x: "Trois droits ne sont pas compris dans {{Tout le module}}, parce qu'ils touchent à ce qui est déjà définitif : corriger une facture validée, faire un avoir sans facture, rouvrir une déclaration. Cochez-les un par un, si vraiment nécessaire." },
-      { t: "warn", x: "Vous ne pouvez donner que les droits que vous avez vous-même." },
+      { t: "warn", x: "Vous ne pouvez donner que les droits que vous avez vous-même. Un compte qui a plus de droits que vous ne se change qu'avec un administrateur : identifiant, mot de passe, rôles, désactivation." },
     ],
     related: ["creer-utilisateur"],
   },

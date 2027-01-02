@@ -141,6 +141,8 @@ const itemsRoutes = new Hono<AppEnv>()
     const input = await body(c, productInput);
     if (!can(user, PP.costs)) input.suppliers = undefined;
     if (!can(user, PP.prices)) input.prices = undefined;
+    // archiving has its own right: without it, the article stays as it is
+    if (!can(user, PP.archive)) input.isActive = db.select({ on: products.isActive }).from(products).where(eq(products.id, id)).get()?.on ?? true;
     try {
       db.transaction((tx) => {
         saveProduct(tx, input, id);

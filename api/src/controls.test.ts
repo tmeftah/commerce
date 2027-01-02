@@ -362,6 +362,31 @@ describe("security", () => {
     expect((await manager.put(`/core/users/${id}`, user("magasin2", { roleIds: [strong] }))).status).toBe(403);
     ok(await manager.put(`/core/users/${id}`, user("magasin2", { name: "Autre nom", roleIds: [strong], password: "" })));
     expect((await admin.post("/core/users", user("magasin2"))).status).toBe(409);
+    // in two steps: without its roles, or under another name, the account would be a weak one
+    const same = { name: "Autre nom", password: "" };
+    for (const change of [{ roleIds: [] }, { roleIds: [plain] }, { roleIds: [strong], isActive: false }]) expect((await manager.put(`/core/users/${id}`, user("magasin2", { ...same, ...change }))).status).toBe(403);
+    expect((await manager.put(`/core/users/${id}`, user("magasin3", { ...same, roleIds: [strong] }))).status).toBe(403);
+    expect((await manager.del(`/core/users/${id}`)).status).toBe(403);
+    ok(await admin.post("/core/users", user("faible", { roleIds: [plain] })).then(({ data }) => manager.del(`/core/users/${data.id}`)));
+  });
+
+  it("does not give a right reserved to administrators through a role that has the whole module", async () => {
+    const sales = ok(await admin.post("/core/roles", { name: "Toutes les ventes", permissions: ["sales.*"] }));
+    const keep = { name: sales.name, description: null };
+    expect((await manager.put(`/core/roles/${sales.id}`, { ...keep, permissions: ["sales.*", "sales.invoice.correct"] })).status).toBe(403);
+    ok(await manager.put(`/core/roles/${sales.id}`, { ...keep, permissions: ["sales.*", "sales.quote.view"] }));
+  });
+
+  it("archives an article only with the right to", async () => {
+    const editor = ok(await admin.post("/core/roles", { name: "Fiches", permissions: ["products.items.view", "products.items.edit"] }));
+    ok(await admin.post("/core/users", user("fiches", { roleIds: [editor.id] })));
+    const clerk = await session("fiches", "un-bon-secret");
+    const item = await newProduct("SEC-ARCHIVE");
+    const card = (isActive: boolean) => ({ sku: "SEC-ARCHIVE", name: "Article", variants: [{ sku: "SEC-ARCHIVE" }], isActive });
+    expect((await clerk.post(`/products/items/${item.id}/archive`, { active: false })).status).toBe(403);
+    expect(ok(await clerk.put(`/products/items/${item.id}`, card(false))).isActive).toBe(true);
+    expect(ok(await admin.put(`/products/items/${item.id}`, card(false))).isActive).toBe(false);
+    expect(ok(await clerk.put(`/products/items/${item.id}`, card(true))).isActive).toBe(false);
   });
 
   it("limits wrong passwords whatever address is claimed", async () => {
