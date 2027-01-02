@@ -197,6 +197,13 @@ describe("the templates that come with the application", () => {
     expect(printed("sales.quote", data)).toContain("Brouillon — document sans valeur");
     expect(printed("sales.quote", data)).toContain("BROUILLON #9");
   });
+  it("names the invoice an avoir is for", () => {
+    const avoir = { id: 9, type: "credit_note" as const, status: "validated" as const, number: "AV26-00003", date: "2026-03-02", dueDate: null, reference: "CHANTIER-12", notes: null, gross: 0, discount: 0, net: 0, fodec: 0, tax: 0, stamp: 0, total: 0, taxGroups: [], lines: [], sources: [{ number: "FA26-00592", date: "2026-02-14" }], createdByName: null, validatedByName: null, cancelReason: null, customer: null };
+    const print = (d: Parameters<typeof salesPrintData>[0]) => printed("sales.credit_note", salesPrintData(d, { name: "X" }, { fodecBp: 100, footer: "", invoiceTerms: "" }));
+    expect(print(avoir)).toContain("Facture d'origine : FA26-00592 du 14/02/2026");
+    expect(print(avoir)).toContain("Net à votre crédit");
+    expect(print({ ...avoir, sources: [], reference: "FA19-7" })).toContain("Facture d'origine : FA19-7");
+  });
   it("never shows a price on a receipt", () => {
     for (const preset of ["classic", "framed", "modern", "ticket"] as const) expect(printed("purchases.receipt", samplePrintData("purchases.receipt"), preset)).not.toMatch(/11,500|Total HT/);
   });

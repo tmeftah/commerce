@@ -10,7 +10,7 @@ import { requireAuth, requireOwnPassword } from "./core/auth";
 import { authRoutes } from "./core/auth.routes";
 import { themeRoutes } from "./core/theme";
 import { db } from "./db/client";
-import { AppError } from "./lib/errors";
+import { AppError, fromSqliteError } from "./lib/errors";
 import { resolveModules } from "./modules/registry";
 import type { AppEnv, SearchHit } from "./modules/types";
 
@@ -69,7 +69,9 @@ export function createApp() {
     app.get("*", (c) => c.html(index));
   }
 
-  app.onError((err, c) => {
+  app.onError((thrown, c) => {
+    // something deleted in the meantime by someone else is an answer to give, not a breakdown
+    const err = thrown instanceof AppError ? thrown : fromSqliteError(thrown) ?? thrown;
     if (err instanceof AppError) {
       return c.json({ error: { code: err.code, message: err.message, fields: err.fields } }, err.status as 400);
     }
