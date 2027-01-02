@@ -35,6 +35,13 @@ async function writeBackup(file: string, source: Database.Database, accept: (par
   try {
     await source.backup(part);
     assertSound(part);
+    // one file, that can be read without leaving a -wal and a -shm next to it
+    const copy = new Database(part);
+    try {
+      copy.pragma("journal_mode = DELETE");
+    } finally {
+      copy.close();
+    }
     if (accept(part)) fs.renameSync(part, file);
   } finally {
     for (const ext of ["", "-wal", "-shm", "-journal"]) fs.rmSync(part + ext, { force: true });

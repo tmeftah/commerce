@@ -117,6 +117,16 @@ describe("when something is wrong with the server", () => {
     disk.mockRestore();
   });
 
+  it("leaves one file per backup, before and after it is restored", async () => {
+    const { backupDatabase } = await import("./lib/backup");
+    const { restoreDatabase } = await import("./lib/restore");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "commerce-one-file-"));
+    dirs.push(dir);
+    const file = await backupDatabase(dir);
+    await restoreDatabase(file, path.join(dir, "restored.db"));
+    expect(fs.readdirSync(dir).sort()).toEqual([path.basename(file), "restored.db"]);
+  });
+
   it("refuses a backup made by a newer version", async () => {
     const { sqlite } = await import("./db/client");
     const { restoreDatabase } = await import("./lib/restore");
