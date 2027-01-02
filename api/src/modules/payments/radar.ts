@@ -49,15 +49,21 @@ export function paymentsRadar(kinds: PartyKind[], today: string, settings: Radar
     const nameOf = new Map(balances.map((b) => [b.id, b.name]));
     const statement = (id: number) => `/payments/statement/${SLUG[kind]}/${id}`;
 
-    const late = open.filter((d) => d.dueDate && d.dueDate < today);
+    // as the balances say: whoever has paid in advance, or has a credit note, is not late for that part
+    const byParty = new Map(balances.filter((b) => b.overdue > 0).map((b) => [b.id, b.overdue]));
+    const late = open.filter((d) => d.dueDate && d.dueDate < today && byParty.has(d.partyId));
+    const overdue = sum([...byParty.values()], (n) => n);
     const veryLate = late.filter((d) => daysBetween(d.dueDate!, today) > settings.lateDays);
-    const byParty = new Map<number, number>();
-    for (const d of late) byParty.set(d.partyId, (byParty.get(d.partyId) ?? 0) + d.remaining);
+    const capped = (docs: typeof late) => {
+      const by = new Map<number, number>();
+      for (const d of docs) by.set(d.partyId, (by.get(d.partyId) ?? 0) + d.remaining);
+      return sum([...by], ([id, n]) => Math.min(n, byParty.get(id)!));
+    };
     const url = `/payments/balances/${SLUG[kind]}?filter=overdue`;
     if (late.length) {
-      const old = sum(veryLate, (d) => d.remaining);
+      const old = capped(veryLate);
       signals.push({
-        id: `payments.overdue.${kind}`, area: "money", level: veryLate.length ? "act" : "watch", amount: sum(late, (d) => d.remaining), url,
+        id: `payments.overdue.${kind}`, area: "money", level: veryLate.length ? "act" : "watch", amount: overdue, url,
         title: customer ? plural(byParty.size, "client en retard de paiement", "clients en retard de paiement") : plural(late.length, "facture fournisseur échue", "factures fournisseurs échues"),
         detail: old
           ? `Dont ${formatAmount(old)} DT depuis plus de ${settings.lateDays} jours. ${customer ? "Relancez ces clients en premier." : "Réglez-les ou convenez d'une date avec le fournisseur."}`
@@ -97,8 +103,7 @@ export function paymentsRadar(kinds: PartyKind[], today: string, settings: Radar
     }
 
     const owed = sum(balances, (b) => Math.max(0, b.balance));
-    const older = AGING_BUCKETS.slice(2).reduce((s, k) => s + sum(balances, (b) => b.aging[k.key]), 0);
-    const overdue = sum(late, (d) => d.remaining);
+    const older = sum(balances, (b) => Math.min(b.overdue, sum(AGING_BUCKETS.slice(2), (k) => b.aging[k.key])));
     if (customer) figures.push(collected(today, range));
     figures.push({
       id: `payments.owed.${kind}`, area: "money", better: "down",
@@ -106,7 +111,13 @@ export function paymentsRadar(kinds: PartyKind[], today: string, settings: Radar
       insight: overdue ? { text: customer ? `${formatAmount(overdue)} DT que vos clients auraient déjà dû payer.` : `${formatAmount(overdue)} DT de factures fournisseurs sont échus.`, impact: overdue, tone: "bad" } : undefined,
       label: customer ? "Dû par les clients" : "Dû aux fournisseurs", value: owed, unit: "amount", note: overdue ? `dont ${formatAmount(overdue)} en retard${older ? `, ${formatAmount(older)} depuis plus de 30 j` : ""}` : "Aucun retard", url: `/payments/balances/${SLUG[kind]}` });
     const direction = customer ? "in" as const : "out" as const;
-    for (const d of open) flows.push({ date: d.dueDate ?? d.date, direction, amount: d.remaining });
+    // what was paid in advance or credited will not come again: the oldest documents use it first
+    const ahead = new Map(balances.map((b) => [b.id, sum(Object.values(b.aging), (n) => n) - Math.max(0, b.balance)]));
+    for (const d of open) {
+      const covered = Math.min(d.remaining, Math.max(0, ahead.get(d.partyId) ?? 0));
+      ahead.set(d.partyId, (ahead.get(d.partyId) ?? 0) - covered);
+      if (d.remaining > covered) flows.push({ date: d.dueDate ?? d.date, direction, amount: d.remaining - covered });
+    }
     // a cheque without a date, or past it, is cashed any day now
     for (const p of waiting) flows.push({ date: p.dueDate && p.dueDate > today ? p.dueDate : today, direction, amount: p.amount });
   }

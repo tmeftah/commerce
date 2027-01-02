@@ -6,7 +6,7 @@ import {
   type InstrumentStatus, type PartyKind, type PaymentDirection, type PaymentMethod, type SettlementState,
 } from "@app/shared";
 import { api } from "@/lib/api";
-import { cn, formatDate, narrowStale, useDebounced } from "@/lib/utils";
+import { cn, formatDate, narrowStale, todayISO, useDebounced } from "@/lib/utils";
 import { Autocomplete } from "@/components/ui/combobox";
 import { AmountInput } from "@/components/ui/input";
 import { Badge, Dot } from "@/components/ui/misc";
@@ -115,7 +115,7 @@ export function AllocationTable({ kind, docs, value, alloc, onChange, errors }: 
   errors?: Record<string, string>;
 }) {
   const allocated = Object.values(alloc).reduce((s, n) => s + n, 0);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayISO();
   const module = DOC_MODULE[kind];
   if (!docs.length) return <div className="px-4 py-6 text-center text-[12.5px] text-fg-subtle">Aucun document à régler : le montant restera en acompte sur le compte.</div>;
   return (

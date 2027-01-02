@@ -357,14 +357,6 @@ export const MESSAGES: MessageHelp[] = [
     article: "cheques-et-traites",
   },
   {
-    id: "representer",
-    title: "Les documents de cet effet ont été réglés autrement depuis",
-    match: /réglés autrement depuis/i,
-    why: "Le client a déjà payé ces factures par un autre moyen. Représenter le chèque les réglerait deux fois.",
-    fix: ["Rendez le chèque au client, ou modifiez son lettrage pour l'affecter à d'autres factures."],
-    article: "cheques-et-traites",
-  },
-  {
     id: "pas-de-retenue",
     title: "Ce règlement n'a pas de retenue à la source",
     match: /n'a pas de retenue à la source|n'a pas un taux de|base de la retenue/i,

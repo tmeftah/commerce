@@ -404,9 +404,9 @@ export const paymentsModule: ApiModule = {
         const res = db.transaction((tx) => {
           const kinds = tx.selectDistinct({ k: payments.partyKind }).from(payments).where(inArray(payments.id, input.ids)).all();
           for (const k of kinds) assertKind(user, k.k, "view");
-          const depositId = instrumentAction(tx, input.ids, input.action, input, user.id);
-          audit(user, `instrument.${input.action}`, "payments.payment", input.ids.length === 1 ? input.ids[0] : null, `${input.ids.length} effet(s)`, { ids: input.ids, reason: input.reason, depositId }, tx);
-          return { depositId };
+          const { depositId, freed } = instrumentAction(tx, input.ids, input.action, input, user.id);
+          audit(user, `instrument.${input.action}`, "payments.payment", input.ids.length === 1 ? input.ids[0] : null, `${input.ids.length} effet(s)`, { ids: input.ids, date: input.date, reason: input.reason, depositId, ...(freed.length ? { freed } : {}) }, tx);
+          return { depositId, freed };
         });
         return c.json(res);
       })

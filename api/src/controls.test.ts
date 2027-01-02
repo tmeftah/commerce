@@ -230,10 +230,11 @@ describe("money controls", () => {
     for (const n of ["C-1", "C-2"]) ids.push(ok(await pay(who, { amount: half, method: "check", instrumentNumber: n, allocations: [{ documentId: inv.id, amount: half }] })).id);
     ok(await admin.post("/payments/instruments", { ids, action: "rejected", date: today(), reason: "Sans provision" }));
     ok(await pay(who, { amount: half, allocations: [{ documentId: inv.id, amount: half }] }));
-    expect((await admin.post("/payments/instruments", { ids, action: "pending", date: today() })).status).toBe(409);
-    expect((await settlement(inv.id)).settled).toBe(half);
-    ok(await admin.post("/payments/instruments", { ids: [ids[0]], action: "pending", date: today() }));
+    // the second finds nothing left to settle: its money is an advance, and the user is told
+    const again = ok(await admin.post("/payments/instruments", { ids, action: "pending", date: today() }));
+    expect(again.freed).toEqual([{ number: expect.any(String), amount: half }]);
     expect((await settlement(inv.id)).remaining).toBe(0);
+    expect((await admin.get(`/payments/statement/customer/${who}`)).data.summary).toMatchObject({ balance: -half, unallocated: half });
   });
 });
 
