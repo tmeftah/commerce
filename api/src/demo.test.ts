@@ -86,6 +86,14 @@ describe("demo data", () => {
     expect(new Set(users.filter((u) => !u.isSuperadmin).map((u) => u.roles)).size).toBeGreaterThan(2);
   });
 
+  it("searches % as it is in the lists of documents", async () => {
+    for (const url of ["/sales/documents?type=invoice", "/purchases/documents?type=invoice", "/payments/payments?", "/payments/deposits?", "/stock/movements?"]) {
+      const total = async (q: string) => (await gerant.get(`${url}&q=${encodeURIComponent(q)}`)).data.total as number;
+      expect(await total(""), url).toBeGreaterThan(0);
+      expect(await total("%"), url).toBe(0);
+    }
+  });
+
   it("gives each demo account its own role", async () => {
     const clerk = await session("commercial", "demo1234");
     expect((await clerk.get("/payments/payments")).status).toBe(403);

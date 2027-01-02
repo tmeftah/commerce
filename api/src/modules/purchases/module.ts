@@ -9,6 +9,7 @@ import { assertOpenPeriod, audit, setSetting } from "../../core/services";
 import { db, type Tx } from "../../db/client";
 import { assertNotInvoicedAgain, candidateDocuments, doubleEntries, keptQuantity, openQuantitySql, setOrderClosed } from "../../lib/chain";
 import { conflict, forbidden, notFound } from "../../lib/errors";
+import { contains } from "../../lib/search";
 import { body, draftsInput, frDate, idParam, localToday, pageQuery, paged, sentVersion, zStr } from "../../lib/http";
 import { byText, sorting } from "../../lib/sort";
 import { enrichRows, isModuleEnabled, runHook, type PurchaseDocumentEvent } from "../hooks";
@@ -104,7 +105,7 @@ const documentsRoutes = new Hono<AppEnv>()
       qs.from ? gte(purchaseDocuments.date, qs.from) : undefined,
       qs.to ? lte(purchaseDocuments.date, qs.to) : undefined,
       tagWhere(tags, { supplier: purchaseDocuments.supplierId, user: purchaseDocuments.createdBy, date: purchaseDocuments.date, amount: purchaseDocuments.total, pay: (state) => runHook("purchases.documents.payState", state)[0] }, user),
-      ...words.map((w) => or(like(purchaseDocuments.number, `%${w}%`), like(suppliers.search, `%${w}%`), like(purchaseDocuments.supplierReference, `%${w}%`))),
+      ...words.map((w) => or(contains(purchaseDocuments.number, w), contains(suppliers.search, w), contains(purchaseDocuments.supplierReference, w))),
     );
     const order = sorting(qs.sort, {
       number: purchaseDocuments.number, date: purchaseDocuments.date, supplier: byText(suppliers.name), ref: byText(purchaseDocuments.supplierReference), due: purchaseDocuments.dueDate, net: purchaseDocuments.net, total: purchaseDocuments.total, user: byText(users.name),
@@ -358,7 +359,7 @@ export const purchasesModule: ApiModule = {
         const items = db
           .select({ id: suppliers.id, code: suppliers.code, name: suppliers.name, city: suppliers.city, matriculeFiscal: suppliers.matriculeFiscal, paymentTermsDays: suppliers.paymentTermsDays })
           .from(suppliers)
-          .where(and(eq(suppliers.isActive, true), ...words.map((w) => like(suppliers.search, `%${w}%`))))
+          .where(and(eq(suppliers.isActive, true), ...words.map((w) => contains(suppliers.search, w))))
           .orderBy(suppliers.name)
           .limit(p.pageSize)
           .all();

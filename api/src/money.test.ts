@@ -225,6 +225,14 @@ describe("the same payment sent several times at once", () => {
   });
 });
 
+it("accepts a payment whose invoice is left at 0: it stays an advance", async () => {
+  const id = await party("customer");
+  const inv = await invoice("customer", id, 100_000);
+  const r = await pay("customer", id, 50_000, { allocations: [{ documentId: inv.id, amount: 0 }] });
+  expect(r.status).toBe(201);
+  expect(await remaining("customer", inv.id)).toBe(inv.total);
+});
+
 describe("a payment cancelled while something else happens to it", () => {
   it("is cancelled once", async () => {
     const p = await ok(pay("customer", await party("customer"), 50_000));

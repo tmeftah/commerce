@@ -8,6 +8,7 @@ import { users } from "../../core/schema";
 import { assertOpenPeriod, audit, setSetting } from "../../core/services";
 import { db } from "../../db/client";
 import { conflict, forbidden, notFound, validationError } from "../../lib/errors";
+import { contains } from "../../lib/search";
 import { body, idParam, localToday, pageQuery, paged, zStr } from "../../lib/http";
 import { byLabel, byText, sorting, sortRows } from "../../lib/sort";
 import { isModuleEnabled } from "../hooks";
@@ -72,7 +73,7 @@ function listWhere(user: AuthUser, qs: Record<string, string | undefined>, q: st
     qs.to ? lte(qs.dateField === "due" ? payments.dueDate : payments.date, qs.to) : undefined,
     tagWhere(readTags(qs.tags), { customer: payments.customerId, supplier: payments.supplierId, user: payments.createdBy, date: qs.dateField === "due" ? payments.dueDate : payments.date, amount: payments.amount, method: payments.method }, user),
     qs.unallocated === "1" ? sql`${payments.amount} + ${payments.withholding} > (${allocatedSql})` : undefined,
-    ...words.map((w) => or(like(payments.number, `%${w.toUpperCase()}%`), like(payments.instrumentNumber, `%${w}%`), like(payments.reference, `%${w}%`), like(customers.search, `%${w}%`), like(suppliers.search, `%${w}%`))),
+    ...words.map((w) => or(contains(payments.number, w.toUpperCase()), contains(payments.instrumentNumber, w), contains(payments.reference, w), contains(customers.search, w), contains(suppliers.search, w))),
   );
 }
 
@@ -100,7 +101,7 @@ function listWithholdings(kind: PartyKind, qs: Record<string, string | undefined
     Number(qs.rate) ? eq(payments.withholdingBp, Number(qs.rate)) : undefined,
     qs.missing === "1" ? sql`coalesce(${payments.withholdingRef}, '') = ''` : undefined,
     ...normalizeSearch(p.q).split(" ").filter(Boolean).map((w) =>
-      or(like(payments.number, `%${w.toUpperCase()}%`), like(payments.withholdingRef, `%${w}%`), like(customers.search, `%${w}%`), like(suppliers.search, `%${w}%`))),
+      or(contains(payments.number, w.toUpperCase()), contains(payments.withholdingRef, w), contains(customers.search, w), contains(suppliers.search, w))),
   );
   const sums = {
     count: count(),
@@ -299,7 +300,7 @@ export const paymentsModule: ApiModule = {
         const ids = db
           .select({ id: t.id })
           .from(t)
-          .where(and(eq(t.isActive, true), ...words.map((w) => like(t.search, `%${w}%`))))
+          .where(and(eq(t.isActive, true), ...words.map((w) => contains(t.search, w))))
           .orderBy(t.name)
           .limit(p.pageSize)
           .all()
@@ -415,7 +416,7 @@ export const paymentsModule: ApiModule = {
       .get("/deposits", (c) => {
         assertKind(c.get("user"), "customer", "view");
         const p = pageQuery(c);
-        const where = p.q ? or(like(paymentDeposits.number, `%${p.q.toUpperCase()}%`), like(paymentDeposits.bank, `%${p.q}%`)) : undefined;
+        const where = p.q ? or(contains(paymentDeposits.number, p.q.toUpperCase()), contains(paymentDeposits.bank, p.q)) : undefined;
         // counted once for all deposits: one by one, SQLite would read every payment for each
         const held = db.select({
           depositId: payments.depositId, n: count().as("n"), total: sql<number>`sum(${payments.amount})`.as("total"),

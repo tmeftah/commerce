@@ -7,6 +7,7 @@ import { users } from "../../core/schema";
 import { assertPostingDate, getSetting, nextSequence } from "../../core/services";
 import { db, type Tx } from "../../db/client";
 import { nextFreeNumber } from "../../lib/numbering";
+import { escapeLike } from "../../lib/search";
 import { ChainQuota, keptQuantity } from "../../lib/chain";
 import { AppError, conflict, notFound, validationError } from "../../lib/errors";
 import { frDate, localToday } from "../../lib/http";
@@ -292,8 +293,9 @@ export function writePayment(tx: Tx, input: PaymentInput, userId: number | null)
     })
     .returning({ id: payments.id })
     .get();
-  if (input.allocations.length) {
-    tx.insert(paymentAllocations).values(input.allocations.filter((a) => a.amount > 0).map((a) => ({ module: MODULE_OF[kind], documentId: a.documentId, paymentId: row.id, amount: a.amount }))).run();
+  const settled = input.allocations.filter((a) => a.amount > 0);
+  if (settled.length) {
+    tx.insert(paymentAllocations).values(settled.map((a) => ({ module: MODULE_OF[kind], documentId: a.documentId, paymentId: row.id, amount: a.amount }))).run();
   }
   matchRefund(tx, row.id);
   return row.id;
@@ -475,7 +477,7 @@ export function partyBalances(tx: Tx, kind: PartyKind, opts: { partyIds?: number
   const reverse: PaymentDirection = normal === "in" ? "out" : "in";
   const where: SQL[] = [];
   if (opts.partyIds) where.push(opts.partyIds.length ? sql`x.id in (${sql.join(opts.partyIds.map((i) => sql`${i}`), sql`, `)})` : sql`0`);
-  for (const w of opts.q ?? []) where.push(sql`x.search like ${"%" + w + "%"}`);
+  for (const w of opts.q ?? []) where.push(sql`x.search like ${`%${escapeLike(w)}%`} escape '\\'`);
   const rows = tx.all<Omit<BalanceRow, "balance" | "overdue" | "aging" | "unallocated">>(sql`
     select x.id, x.code, x.name, x.city, ${kind === "customer" ? sql.raw("x.credit_limit") : sql`null`} as creditLimit,
       ${docSumSql(kind, id, "invoice")} as invoiced, ${docSumSql(kind, id, "credit_note")} as credited,

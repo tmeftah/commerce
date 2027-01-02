@@ -7,6 +7,7 @@ import { db } from "../../db/client";
 import { raw } from "../../db/raw";
 import { notFound, validationError } from "../../lib/errors";
 import { body, frDate, idParam, localToday, pageQuery, paged, pathParam, zDate, zId, zInt, zOptId, zOptStr, zStr } from "../../lib/http";
+import { escapeLike } from "../../lib/search";
 import { buildXlsx } from "../../lib/xlsx";
 import { runHook } from "../hooks";
 import type { AppEnv } from "../types";
@@ -48,7 +49,7 @@ const zJournal = z.string().refine((j) => j !== "AN" && (j in JOURNALS || ledger
 const ownJournals = z.array(z.object({ code: z.string().trim().toUpperCase().regex(/^[A-Z][A-Z0-9]{1,3}$/, "De 2 à 4 lettres ou chiffres, une lettre d'abord."), label: zStr(60), account: zAccount.nullable() })).max(30);
 const modelInput = z.object({ name: zStr(80), monthly: z.boolean(), journal: zJournal, label: zStr(200), lines: z.array(lineInput).max(100) });
 const entryInput = z.object({ modelId: zOptId, journal: zJournal, date: zDate, label: zStr(200), piece: zOptStr(60), lines: z.array(lineInput).max(300) });
-const operationInput = z.object({ date: zDate, piece: zOptStr(60) }).catchall(z.union([z.array(z.object({ kind: z.string().max(20), ht: z.number().int().min(-10_000_000_000_000).max(10_000_000_000_000), vatBp: z.number().int().min(0).max(10_000) })).max(50), z.string().max(300), z.number().int().min(0).max(10_000_000_000_000), z.boolean(), z.null()]));
+const operationInput = z.object({ date: zDate, piece: zOptStr(60), treasury: z.string().max(10).nullish() }).catchall(z.union([z.array(z.object({ kind: z.string().max(20), ht: z.number().int().min(-10_000_000_000_000).max(10_000_000_000_000), vatBp: z.number().int().min(0).max(10_000) })).max(50), z.string().max(300), z.number().int().min(0).max(10_000_000_000_000), z.boolean(), z.null()]));
 const operationId = z.enum(OPERATIONS.map((o) => o.id) as [OperationId, ...OperationId[]]);
 const assetInput = z.object({ label: zStr(200), account: zAccount, startDate: zDate, cost: zInt(1), rateBp: zInt().max(10_000, "100 % au plus."), openingDepreciation: zAmount, entryId: zOptId, notes: zOptStr(1000) });
 
@@ -89,8 +90,8 @@ const entries = new Hono<AppEnv>()
     if (q.account) add("exists (select 1 from ledger_lines x where x.entry_id = e.id and x.account like ?)", `${q.account.replace(/\D/g, "")}%`);
     for (const w of words.split(" ").filter(Boolean)) {
       const n = Number(w.replace(",", "."));
-      add(`(sort_text(e.label) like ? or lower(e.piece) like ? or lower(e.number) like ?${Number.isFinite(n) ? " or exists (select 1 from ledger_lines x where x.entry_id = e.id and (x.debit = ? or x.credit = ? or x.account like ?))" : ""})`,
-        `%${w}%`, `%${w}%`, `%${w}%`, ...(Number.isFinite(n) ? [Math.round(n * 1000), Math.round(n * 1000), `${w}%`] : []));
+      add(`(sort_text(e.label) like ? escape '\\' or lower(e.piece) like ? escape '\\' or lower(e.number) like ? escape '\\'${Number.isFinite(n) ? " or exists (select 1 from ledger_lines x where x.entry_id = e.id and (x.debit = ? or x.credit = ? or x.account like ?))" : ""})`,
+        ...Array<string>(3).fill(`%${escapeLike(w)}%`), ...(Number.isFinite(n) ? [Math.round(n * 1000), Math.round(n * 1000), `${w}%`] : []));
     }
     const cond = where.join(" and ");
     const total = raw().get<{ n: number }>(`select count(*) as n from ledger_entries e where ${cond}`, ...args)!;
