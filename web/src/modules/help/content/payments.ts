@@ -48,6 +48,7 @@ export const PAYMENTS: Article[] = [
         "Cochez-le et cliquez sur {{Impayés}}, avec le motif donné par la banque.",
         "Ses factures redeviennent dues : le client apparaît de nouveau en retard.",
         "La banque accepte de le représenter ? Onglet {{Impayés}}, {{Représenter}}. Le client paie autrement ? Faites un nouvel encaissement.",
+        "Représenté alors que ses factures ont été payées entre-temps, il règle ce qui reste dû et le surplus devient un acompte.",
       ] },
       { t: "p", x: "Les chèques que **vous** donnez à vos fournisseurs sont dans {{Effets émis}}. Marquez-les {{Débités}} quand ils passent sur votre compte." },
     ],

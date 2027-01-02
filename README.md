@@ -561,7 +561,8 @@ The screens use plain names (`ABC_GROUPS`), the letter is only a mark. Articles 
 - **Duplicate cheques.** Recording a cheque that already exists asks for confirmation.
 - **Cheques and traites** go through the portfolio (*Effets*):
   - en portefeuille → remis en banque (bordereau de remise `RB`, printed) → encaissé
-  - an impayé no longer settles anything, so its invoices are due again; it can be presented again
+  - an impayé no longer settles anything, so its invoices are due again; it can be presented again: it then settles
+    what they still have left to pay, and the rest is an advance
   - effects we issue to suppliers are tracked until debited
 - **Retenue à la source.** On supplier payments from the threshold (1 000 DT TTC by default) the
   form proposes the first configured rate. The settled amount is net paid + retenue, and the
