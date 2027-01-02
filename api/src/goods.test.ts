@@ -57,6 +57,32 @@ beforeAll(async () => {
 });
 afterAll(stopApp);
 
+describe("two requests at once", () => {
+  it("cancel a receipt once", async () => {
+    const v = await article("DEUX-1");
+    await buy("receipt", [line(v, 10)]);
+    const r = await buy("receipt", [line(v, 4)]);
+    const twice = await Promise.all([1, 2].map(() => admin.post(`/purchases/documents/${r.id}/cancel`, { reason: "double clic" })));
+    expect(twice.map((x) => x.status).sort()).toEqual([200, 409]);
+    expect((await level("DEUX-1")).onHand).toBe(10);
+  });
+
+  it("validate a document or an operation once, and never empty the same stock twice", async () => {
+    const v = await article("DEUX-2");
+    await post(await operation("adjustment", main, [[v, 5]]));
+    const op = await operation("adjustment", main, [[v, 2]]);
+    expect((await Promise.all([1, 2].map(() => admin.post(`/stock/operations/${op}/validate`)))).map((x) => x.status).sort()).toEqual([200, 409]);
+    expect((await level("DEUX-2")).onHand).toBe(7);
+    const [a, b] = [await operation("adjustment", main, [[v, -5]]), await operation("adjustment", main, [[v, -5]])];
+    const weak = ok(await admin.post("/core/roles", { name: "Inventoriste", permissions: ["stock.levels.view", "stock.movements.view", "stock.adjustments.manage", "stock.counts.manage", "stock.operations.validate"] }));
+    ok(await admin.post("/core/users", { username: "invent", name: "Inventoriste", roleIds: [weak.id], password: "invent-pass" }));
+    const who = await session("invent", "invent-pass");
+    const both = await Promise.all([a, b].map((id) => who.post(`/stock/operations/${id}/validate`)));
+    expect(both.map((x) => x.status).sort()).toEqual([200, 409]);
+    expect((await level("DEUX-2")).onHand).toBe(2);
+  });
+});
+
 describe("services", () => {
   it("never enter the stock when the invoice of a BL or a receipt is cancelled", async () => {
     const v = await article("SERV-1");
