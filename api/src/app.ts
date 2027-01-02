@@ -26,6 +26,7 @@ export function contentPolicy(index: string) {
   return {
     defaultSrc: ["'self'"], scriptSrc: ["'self'", ...inline], styleSrc: ["'self'", "'unsafe-inline'"],
     imgSrc: ["'self'", "data:", "blob:"], fontSrc: ["'self'", "data:"],
+    workerSrc: ["'self'", "blob:"], // the reader of Excel files unpacks a large one apart
     objectSrc: ["'none'"], baseUri: ["'none'"], formAction: ["'self'"], frameAncestors: ["'self'"],
   };
 }

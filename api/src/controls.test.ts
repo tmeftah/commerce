@@ -423,7 +423,7 @@ describe("security", () => {
     for (const type of ["text/plain; x=application/json", "text/plain", ""]) expect((await send({ "content-type": type })).status, type).toBe(415);
     const r = await app.request("http://test/api/health");
     expect(r.headers.get("cache-control")).toBe("no-store");
-    expect(r.headers.get("content-security-policy")).toMatch(/default-src 'self'; script-src 'self';.*object-src 'none'/);
+    expect(r.headers.get("content-security-policy")).toMatch(/default-src 'self'; script-src 'self';.*worker-src 'self' blob:;.*object-src 'none'/); // blob: large Excel files are unpacked in a worker
     expect((await app.request("http://test/api/theme/style.css")).headers.get("cache-control")).toBe("no-cache");
   });
 
