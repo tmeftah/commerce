@@ -79,7 +79,7 @@ export interface Payment {
   createdAt: string;
   cancelledAt: string | null;
   cancelReason: string | null;
-  allocations: { id: number; documentId: number; amount: number; type: string; number: string; date: string; dueDate: string | null; total: number; status: string }[];
+  allocations: { id: number; documentId: number; amount: number; type: string; number: string; supplierReference: string | null; date: string; dueDate: string | null; total: number; status: string }[];
   allocated: number;
   unallocated: number;
   /** Part given back to the party (or, on a refund, the advances it gives back). */

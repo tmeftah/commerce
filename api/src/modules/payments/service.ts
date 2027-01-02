@@ -359,8 +359,8 @@ export function loadPayment(id: number) {
   if (!p) return null;
   const module = MODULE_OF[p.partyKind];
   const t = DOC_TABLE[module];
-  const allocations = db.all<{ id: number; documentId: number; amount: number; type: string; number: string; date: string; dueDate: string | null; total: number; status: string }>(sql`
-    select a.id, a.document_id as documentId, a.amount, d.type, d.number, d.date, d.due_date as dueDate, d.total, d.status
+  const allocations = db.all<{ id: number; documentId: number; amount: number; type: string; number: string; supplierReference: string | null; date: string; dueDate: string | null; total: number; status: string }>(sql`
+    select a.id, a.document_id as documentId, a.amount, d.type, d.number, ${module === "purchases" ? sql.raw("d.supplier_reference") : sql`null`} as supplierReference, d.date, d.due_date as dueDate, d.total, d.status
     from payment_allocations a join ${t.table} d on d.id = a.document_id
     where a.payment_id = ${id} order by d.date, d.id`);
   const party = p.partyKind === "customer"

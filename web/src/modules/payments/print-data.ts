@@ -13,12 +13,15 @@ export const receiptKind = (p: Pick<Payment, "withholding" | "partyKind">): Prin
 export function paymentPrintData(p: Payment, company: Company, settings: PaymentSettings): PrintData {
   const certificate = receiptKind(p) === "payments.certificate";
   const cancelled = p.status === "cancelled";
+  const bounced = !cancelled && p.instrumentStatus === "rejected";
   const fields = {
     ...companyFields(company), ...partyFields("Tiers", p.party), "Tiers.Libelle": p.partyKind === "customer" ? "Client" : "Fournisseur",
-    "Document.Date": p.date, "Document.Mention": cancelled ? `Règlement annulé${p.cancelReason ? ` — ${p.cancelReason}` : ""}` : null,
+    "Document.Date": p.date, "Document.Mention": cancelled ? `Règlement annulé${p.cancelReason ? ` — ${p.cancelReason}` : ""}` : bounced ? `Effet impayé le ${formatDate(p.rejectedAt)}${p.rejectReason ? ` — ${p.rejectReason}` : ""}` : null,
     "Reglement.Numero": p.number, "Reglement.Mode": PAYMENT_METHOD_LABELS[p.method], "Reglement.NumeroEffet": p.instrumentNumber, "Reglement.Banque": p.bank, "Reglement.Echeance": p.dueDate, "Reglement.Notes": p.notes,
   };
-  const watermark = cancelled ? "ANNULÉ" : undefined;
+  const watermark = cancelled ? "ANNULÉ" : bounced ? "IMPAYÉ" : undefined;
+  // the supplier knows an invoice by their own number
+  const numberOf = (a: Payment["allocations"][number]) => a.supplierReference || a.number;
   if (certificate) {
     const nature = tejOperation(operationOf(p.withholdingCode, p.withholdingBp))?.label ?? settings.withholdingRates.find((r) => r.bp === p.withholdingBp && !r.code)?.label;
     return {
@@ -26,7 +29,7 @@ export function paymentPrintData(p: Payment, company: Company, settings: Payment
       fields: {
         ...fields, "Document.Titre": "Certificat de retenue à la source", "Document.Numero": p.withholdingRef ?? p.number,
         "Retenue.Nature": nature ?? "Retenue à la source", "Retenue.Base": p.withholdingBase, "Retenue.Taux": p.withholdingBp, "Retenue.Montant": p.withholding, "Retenue.Net": p.amount,
-        "Retenue.TimbreExclu": Math.max(0, p.amount + p.withholding - p.withholdingBase), "Retenue.Factures": p.allocations.map((a) => a.number).join(", "),
+        "Retenue.TimbreExclu": Math.max(0, p.amount + p.withholding - p.withholdingBase), "Retenue.Factures": p.allocations.map(numberOf).join(", "),
       },
     };
   }
@@ -37,7 +40,7 @@ export function paymentPrintData(p: Payment, company: Company, settings: Payment
       "Reglement.Sens": p.direction === "in" ? "Reçu de" : "Payé à", "Reglement.Montant": p.amount, "Reglement.Retenue": p.withholding, "Reglement.TauxRetenue": p.withholding ? p.withholdingBp : null, "Reglement.CertificatRetenue": p.withholdingRef,
       "Reglement.Acompte": Math.max(0, p.unallocated), "Reglement.Reserve": p.method === "check" || p.method === "draft" ? "Sous réserve d'encaissement." : null,
     },
-    lines: p.allocations.map((a) => ({ "Ligne.Numero": a.number, "Ligne.Date": a.date, "Ligne.TotalTTC": a.total, "Ligne.Regle": a.amount })),
+    lines: p.allocations.map((a) => ({ "Ligne.Numero": numberOf(a), "Ligne.Date": a.date, "Ligne.TotalTTC": a.total, "Ligne.Regle": a.amount })),
   };
 }
 
@@ -64,8 +67,8 @@ export function statementPrintData(st: Statement, kind: PartyKind, from: string,
     fields: {
       ...companyFields(company), ...partyFields("Tiers", st.party), "Tiers.Libelle": kind === "customer" ? "Client" : "Fournisseur",
       "Document.Titre": "Relevé de compte", "Document.Date": todayISO(), "Releve.Periode": `${from ? `du ${formatDate(from)}` : "depuis l'origine"} ${to ? `au ${formatDate(to)}` : "à ce jour"}`,
-      "Releve.Du": from || null, "Releve.Au": st.lines.at(-1)?.date ?? todayISO(), "Releve.SoldeAnterieur": st.opening, "Releve.Solde": st.closing, "Releve.SoldeSens": ours ? "Solde en notre faveur" : "Solde en votre faveur",
-      "Releve.EffetsEnCours": kind === "customer" ? st.summary.pending : 0, "Totaux.Debit": st.lines.reduce((s, l) => s + l.debit, 0), "Totaux.Credit": st.lines.reduce((s, l) => s + l.credit, 0),
+      "Releve.Du": from || null, "Releve.Au": to || todayISO(), "Releve.SoldeAnterieur": st.opening, "Releve.Solde": st.closing, "Releve.SoldeSens": ours ? "Solde en notre faveur" : "Solde en votre faveur",
+      "Releve.EffetsEnCours": kind === "customer" && (!to || to >= todayISO()) ? st.summary.pending : 0, "Totaux.Debit": st.lines.reduce((s, l) => s + l.debit, 0), "Totaux.Credit": st.lines.reduce((s, l) => s + l.credit, 0),
     },
     lines: st.lines.map((l) => ({ "Ligne.Date": l.date, "Ligne.Libelle": l.label, "Ligne.Numero": l.number, "Ligne.Debit": l.debit, "Ligne.Credit": l.credit, "Ligne.Solde": l.balance })),
   };

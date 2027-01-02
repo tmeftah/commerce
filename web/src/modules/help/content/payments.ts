@@ -109,7 +109,7 @@ export const PAYMENTS: Article[] = [
         "Ouvrez {{Soldes clients}} ([[g b]]), onglet {{En retard}}.",
         "Les colonnes disent depuis combien de jours : 1–30, 31–60, 61–90, plus de 90.",
         "Ouvrez une ligne : le relevé montre chaque facture et chaque règlement, avec le solde après chacun.",
-        "{{Imprimer}} donne un relevé à envoyer au client.",
+        "{{Imprimer}} donne un relevé à envoyer au client, arrêté à la date de fin choisie.",
       ] },
       { t: "h", x: "Lire le solde" },
       { t: "list", items: [
