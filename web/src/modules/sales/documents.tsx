@@ -172,7 +172,7 @@ export function DocumentsPage() {
         { key: "ref", header: "Réf. client", width: "140px", cell: (r) => <span className="text-fg-muted">{r.reference}</span> },
         { key: "net", header: "Total HT", width: "120px", align: "right", cell: (r) => <span className="text-fg-muted">{formatAmount(r.net)}</span> },
         { key: "total", header: "Total TTC", width: "130px", align: "right", cell: (r) => <span className={r.status === "cancelled" ? "text-fg-subtle line-through" : "font-medium"}>{formatAmount(r.total)}</span> },
-        { key: "status", header: "Statut", width: "150px", cell: (r) => <span className="flex items-center gap-2"><StatusBadge status={r.status} />{r.closed ? <Badge>Soldée</Badge> : r.derivedCount > 0 && <Badge>{r.pendingLines > 0 ? "Partiel" : "Transformé"}</Badge>}<Slot name="documents.list.status" module="sales" row={r} /></span> },
+        { key: "status", header: "Statut", width: "150px", cell: (r) => <span className="flex flex-wrap items-center gap-x-2 gap-y-1"><StatusBadge status={r.status} />{r.closed ? <Badge>Soldée</Badge> : r.derivedCount > 0 && <Badge>{r.pendingLines > 0 ? "Partiel" : "Transformé"}</Badge>}<Slot name="documents.list.status" module="sales" row={r} /></span> },
         { key: "user", header: "Créé par", width: "108px", cell: (r) => <CreatedBy name={r.createdByName} /> },
       ]}
     />

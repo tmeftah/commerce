@@ -34,8 +34,21 @@ export async function sentVersion(c: Context): Promise<string | null> {
 
 export function idParam(c: Context, name = "id"): number {
   const n = Number(c.req.param(name));
-  if (!Number.isInteger(n) || n <= 0) throw notFound();
+  if (!Number.isSafeInteger(n) || n <= 0) throw notFound();
   return n;
+}
+
+/** A whole number from 1 up; anything else in the address counts as not given. */
+export function queryInt(c: Context, name: string, fallback: number): number {
+  const n = Math.trunc(Number(c.req.query(name)));
+  return Number.isSafeInteger(n) && n > 0 ? n : fallback;
+}
+
+/** A part of the address that must have a form (a month, a year): otherwise there is no such page. */
+export function pathParam<T>(c: Context, name: string, schema: z.ZodType<T>): T {
+  const r = schema.safeParse(c.req.param(name));
+  if (!r.success) throw notFound();
+  return r.data;
 }
 
 export interface PageQuery {
@@ -47,8 +60,8 @@ export interface PageQuery {
 
 export function pageQuery(c: Context, defaultSize = 50): PageQuery {
   const q = (c.req.query("q") ?? "").trim();
-  const page = Math.max(1, Number(c.req.query("page") ?? 1) || 1);
-  const pageSize = Math.min(500, Math.max(1, Number(c.req.query("pageSize") ?? defaultSize) || defaultSize));
+  const page = Math.min(1e9, queryInt(c, "page", 1));
+  const pageSize = Math.min(500, queryInt(c, "pageSize", defaultSize));
   return { q, page, pageSize, offset: (page - 1) * pageSize };
 }
 

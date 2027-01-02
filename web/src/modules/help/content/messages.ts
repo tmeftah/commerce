@@ -24,7 +24,7 @@ export const MESSAGES: MessageHelp[] = [
   /* ─────────── sales and purchases ─────────── */
   {
     id: "stock-insuffisant",
-    title: "Stock insuffisant — CIM-CPA (2 disponibles)",
+    title: "Stock insuffisant — CIM-CPA (Ciment CPA 42,5) : il manque 8.",
     match: /stock insuffisant/i,
     why: "Vous sortez plus que ce que l'application a en stock dans ce dépôt.",
     fix: [
@@ -154,9 +154,17 @@ export const MESSAGES: MessageHelp[] = [
     id: "tout-transforme",
     title: "Tout a déjà été transformé en factures",
     match: /tout a déjà été transformé/i,
-    why: "Il ne reste rien à livrer ou à facturer sur ce document.",
-    fix: ["Regardez la ligne « Transformé en » en haut du document : elle mène à ce qui a déjà été fait, parfois un brouillon oublié."],
+    why: "Il ne reste rien à livrer ou à facturer sur ce document : c'est déjà fait, ou la marchandise a été rendue par un avoir.",
+    fix: ["Regardez la ligne « Transformé en » en haut du document : elle mène à ce qui a déjà été fait, parfois un brouillon oublié.", "La marchandise a été rendue et repart chez le client ? Faites un nouveau bon de livraison, sans partir de ce document."],
     article: "devis-commande-livraison",
+  },
+  {
+    id: "avoir-lignes-ajoutees",
+    title: "Lignes ajoutées à la main, absentes de la facture",
+    match: /ajoutées à la main, absentes de la facture/i,
+    why: "L'avoir contient des articles qui ne viennent pas de sa facture. Rien ne limite leur quantité : ils entreront en stock en entier.",
+    fix: ["Vérifiez que cette marchandise est vraiment revenue.", "L'article est sur une autre facture ? Enlevez la ligne, et faites l'avoir depuis cette facture.", "Rien ne revient ? Décochez {{Retour en stock}}."],
+    article: "faire-avoir",
   },
   {
     id: "transformer-impossible",
@@ -287,7 +295,7 @@ export const MESSAGES: MessageHelp[] = [
   {
     id: "modifie-entre-temps",
     title: "Ce brouillon a été modifié entre-temps",
-    match: /modifiée? entre-temps|ont changé depuis l'affichage/i,
+    match: /modifiée? entre-temps|a changé depuis l'ouverture|ont changé depuis l'affichage/i,
     why: "Quelqu'un d'autre l'a enregistré pendant que vous travailliez dessus. Votre version n'a pas été écrite, pour ne pas effacer la sienne.",
     fix: ["Notez ce que vous veniez de changer.", "Cliquez sur {{Recharger}}, puis refaites votre changement."],
   },
@@ -349,14 +357,6 @@ export const MESSAGES: MessageHelp[] = [
     article: "cheques-et-traites",
   },
   {
-    id: "representer",
-    title: "Les documents de cet effet ont été réglés autrement depuis",
-    match: /réglés autrement depuis/i,
-    why: "Le client a déjà payé ces factures par un autre moyen. Représenter le chèque les réglerait deux fois.",
-    fix: ["Rendez le chèque au client, ou modifiez son lettrage pour l'affecter à d'autres factures."],
-    article: "cheques-et-traites",
-  },
-  {
     id: "pas-de-retenue",
     title: "Ce règlement n'a pas de retenue à la source",
     match: /n'a pas de retenue à la source|n'a pas un taux de|base de la retenue/i,
@@ -400,9 +400,9 @@ export const MESSAGES: MessageHelp[] = [
   {
     id: "ecriture-de-reprise",
     title: "Cette écriture reprend celle du 31 décembre : changez ou supprimez celle-là, elle suivra.",
-    match: /écriture reprend celle du 31 décembre/i,
+    match: /écriture reprend celle du 31 décembre|déjà reprise le 1er janvier/i,
     why: "Une dépense ou une vente rattachée à l'année a son écriture contraire au 1er janvier. Les deux vont ensemble.",
-    fix: ["Ouvrez l'écriture du 31 décembre, dans Clôture → {{Rattacher à l'année}} ou dans {{Écritures}}.", "Modifiez-la ou supprimez-la : celle du 1er janvier fait de même."],
+    fix: ["Ouvrez l'écriture du 31 décembre, dans Clôture → {{Rattacher à l'année}} ou dans {{Écritures}}.", "Modifiez-la ou supprimez-la : celle du 1er janvier fait de même.", "Déjà validée : il n'y a rien à annuler, le 1er janvier s'en charge. Si le montant était faux, rouvrez décembre pour le changer."],
     article: "valider-et-cloturer",
   },
   {
@@ -416,7 +416,7 @@ export const MESSAGES: MessageHelp[] = [
   {
     id: "compte-non-supprimable",
     title: "Ce compte a déjà servi : il ne peut plus être supprimé.",
-    match: /compte fait partie du plan comptable|compte sert aux écritures automatiques|compte a déjà servi/i,
+    match: /compte fait partie du plan comptable|compte sert aux écritures automatiques|compte a déjà servi|compte a son journal/i,
     why: "Des écritures ou des réglages utilisent ce compte, ou il appartient au plan comptable officiel.",
     fix: ["Laissez-le : un compte sans mouvement n'apparaît pas dans la balance.", "S'il sert aux écritures automatiques, choisissez-en un autre dans Paramètres → Automatismes."],
     article: "comptes-et-balance",
@@ -456,9 +456,9 @@ export const MESSAGES: MessageHelp[] = [
   {
     id: "immobilisation-figee",
     title: "Les amortissements de 2026 sont enregistrés avec ce bien",
-    match: /amortissements de .+ sont enregistrés avec ce bien|bien a été cédé|bien est déjà cédé/i,
+    match: /amortissements de .+ sont enregistrés avec ce bien|bien a été cédé|bien est déjà cédé|bien n'est pas cédé|celle d'une cession|de la cession est validée|argent de cette vente est rapproché/i,
     why: "Le bien est déjà compté dans une écriture de fin d'année, ou il est sorti des livres.",
-    fix: ["Pour le changer, retirez d'abord les amortissements dans Clôture → {{Fin d'exercice}}, puis enregistrez-les de nouveau.", "Un bien cédé reste dans la liste, pour mémoire."],
+    fix: ["Pour le changer, retirez d'abord les amortissements dans Clôture → {{Fin d'exercice}}, puis enregistrez-les de nouveau.", "Un bien cédé reste dans la liste, pour mémoire. Cédé par erreur : ouvrez-le et cliquez sur {{Annuler la cession}}. Si le mois de la cession est validé, il faut d'abord le rouvrir."],
     article: "immobilisations",
   },
   {
@@ -508,13 +508,21 @@ export const MESSAGES: MessageHelp[] = [
     title: "Ce produit est utilisé dans des documents : archivez-le plutôt",
     match: /utilisé(e|es|s)? (dans des documents|ailleurs|par des variantes)|variante déjà utilisée|a un historique de stock|document\(s\) : désactivez|est utilisée|liste par défaut|autre dépôt par défaut|sur ces produits/i,
     why: "Le supprimer effacerait l'historique, ou laisserait des articles sans réglage.",
-    fix: ["Article : {{Archiver}}. Client, dépôt ou liste de prix : décochez {{Actif}}.", "Il n'est plus proposé, et les anciens documents restent lisibles."],
+    fix: ["Article : {{Archiver}}. Client, dépôt ou liste de prix : décochez {{Actif}}.", "Il n'est plus proposé, et les anciens documents restent lisibles.", "Unité, marque ou catégorie : donnez-en d'abord une autre à ses articles."],
     article: "creer-article",
+  },
+  {
+    id: "liste-en-boucle",
+    title: "Cette liste se calculerait depuis elle-même",
+    match: /se calculerait depuis elle-même/i,
+    why: "La liste choisie comme base est elle-même calculée depuis celle-ci. L'application ne saurait pas par quel prix commencer.",
+    fix: ["Choisissez comme base une liste dont les prix sont tapés à la main.", "Ou mettez cette liste en prix saisis, sans calcul."],
+    article: "listes-de-prix",
   },
   {
     id: "existe-deja",
     title: "Cette valeur existe déjà",
-    match: /cette valeur existe déjà|(référence|code-barres).*(double|déjà utilisée?)|même combinaison/i,
+    match: /cette valeur existe déjà|porte déjà ce nom|(référence|code-barres).*(double|déjà utilisée?)|même combinaison/i,
     why: "Une référence, un code ou un code-barres ne peut servir qu'une fois.",
     fix: ["Cherchez la valeur avec [[mod+k]] : l'article existe sans doute déjà.", "Il est introuvable ? Il est peut-être archivé ou inactif."],
     article: "creer-article",
@@ -526,6 +534,14 @@ export const MESSAGES: MessageHelp[] = [
     why: "Une catégorie se range dans une autre, pas dans elle-même.",
     fix: ["Choisissez une autre {{Catégorie parente}}, ou laissez vide."],
     article: "listes-de-prix",
+  },
+  {
+    id: "depot-du-document",
+    title: "Le dépôt est désactivé, ou les documents d'origine ont plusieurs dépôts",
+    match: /sera enregistrée dans «|documents d'origine ont plusieurs dépôts/i,
+    why: "Un document n'utilise qu'un dépôt. Le message dit lequel : ce n'est pas celui qui était prévu pour toute la marchandise.",
+    fix: ["La marchandise est bien là ? Validez.", "Sinon, fermez et choisissez le bon dépôt dans le document.", "Commandes de plusieurs dépôts ? Faites un document par dépôt."],
+    article: "depots",
   },
   {
     id: "depot",
@@ -598,6 +614,22 @@ export const MESSAGES: MessageHelp[] = [
     why: "Cet élément n'existe plus : une autre personne l'a sans doute supprimé, ou l'adresse est incomplète.",
     fix: ["Revenez à la liste et cherchez-le de nouveau.", "Un article peut être **archivé** : changez le filtre de la liste des produits.", "Le [journal d'activité](journal-activite) dit qui l'a supprimé."],
     article: "journal-activite",
+  },
+  {
+    id: "disque-plein",
+    title: "Rien n'a été enregistré : le disque du serveur est plein",
+    match: /disque du serveur est plein|ne peut plus se servir de sa base/i,
+    why: "L'ordinateur qui fait tourner l'application ne peut plus rien écrire. Ce qui était déjà enregistré est toujours là.",
+    fix: ["**Arrêtez la saisie** sur tous les postes, et notez la suite sur papier.", "Prévenez la personne qui gère le serveur : elle doit libérer de la place, ou vérifier le disque.", "Ensuite, enregistrez de nouveau ce qui est resté à l'écran."],
+    article: "sauvegardes",
+  },
+  {
+    id: "erreur-interne",
+    title: "Erreur interne du serveur",
+    match: /erreur interne du serveur|base de données est occupée/i,
+    why: "L'application n'a pas pu finir ce que vous avez demandé. Rien n'a été enregistré à moitié.",
+    fix: ["Réessayez une fois.", "Le message revient ? Notez l'heure et ce que vous faisiez, puis contactez le support : le serveur en a gardé la trace."],
+    article: "obtenir-de-l-aide",
   },
   {
     id: "reseau",

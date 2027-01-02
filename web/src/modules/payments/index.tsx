@@ -1,15 +1,20 @@
 import { ArrowDownToLine, ArrowUpFromLine, FileStack, HandCoins, Percent, Scale, ScrollText } from "lucide-react";
+import { page } from "@/lib/pages";
 import type { WebModule } from "../types";
-import { BalancesPage } from "./balances";
-import { PaymentNew, PaymentView } from "./payment-editor";
-import { PaymentsPage } from "./payments";
-import { PortfolioPage } from "./portfolio";
 import { paymentPrints } from "./print-data";
-import { PrintDeposit, PrintPayment, PrintStatement } from "./print";
 import { paymentSections } from "./settings";
 import { AccountLink, CustomerExposure, DocumentListPayment, DocumentPayments, partyMenu, paymentMenu } from "./slots";
-import { StatementPage } from "./statement";
-import { WithholdingsPage } from "./withholdings";
+
+const BalancesPage = page(() => import("./balances"), "BalancesPage");
+const PaymentNew = page(() => import("./payment-editor"), "PaymentNew");
+const PaymentView = page(() => import("./payment-editor"), "PaymentView");
+const PaymentsPage = page(() => import("./payments"), "PaymentsPage");
+const PortfolioPage = page(() => import("./portfolio"), "PortfolioPage");
+const PrintDeposit = page(() => import("./print"), "PrintDeposit");
+const PrintPayment = page(() => import("./print"), "PrintPayment");
+const PrintStatement = page(() => import("./print"), "PrintStatement");
+const StatementPage = page(() => import("./statement"), "StatementPage");
+const WithholdingsPage = page(() => import("./withholdings"), "WithholdingsPage");
 
 const customer = ["payments.customer.view", "payments.customer.edit"];
 const supplier = ["payments.supplier.view", "payments.supplier.edit"];

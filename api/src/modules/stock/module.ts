@@ -1,14 +1,16 @@
-import { and, asc, count, desc, eq, gte, inArray, like, lte, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, lte, or, sql, type SQL } from "drizzle-orm";
 import { Hono } from "hono";
-import { ABC_CLASSES, coverDays, FAST_SALES, normalizeSearch, type AbcClass } from "@app/shared";
+import { ABC_CLASSES, coverDays, FAST_SALES, normalizeSearch, type AbcClass, formatQty } from "@app/shared";
 import { can, requirePerm } from "../../core/auth";
 import { users } from "../../core/schema";
 import { audit, setSetting } from "../../core/services";
 import { db, type Tx } from "../../db/client";
 import { crud } from "../../lib/crud";
 import { conflict, forbidden, notFound, validationError } from "../../lib/errors";
+import { contains } from "../../lib/search";
 import { body, idParam, localToday, pageQuery, paged, sentVersion } from "../../lib/http";
 import { byLabel, byText, sorting, sortRows } from "../../lib/sort";
+import { previewIssues } from "../issues";
 import { products, units, variants } from "../products/schema";
 import type { ApiModule, AppEnv, AuthUser } from "../types";
 import { stockCosts, stockLevels, stockMovements, stockOperationLines, stockOperations, warehouses, MOVEMENT_KINDS, type MovementKind } from "./schema";
@@ -45,7 +47,7 @@ const unitCostSql = sql`coalesce(
   (select sc.avg_cost from stock_costs sc where sc.variant_id = v.id),
   (select cast(round(ps.purchase_price * (10000 - ps.discount_bp) / 10000.0) as integer)
    from product_suppliers ps
-   where ps.product_id = v.product_id and (ps.variant_id = v.id or ps.variant_id is null)
+   where ps.product_id = v.product_id and (ps.variant_id = v.id or ps.variant_id is null) and ps.purchase_price > 0
    order by ps.variant_id is null, ps.is_preferred desc, ps.purchase_price asc limit 1))`;
 
 interface LevelRow {
@@ -89,7 +91,7 @@ function levelsQuery(q: Record<string, string | undefined>) {
     instock: sql`t.onHand > 0`,
     empty: sql`t.onHand <= 0`,
   };
-  const where = filter[q.filter ?? ""] ?? sql`1 = 1`;
+  const where = Object.hasOwn(filter, q.filter ?? "") ? filter[q.filter!] : sql`1 = 1`;
   return { wh, base, where };
 }
 
@@ -141,11 +143,14 @@ const levelsRoutes = new Hono<AppEnv>()
   .get("/abc", requirePerm(SK.levels), (c) => c.json(abcGroups(localToday(), { costs: can(c.get("user"), COSTS), warehouseId: Number(c.req.query("warehouseId")) || null }).groups))
   .put("/min", requirePerm(SK.adjust), async (c) => {
     const input = await body(c, minQtyInput);
+    if (!db.select({ id: variants.id }).from(variants).where(eq(variants.id, input.variantId)).get()) throw notFound("Article introuvable.");
+    if (!db.select({ id: warehouses.id }).from(warehouses).where(eq(warehouses.id, input.warehouseId)).get()) throw notFound("Dépôt introuvable.");
     db.insert(stockLevels)
       .values({ variantId: input.variantId, warehouseId: input.warehouseId, quantity: 0, minQty: input.minQty })
       .onConflictDoUpdate({ target: [stockLevels.variantId, stockLevels.warehouseId], set: { minQty: input.minQty } })
       .run();
-    audit(c.get("user"), "update", "stock.min_qty", input.variantId, undefined, input);
+    const { sku } = db.select({ sku: variants.sku }).from(variants).where(eq(variants.id, input.variantId)).get()!;
+    audit(c.get("user"), "update", "stock.min_qty", input.variantId, `${sku} : ${input.minQty == null ? "aucun seuil" : formatQty(input.minQty)}`, input);
     return c.json({ ok: true });
   })
   /** Per-variant, per-warehouse quantities of a product (product page card). */
@@ -185,7 +190,7 @@ const movementsRoutes = new Hono<AppEnv>().get("/", requirePerm(SK.movements), (
     kinds.length ? inArray(stockMovements.kind, kinds) : undefined,
     q.from ? gte(stockMovements.date, q.from) : undefined,
     q.to ? lte(stockMovements.date, q.to) : undefined,
-    ...words.map((w) => or(like(variants.search, `%${w}%`), like(stockMovements.reference, `%${w.toUpperCase()}%`))),
+    ...words.map((w) => or(contains(variants.search, w), contains(stockMovements.reference, w.toUpperCase()))),
   );
   // running balance, only meaningful for a single article
   const balance = variantId
@@ -242,7 +247,7 @@ const operationsRoutes = new Hono<AppEnv>()
     const where = and(
       types.length ? inArray(stockOperations.type, types) : undefined,
       q.status === "draft" || q.status === "validated" ? eq(stockOperations.status, q.status) : undefined,
-      p.q ? or(like(stockOperations.number, `%${p.q.toUpperCase()}%`), like(stockOperations.reason, `%${p.q}%`)) : undefined,
+      p.q ? or(contains(stockOperations.number, p.q.toUpperCase()), contains(stockOperations.reason, p.q)) : undefined,
     );
     const lineCount = sql<number>`(select count(*) from stock_operation_lines l where l.operation_id = ${stockOperations.id})`;
     const order = sorting(q.sort, {
@@ -304,6 +309,11 @@ const operationsRoutes = new Hono<AppEnv>()
     db.delete(stockOperations).where(eq(stockOperations.id, op.id)).run();
     audit(user, "delete", "stock.operation", op.id, opLabel(op.type, null, op.id));
     return c.json({ ok: true });
+  })
+  .get("/:id/check", requirePerm(SK.validate), (c) => {
+    const user = c.get("user");
+    const op = getOp(idParam(c));
+    return c.json({ issues: previewIssues((tx, issues) => validateOperation(tx, op.id, user, null, issues)) });
   })
   .post("/:id/validate", requirePerm(SK.validate), async (c) => {
     const user = c.get("user");
@@ -393,7 +403,7 @@ export const stockModule: ApiModule = {
     const rows = database
       .select({ id: stockOperations.id, type: stockOperations.type, number: stockOperations.number, date: stockOperations.date, reason: stockOperations.reason })
       .from(stockOperations)
-      .where(like(stockOperations.number, `%${q.trim().toUpperCase()}%`))
+      .where(contains(stockOperations.number, q.trim().toUpperCase()))
       .orderBy(desc(stockOperations.id))
       .limit(5)
       .all();

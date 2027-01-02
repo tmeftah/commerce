@@ -1,13 +1,15 @@
 import fs from "node:fs";
-import path from "node:path";
-import { and, asc, count, desc, eq, like, ne, or, sql } from "drizzle-orm";
+import { Readable } from "node:stream";
+import { AUDIT_ACTIONS, AUDIT_ENTITIES, codesLike, EXPLICIT_PERMISSIONS } from "@app/shared";
+import { and, asc, count, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { config } from "../config";
 import { db } from "../db/client";
-import { backupDatabase } from "../lib/backup";
+import { backupToSend } from "../lib/backup";
 import { conflict, forbidden, fromSqliteError, notFound, validationError } from "../lib/errors";
 import { body, idParam, localToday, pageQuery, paged, zOptDate, zOptStr, zStr } from "../lib/http";
+import { hasWords } from "../lib/search";
 import { byText, sorting } from "../lib/sort";
 import { hashPassword, isWeakPassword } from "../lib/password";
 import { allPermissionKeys, enabledModules } from "../modules/state";
@@ -105,15 +107,21 @@ function userWithRoles(id: number) {
 
 const holdsAll = (me: AuthUser, perms: Iterable<string>) => [...perms].every((p) => can(me, p));
 
+function assertNotStronger(me: AuthUser, id: number) {
+  if (!me.isSuperadmin && !holdsAll(me, loadPermissions(id))) {
+    throw forbidden("Ce compte a des droits que vous n'avez pas : seul un administrateur peut changer son identifiant, son mot de passe ou ses rôles, ou le désactiver.");
+  }
+}
+
 /** Managing users or roles must not be a way to get more rights: nobody gives what they don't have. */
-function assertMayManage(me: AuthUser, target: { id: number; isSuperadmin: boolean } | null, input: { isSuperadmin: boolean; roleIds: number[]; password?: string }) {
+function assertMayManage(me: AuthUser, target: { id: number; isSuperadmin: boolean; username: string; isActive: boolean; roleIds: number[] } | null, input: z.infer<typeof userInput>) {
   if (me.isSuperadmin) return;
   if (target?.isSuperadmin) throw forbidden("Seul un administrateur peut modifier un compte administrateur.");
   if (input.isSuperadmin) throw forbidden("Seul un administrateur peut nommer un administrateur.");
-  if (target && input.password && !holdsAll(me, loadPermissions(target.id))) {
-    throw forbidden("Ce compte a des droits que vous n'avez pas : seul un administrateur peut changer son mot de passe.");
-  }
-  const before = new Set(target ? db.select({ id: userRoles.roleId }).from(userRoles).where(eq(userRoles.userId, target.id)).all().map((r) => r.id) : []);
+  // without its roles the account would be a weak one, whose password anybody could then change
+  const access = !!input.password || !input.isActive || (target && (input.username !== target.username || target.roleIds.some((r) => !input.roleIds.includes(r))));
+  if (target && target.id !== me.id && access) assertNotStronger(me, target.id);
+  const before = new Set(target?.roleIds);
   for (const roleId of input.roleIds) {
     if (before.has(roleId)) continue;
     const role = roleWithPerms(roleId);
@@ -128,7 +136,7 @@ const usersRoutes = new Hono<AppEnv>()
   .use(requirePerm(P.users))
   .get("/", (c) => {
     const p = pageQuery(c, 100);
-    const where = p.q ? or(like(users.username, `%${p.q}%`), like(users.name, `%${p.q}%`)) : undefined;
+    const where = p.q ? hasWords([users.username, users.name], p.q) : undefined;
     const order = sorting(c.req.query("sort"), { name: byText(users.name), username: byText(users.username), last: users.lastLoginAt }, [asc(users.name), asc(users.id)]);
     const items = db
       .select({
@@ -179,11 +187,13 @@ const usersRoutes = new Hono<AppEnv>()
   .delete("/:id", (c) => {
     const id = idParam(c);
     if (id === c.get("user").id) throw conflict("Vous ne pouvez pas supprimer votre propre compte.");
-    if (userWithRoles(id).isSuperadmin && !c.get("user").isSuperadmin) throw forbidden("Seul un administrateur peut modifier un compte administrateur.");
+    const { isSuperadmin, username } = userWithRoles(id);
+    if (isSuperadmin && !c.get("user").isSuperadmin) throw forbidden("Seul un administrateur peut modifier un compte administrateur.");
+    assertNotStronger(c.get("user"), id);
     // Users are deactivated, never deleted, to keep the audit trail meaningful.
     db.update(users).set({ isActive: false }).where(eq(users.id, id)).run();
     db.delete(sessions).where(eq(sessions.userId, id)).run();
-    audit(c.get("user"), "deactivate", "core.user", id);
+    audit(c.get("user"), "deactivate", "core.user", id, username);
     return c.json({ ok: true });
   });
 
@@ -194,6 +204,12 @@ const roleInput = z.object({
   description: zOptStr(300),
   permissions: z.array(z.string()).default([]),
 });
+
+/** « commercial » next to « Commercial »: nobody could tell which one to give. */
+function assertRoleName(name: string, id = 0) {
+  const lower = name.toLocaleLowerCase("fr");
+  if (db.select({ id: roles.id, name: roles.name }).from(roles).all().some((r) => r.id !== id && r.name.toLocaleLowerCase("fr") === lower)) throw validationError({ name: "Un autre rôle porte déjà ce nom." });
+}
 
 function roleWithPerms(id: number) {
   const r = db.select().from(roles).where(eq(roles.id, id)).get();
@@ -210,7 +226,9 @@ function cleanPerms(perms: string[]) {
 }
 
 function assertMayGrant(me: AuthUser, perms: string[], before: string[] = []) {
-  if (!holdsAll(me, perms.filter((p) => !before.includes(p) && !before.includes(`${p.split(".")[0]}.*`)))) throw forbidden("Vous ne pouvez donner que des droits que vous avez vous-même.");
+  // « module.* » already gave its rights, but not those that are ticked one by one
+  const had = (p: string) => before.includes(p) || (!EXPLICIT_PERMISSIONS.includes(p) && before.includes(`${p.split(".")[0]}.*`));
+  if (!holdsAll(me, perms.filter((p) => !had(p)))) throw forbidden("Vous ne pouvez donner que des droits que vous avez vous-même.");
 }
 
 const rolesRoutes = new Hono<AppEnv>()
@@ -232,6 +250,7 @@ const rolesRoutes = new Hono<AppEnv>()
     const input = await body(c, roleInput);
     const perms = cleanPerms(input.permissions);
     assertMayGrant(c.get("user"), perms);
+    assertRoleName(input.name);
     const id = unique(() => db.transaction((tx) => {
       const { id } = tx.insert(roles).values({ name: input.name, description: input.description }).returning({ id: roles.id }).get();
       if (perms.length) tx.insert(rolePermissions).values(perms.map((permission) => ({ roleId: id, permission }))).run();
@@ -243,9 +262,10 @@ const rolesRoutes = new Hono<AppEnv>()
   .put("/:id", requirePerm(P.roles), async (c) => {
     const id = idParam(c);
     const input = await body(c, roleInput);
-    const before = roleWithPerms(id).permissions;
+    const { name, permissions: before } = roleWithPerms(id);
     const granted = cleanPerms(input.permissions);
     assertMayGrant(c.get("user"), granted, before);
+    if (input.name !== name) assertRoleName(input.name, id);
     // rights of a module that is off are not on the screen: they wait for it to come back
     const modules = new Set(enabledModules().map((m) => m.id));
     const perms = [...new Set([...granted, ...before.filter((p) => p.includes(".") && !modules.has(p.split(".")[0]))])];
@@ -262,8 +282,9 @@ const rolesRoutes = new Hono<AppEnv>()
     const id = idParam(c);
     const used = db.select({ n: count() }).from(userRoles).where(eq(userRoles.roleId, id)).get()!.n;
     if (used) throw conflict(`Ce rôle est attribué à ${used} utilisateur(s).`);
+    const { name } = roleWithPerms(id);
     db.delete(roles).where(eq(roles.id, id)).run();
-    audit(c.get("user"), "delete", "core.role", id);
+    audit(c.get("user"), "delete", "core.role", id, name);
     return c.json({ ok: true });
   });
 
@@ -332,7 +353,8 @@ export const coreModule: ApiModule = {
         const where = and(
           entity ? eq(auditLog.entity, entity) : undefined,
           entityId ? eq(auditLog.entityId, entityId) : undefined,
-          p.q ? or(like(auditLog.summary, `%${p.q}%`), like(auditLog.entity, `%${p.q}%`), like(auditLog.action, `%${p.q}%`)) : undefined,
+          // "facture", a number, a name, or what the codes say on screen: "validation", "utilisateur"
+          p.q ? or(hasWords([auditLog.summary, users.name], p.q), inArray(auditLog.action, codesLike(AUDIT_ACTIONS, p.q)), inArray(auditLog.entity, codesLike(AUDIT_ENTITIES, p.q))) : undefined,
         );
         const order = sorting(c.req.query("sort"), { date: auditLog.createdAt, user: byText(users.name), entity: auditLog.entity }, [desc(auditLog.id)]);
         const items = db
@@ -342,25 +364,25 @@ export const coreModule: ApiModule = {
           })
           .from(auditLog).leftJoin(users, eq(users.id, auditLog.userId))
           .where(where).orderBy(...order.orderBy).limit(p.pageSize).offset(p.offset).all();
-        const total = db.select({ n: count() }).from(auditLog).where(where).get()!.n;
+        const total = db.select({ n: count() }).from(auditLog).leftJoin(users, eq(users.id, auditLog.userId)).where(where).get()!.n;
         return c.json(paged(items, total, p, undefined, order.sorts));
       })
       .get("/backup", requirePerm(P.backup), async (c) => {
-        const file = await backupDatabase();
-        audit(c.get("user"), "backup", "core.database", null, path.basename(file));
-        const data = fs.readFileSync(file);
-        return c.body(data, 200, {
+        const { fd, size, name } = await backupToSend();
+        audit(c.get("user"), "backup", "core.database", null, name);
+        return c.body(Readable.toWeb(fs.createReadStream("", { fd })) as ReadableStream, 200, {
           "Content-Type": "application/vnd.sqlite3",
-          "Content-Disposition": `attachment; filename="${path.basename(file)}"`,
+          "Content-Length": String(size),
+          "Content-Disposition": `attachment; filename="${name}"`,
         });
       }),
   search: (database, q, user) => {
     const notes = searchNotes(user, q);
-    if (!(user.isSuperadmin || user.permissions.has(P.users))) return notes;
+    if (!can(user, P.users)) return notes;
     const found = database
       .select({ id: users.id, name: users.name, username: users.username })
       .from(users)
-      .where(or(like(users.name, `%${q}%`), like(users.username, `%${q}%`)))
+      .where(hasWords([users.name, users.username], q))
       .limit(5).all()
       .map((u) => ({ type: "user", id: u.id, title: u.name, subtitle: `@${u.username}`, url: `/admin/users/${u.id}` }));
     return [...found, ...notes];

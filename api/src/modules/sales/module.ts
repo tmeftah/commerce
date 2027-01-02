@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gte, inArray, like, lte, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, lte, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { DOCUMENT_LABELS, DOCUMENT_TYPES, formatAmount, normalizeSearch, type DocumentType, type RadarDraft } from "@app/shared";
@@ -11,6 +11,7 @@ import { nextCode } from "../../lib/codes";
 import { crud } from "../../lib/crud";
 import { assertNotInvoicedAgain, candidateDocuments, doubleEntries, keptQuantity, openQuantitySql, setOrderClosed } from "../../lib/chain";
 import { conflict, forbidden, notFound } from "../../lib/errors";
+import { contains } from "../../lib/search";
 import { body, draftsInput, idParam, localToday, pageQuery, paged, sentVersion, zInt, zStr } from "../../lib/http";
 import { byText, sorting } from "../../lib/sort";
 import { zNumberFormat } from "../../lib/numbering";
@@ -114,7 +115,7 @@ const documentsRoutes = new Hono<AppEnv>()
       qs.from ? gte(salesDocuments.date, qs.from) : undefined,
       qs.to ? lte(salesDocuments.date, qs.to) : undefined,
       tagWhere(tags, { customer: salesDocuments.customerId, user: salesDocuments.createdBy, date: salesDocuments.date, amount: salesDocuments.total, pay: (state) => runHook("sales.documents.payState", state)[0] }, user),
-      ...words.map((w) => or(like(salesDocuments.number, `%${w}%`), like(customers.search, `%${w}%`), like(salesDocuments.reference, `%${w}%`))),
+      ...words.map((w) => or(contains(salesDocuments.number, w), contains(customers.search, w), contains(salesDocuments.reference, w))),
     );
     const order = sorting(qs.sort, {
       number: salesDocuments.number, date: salesDocuments.date, customer: byText(customers.name), ref: byText(salesDocuments.reference), net: salesDocuments.net, total: salesDocuments.total, user: byText(users.name),
@@ -262,9 +263,10 @@ const documentsRoutes = new Hono<AppEnv>()
   })
   .post("/:id/cancel", requirePerm(SP.cancel), async (c) => {
     const user = c.get("user");
-    const d = getDoc(idParam(c));
-    assertDoc(user, d.type, "view");
+    const id = idParam(c);
+    assertDoc(user, getDoc(id).type, "view");
     const { reason, received } = await body(c, z.object({ reason: zStr(500), received: z.boolean().optional() }));
+    const d = getDoc(id); // read after the body: a second click may have cancelled it meanwhile
     if (d.type === "invoice" && received) throw conflict("Le client a déjà cette facture : faites un avoir au lieu de l'annuler.");
     if (d.status !== "validated") throw conflict("Seul un document validé peut être annulé (supprimez un brouillon).");
     const active = db
@@ -383,7 +385,7 @@ const customersRoutes = new Hono<AppEnv>()
     const p = pageQuery(c);
     const where = and(searchWords(customers.search, p.q), c.req.query("active") === "all" ? undefined : eq(customers.isActive, true));
     // written out: in a select on one table, `${customers.id}` becomes a bare "id", which the subquery takes for its own
-    const invoiced = sql<number>`(select coalesce(sum(total), 0) from sales_documents d where d.customer_id = customers.id and d.type = 'invoice' and d.status = 'validated')`;
+    const invoiced = sql<number>`(select coalesce(sum(case when d.type = 'credit_note' then -d.total else d.total end), 0) from sales_documents d where d.customer_id = customers.id and d.type in ('invoice', 'credit_note') and d.status = 'validated')`;
     const order = sorting(c.req.query("sort"), {
       code: byText(customers.code), name: byText(customers.name), city: byText(customers.city), phone: byText(customers.phone), mf: byText(customers.matriculeFiscal), disc: customers.discountBp, ca: invoiced,
     }, [asc(customers.name), asc(customers.id)]);
@@ -397,9 +399,9 @@ const customersRoutes = new Hono<AppEnv>()
       .from(customers).where(where).orderBy(...order.orderBy).limit(p.pageSize).offset(p.offset).all();
     const total = db.select({ n: count() }).from(customers).where(where).get()!.n;
     const sum = db
-      .select({ sum: sql<number>`coalesce(sum(${salesDocuments.total}), 0)` })
+      .select({ sum: sql<number>`coalesce(sum(case when ${salesDocuments.type} = 'credit_note' then -${salesDocuments.total} else ${salesDocuments.total} end), 0)` })
       .from(salesDocuments).innerJoin(customers, eq(customers.id, salesDocuments.customerId))
-      .where(and(where, eq(salesDocuments.type, "invoice"), eq(salesDocuments.status, "validated"))).get()!.sum;
+      .where(and(where, inArray(salesDocuments.type, ["invoice", "credit_note"]), eq(salesDocuments.status, "validated"))).get()!.sum;
     return c.json(paged(items, total, p, { ca: sum }, order.sorts));
   })
   .get("/next-code", requirePerm(SP.customersManage), (c) =>
@@ -512,7 +514,7 @@ export const salesModule: ApiModule = {
         .select({ id: salesDocuments.id, type: salesDocuments.type, number: salesDocuments.number, customer: customers.name, total: salesDocuments.total })
         .from(salesDocuments)
         .innerJoin(customers, eq(customers.id, salesDocuments.customerId))
-        .where(and(inArray(salesDocuments.type, types), like(salesDocuments.number, `%${q}%`)))
+        .where(and(inArray(salesDocuments.type, types), contains(salesDocuments.number, q)))
         .orderBy(desc(salesDocuments.id))
         .limit(6)
         .all();

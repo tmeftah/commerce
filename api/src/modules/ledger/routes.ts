@@ -6,13 +6,14 @@ import { audit } from "../../core/services";
 import { db } from "../../db/client";
 import { raw } from "../../db/raw";
 import { notFound, validationError } from "../../lib/errors";
-import { body, frDate, idParam, localToday, pageQuery, paged, zDate, zId, zInt, zOptId, zOptStr, zStr } from "../../lib/http";
+import { body, frDate, idParam, localToday, pageQuery, paged, pathParam, zDate, zId, zInt, zOptId, zOptStr, zStr } from "../../lib/http";
+import { escapeLike } from "../../lib/search";
 import { buildXlsx } from "../../lib/xlsx";
 import { runHook } from "../hooks";
 import type { AppEnv } from "../types";
 import { createAccount, deleteAccount, listAccounts, renameAccount } from "./accounts";
 import { assetsFromPurchase, assetsToCreate, notAnAsset, purchasesForAssets, recheckLine } from "./asset-lines";
-import { deleteAsset, disposeAsset, listAssets, saveAsset } from "./assets";
+import { deleteAsset, disposeAsset, listAssets, saveAsset, undoDisposal } from "./assets";
 import { bankAccounts, bankView, bookLine, deleteLine, ignoreLine, importStatement, matchLine, matchSure, partyInvoices, payFromLine, release, settleInstruments } from "./bank";
 import { followAccounts, bookCutoff, bookDepreciation, bookIncomeTax, bookStock, closeYear, monthStates, openingView, removeYearEntry, reopenFrom, saveOpening, startLedger, validateUntil, yearView } from "./closing";
 import { chooseAccount, createEntry, deleteEntry, deleteModel, letterLines, listModels, loadEntry, saveModel, markReviewed, recordOperation, reverseEntry, unletter, updateEntry } from "./entries";
@@ -48,7 +49,7 @@ const zJournal = z.string().refine((j) => j !== "AN" && (j in JOURNALS || ledger
 const ownJournals = z.array(z.object({ code: z.string().trim().toUpperCase().regex(/^[A-Z][A-Z0-9]{1,3}$/, "De 2 à 4 lettres ou chiffres, une lettre d'abord."), label: zStr(60), account: zAccount.nullable() })).max(30);
 const modelInput = z.object({ name: zStr(80), monthly: z.boolean(), journal: zJournal, label: zStr(200), lines: z.array(lineInput).max(100) });
 const entryInput = z.object({ modelId: zOptId, journal: zJournal, date: zDate, label: zStr(200), piece: zOptStr(60), lines: z.array(lineInput).max(300) });
-const operationInput = z.object({ date: zDate, piece: zOptStr(60) }).catchall(z.union([z.array(z.object({ kind: z.string().max(20), ht: z.number().int().min(-10_000_000_000_000).max(10_000_000_000_000), vatBp: z.number().int().min(0).max(10_000) })).max(50), z.string().max(300), z.number().int().min(0).max(10_000_000_000_000), z.boolean(), z.null()]));
+const operationInput = z.object({ date: zDate, piece: zOptStr(60), treasury: z.string().max(10).nullish() }).catchall(z.union([z.array(z.object({ kind: z.string().max(20), ht: z.number().int().min(-10_000_000_000_000).max(10_000_000_000_000), vatBp: z.number().int().min(0).max(10_000) })).max(50), z.string().max(300), z.number().int().min(0).max(10_000_000_000_000), z.boolean(), z.null()]));
 const operationId = z.enum(OPERATIONS.map((o) => o.id) as [OperationId, ...OperationId[]]);
 const assetInput = z.object({ label: zStr(200), account: zAccount, startDate: zDate, cost: zInt(1), rateBp: zInt().max(10_000, "100 % au plus."), openingDepreciation: zAmount, entryId: zOptId, notes: zOptStr(1000) });
 
@@ -89,8 +90,8 @@ const entries = new Hono<AppEnv>()
     if (q.account) add("exists (select 1 from ledger_lines x where x.entry_id = e.id and x.account like ?)", `${q.account.replace(/\D/g, "")}%`);
     for (const w of words.split(" ").filter(Boolean)) {
       const n = Number(w.replace(",", "."));
-      add(`(sort_text(e.label) like ? or lower(e.piece) like ? or lower(e.number) like ?${Number.isFinite(n) ? " or exists (select 1 from ledger_lines x where x.entry_id = e.id and (x.debit = ? or x.credit = ? or x.account like ?))" : ""})`,
-        `%${w}%`, `%${w}%`, `%${w}%`, ...(Number.isFinite(n) ? [Math.round(n * 1000), Math.round(n * 1000), `${w}%`] : []));
+      add(`(sort_text(e.label) like ? escape '\\' or lower(e.piece) like ? escape '\\' or lower(e.number) like ? escape '\\'${Number.isFinite(n) ? " or exists (select 1 from ledger_lines x where x.entry_id = e.id and (x.debit = ? or x.credit = ? or x.account like ?))" : ""})`,
+        ...Array<string>(3).fill(`%${escapeLike(w)}%`), ...(Number.isFinite(n) ? [Math.round(n * 1000), Math.round(n * 1000), `${w}%`] : []));
     }
     const cond = where.join(" and ");
     const total = raw().get<{ n: number }>(`select count(*) as n from ledger_entries e where ${cond}`, ...args)!;
@@ -197,7 +198,7 @@ const bank = new Hono<AppEnv>()
     });
     return c.json(loadEntry(id), 201);
   })
-  .get("/lines/:id/party/:party", requirePerm(LG.bank), (c) => c.json(partyInvoices(idParam(c), zId.parse(Number(c.req.param("party"))))))
+  .get("/lines/:id/party/:party", requirePerm(LG.bank), (c) => c.json(partyInvoices(idParam(c), idParam(c, "party"))))
   // a payment of the module « Règlements »: the right to enter one is needed too
   .post("/lines/:id/payment", requirePerm(LG.bank), async (c) => {
     const user = c.get("user");
@@ -293,6 +294,13 @@ const assets = new Hono<AppEnv>()
       audit(c.get("user"), "dispose", "ledger.asset", idParam(c), "Immobilisation cédée", input, tx);
     });
     return c.json({ ok: true });
+  })
+  .delete("/:id/dispose", requirePerm(LG.assets), (c) => {
+    db.transaction((tx) => {
+      const a = undoDisposal(idParam(c), tx);
+      audit(c.get("user"), "update", "ledger.asset", a.id, `${a.label} : cession annulée`, { date: a.disposedOn, price: a.salePrice }, tx);
+    });
+    return c.json({ ok: true });
   });
 
 const taxInput = z.object({
@@ -314,7 +322,7 @@ const closing = new Hono<AppEnv>()
     return c.json({ year, openingDone: openingDone(), startedOn: s.startedOn, lockedUntil: s.lockedUntil, months, declarations: declarations.length ? declarations : null });
   })
   .post("/months/:period/validate", requirePerm(LG.close), (c) => {
-    const period = zMonth.parse(c.req.param("period"));
+    const period = pathParam(c, "period", zMonth);
     const n = db.transaction((tx) => {
       syncLedger(tx);
       const n = validateUntil(period, tx);
@@ -324,7 +332,7 @@ const closing = new Hono<AppEnv>()
     return c.json({ validated: n });
   })
   .post("/months/:period/reopen", requirePerm(LG.reopen), async (c) => {
-    const period = zMonth.parse(c.req.param("period"));
+    const period = pathParam(c, "period", zMonth);
     const { reason } = await body(c, z.object({ reason: zStr(500) }));
     db.transaction((tx) => {
       reopenFrom(period, tx);
@@ -343,14 +351,14 @@ const closing = new Hono<AppEnv>()
   })
   .get("/years/:year", requirePerm(LG.view), (c) => {
     startedOn();
-    return c.json(yearView(zYear.parse(c.req.param("year")), c.get("user")));
+    return c.json(yearView(pathParam(c, "year", zYear), c.get("user")));
   })
   .get("/years/:year/tax-result", requirePerm(LG.view), (c) => {
     syncLedger();
-    return c.json(taxResult(zYear.parse(c.req.param("year"))));
+    return c.json(taxResult(pathParam(c, "year", zYear)));
   })
   .put("/years/:year/tax-result", requirePerm(LG.close), async (c) => {
-    const year = zYear.parse(c.req.param("year"));
+    const year = pathParam(c, "year", zYear);
     const { before, ...input } = await body(c, taxInput);
     db.transaction((tx) => {
       syncLedger(tx);
@@ -360,14 +368,14 @@ const closing = new Hono<AppEnv>()
     return c.json(taxResult(year));
   })
   .put("/years/:year/:step", requirePerm(LG.close), async (c) => {
-    const year = zYear.parse(c.req.param("year"));
+    const year = pathParam(c, "year", zYear);
     const step = c.req.param("step");
     const { amount, remove } = await body(c, z.object({ amount: zAmount.optional(), remove: z.boolean().optional() }));
     if (step !== "cutoff" && step !== "stock" && step !== "depreciation" && step !== "tax") throw notFound();
     if (!remove && (step === "stock" || step === "tax") && amount == null) throw validationError({ amount: "Montant requis." });
     db.transaction((tx) => {
       syncLedger(tx);
-      if (remove) removeYearEntry(year, step, tx);
+      if (remove) removeYearEntry(year, step, c.get("user"), tx);
       else if (step === "cutoff") bookCutoff(year, c.get("user"), tx);
       else if (step === "stock") bookStock(year, amount!, c.get("user"), tx);
       else if (step === "tax") bookIncomeTax(year, amount!, c.get("user"), tx);
@@ -377,7 +385,7 @@ const closing = new Hono<AppEnv>()
     return c.json(yearView(year, c.get("user")));
   })
   .post("/years/:year/close", requirePerm(LG.close), (c) => {
-    const year = zYear.parse(c.req.param("year"));
+    const year = pathParam(c, "year", zYear);
     db.transaction((tx) => {
       closeYear(year, c.get("user"), tx);
       audit(c.get("user"), "close", "ledger.books", null, `Exercice ${year} clôturé`, undefined, tx);

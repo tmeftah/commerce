@@ -12,7 +12,8 @@ export const sqlite = new Database(config.databasePath);
 sqlite.pragma("journal_mode = WAL");
 sqlite.pragma("foreign_keys = ON");
 sqlite.pragma("busy_timeout = 5000");
-sqlite.pragma("synchronous = NORMAL");
+// each entry is on the disk before its answer: with NORMAL, a power cut takes back the last ones, perhaps a printed invoice
+sqlite.pragma("synchronous = FULL");
 // alphabetical order as people expect it, see lib/sort.ts. Not for an index: only this program knows it
 sqlite.function("sort_text", { deterministic: true }, (s: unknown) => (s == null ? null : normalizeSearch(String(s)) || null));
 

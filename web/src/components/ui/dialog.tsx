@@ -15,6 +15,7 @@ export function Dialog({
   className,
   onSubmit,
   dirty,
+  question,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
@@ -27,8 +28,18 @@ export function Dialog({
   onSubmit?: () => void;
   /** Something was typed: a click outside does nothing, Esc and × ask before losing it. */
   dirty?: boolean;
+  /** Asks something: Ctrl/⌘+S, which saves elsewhere, must not answer yes. */
+  question?: boolean;
 }) {
   const confirm = useConfirm();
+  const from = useRef<HTMLElement | null>(null);
+  const was = useRef(false);
+  if (open && !was.current) {
+    // now: a field of the dialog may take the focus as soon as it is there
+    const at = document.activeElement as HTMLElement | null;
+    from.current = at?.matches(":focus-visible") ? at : null;
+  }
+  was.current = open;
   const change = async (v: boolean) => {
     if (!v && dirty && (await confirm({ title: "Abandonner la saisie ?", message: "Ce que vous avez tapé sera perdu.", confirmLabel: "Abandonner" })) === false) return;
     onOpenChange(v);
@@ -44,6 +55,12 @@ export function Dialog({
             className,
           )}
           onInteractOutside={dirty ? (e) => e.preventDefault() : undefined}
+          // back to where the keyboard was, unless something else took the focus. Not to a button that was clicked:
+          // Enter must open the line of the list, not press it again
+          onCloseAutoFocus={(e) => {
+            e.preventDefault();
+            if (document.activeElement === document.body && from.current?.isConnected) from.current.focus();
+          }}
           onOpenAutoFocus={(e) => {
             // the first field rather than the × that closes
             const field = onSubmit && (e.currentTarget as HTMLElement).querySelector<HTMLElement>("input:not([type=hidden]):not(:disabled), select:not(:disabled), textarea:not(:disabled)");
@@ -53,6 +70,11 @@ export function Dialog({
             }
           }}
           onKeyDown={(e) => {
+            if (e.key.toLowerCase() === "s" && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
+              e.preventDefault(); // or the browser offers to save the page
+              e.stopPropagation();
+              if (!question) onSubmit?.();
+            }
             // not with Shift: the Ctrl+Shift+Enter that asked to validate must not also answer
             if (onSubmit && e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.shiftKey) {
               e.preventDefault();
@@ -134,6 +156,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
           open={state.open}
           onOpenChange={(v) => !v && close(false)}
           title={state.title}
+          question
           className={state.other ? "w-[min(500px,calc(100vw-32px))]" : "w-[min(440px,calc(100vw-32px))]"}
           onSubmit={ok}
           footer={

@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { formatQty } from "@app/shared";
 import { api, errorMessage, type Paged } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { useValidationConfirm } from "@/lib/document-check";
 import { toastRefusal, useForm, useSave } from "@/lib/form";
 import { useBack, useFreshKey } from "@/lib/history";
 import { useHotkey } from "@/lib/hotkeys";
@@ -164,6 +165,8 @@ function Editor() {
     },
   );
 
+  const confirmValidation = useValidationConfirm();
+  const checking = useRef(false);
   const validate = async () => {
     if (!type || !id) return;
     const msg =
@@ -172,10 +175,17 @@ function Editor() {
           ? "Les écarts constatés au moment du comptage sont appliqués au stock, et les articles non comptés sont mis à zéro. Les ventes et réceptions faites depuis sont conservées."
           : "Les écarts constatés au moment du comptage sont appliqués au stock. Les ventes et réceptions faites depuis sont conservées."
         : "Les mouvements de stock seront enregistrés et l'opération ne pourra plus être modifiée.";
-    if (!(await confirm({ title: `Valider ${OPERATION_LABELS[type].one.toLowerCase()} ?`, message: msg, confirmLabel: "Valider" }))) return;
-    if (form.dirty && !(await save.mutateAsync().catch(() => null))) return;
-    if (form.unsaved()) return void toast.info("Des modifications ont été faites pendant l'enregistrement : enregistrez-les, puis validez.");
-    action.mutate("validate");
+    if (checking.current || action.isPending) return;
+    checking.current = true;
+    try {
+      // what is on screen is what is checked
+      if (form.dirty && !(await save.mutateAsync().catch(() => null))) return;
+      if ((await confirmValidation(`/stock/operations/${id}`, { title: `Valider ${OPERATION_LABELS[type].one.toLowerCase()} ?`, message: msg })) === false) return;
+      if (form.unsaved()) return void toast.info("Des modifications ont été faites pendant l'enregistrement : enregistrez-les, puis validez.");
+      action.mutate("validate");
+    } finally {
+      checking.current = false;
+    }
   };
 
   useHotkey(["mod+s"], () => editable && save.mutate(), { inInputs: true });
@@ -267,7 +277,7 @@ function Editor() {
         subtitle={d ? `Créé par ${d.createdByName ?? "—"} le ${formatDateTime(d.createdAt)}${d.validatedAt ? ` · validé par ${d.validatedByName ?? "—"} le ${formatDateTime(d.validatedAt)}` : ""}` : HELP[type]}
         actions={
           <>
-            {d?.status === "validated" && d.number && (
+            {d?.status === "validated" && d.number && can("stock.movements.view") && (
               <Link to={`/stock/movements?q=${encodeURIComponent(d.number)}`} className="text-[12.5px] text-fg-muted hover:text-fg hover:underline">Voir les mouvements</Link>
             )}
             {editable && id && (

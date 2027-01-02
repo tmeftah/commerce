@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gt, gte, inArray, like, lte, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, gte, inArray, isNotNull, like, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { DOCUMENT_TYPES, NORMAL_DIRECTION, normalizeSearch, PAYMENT_LABELS, PAYMENT_METHOD_LABELS, type PartyKind } from "@app/shared";
@@ -8,6 +8,7 @@ import { users } from "../../core/schema";
 import { assertOpenPeriod, audit, setSetting } from "../../core/services";
 import { db } from "../../db/client";
 import { conflict, forbidden, notFound, validationError } from "../../lib/errors";
+import { contains } from "../../lib/search";
 import { body, idParam, localToday, pageQuery, paged, zStr } from "../../lib/http";
 import { byLabel, byText, sorting, sortRows } from "../../lib/sort";
 import { isModuleEnabled } from "../hooks";
@@ -72,7 +73,7 @@ function listWhere(user: AuthUser, qs: Record<string, string | undefined>, q: st
     qs.to ? lte(qs.dateField === "due" ? payments.dueDate : payments.date, qs.to) : undefined,
     tagWhere(readTags(qs.tags), { customer: payments.customerId, supplier: payments.supplierId, user: payments.createdBy, date: qs.dateField === "due" ? payments.dueDate : payments.date, amount: payments.amount, method: payments.method }, user),
     qs.unallocated === "1" ? sql`${payments.amount} + ${payments.withholding} > (${allocatedSql})` : undefined,
-    ...words.map((w) => or(like(payments.number, `%${w.toUpperCase()}%`), like(payments.instrumentNumber, `%${w}%`), like(payments.reference, `%${w}%`), like(customers.search, `%${w}%`), like(suppliers.search, `%${w}%`))),
+    ...words.map((w) => or(contains(payments.number, w.toUpperCase()), contains(payments.instrumentNumber, w), contains(payments.reference, w), contains(customers.search, w), contains(suppliers.search, w))),
   );
 }
 
@@ -87,7 +88,7 @@ const WITHHOLDING_GROUPS = {
 
 /** Withholdings made (suppliers) or undergone (customers), one by one or summed per month, year, party or rate. */
 function listWithholdings(kind: PartyKind, qs: Record<string, string | undefined>, p: ReturnType<typeof pageQuery>) {
-  const groupBy = qs.groupBy && qs.groupBy in WITHHOLDING_GROUPS ? (qs.groupBy as keyof typeof WITHHOLDING_GROUPS) : null;
+  const groupBy = qs.groupBy && Object.hasOwn(WITHHOLDING_GROUPS, qs.groupBy) ? (qs.groupBy as keyof typeof WITHHOLDING_GROUPS) : null;
   const partyId = Number(qs.partyId) || null;
   const partyCol = kind === "customer" ? payments.customerId : payments.supplierId;
   // a cancelled payment or a bounced cheque withheld nothing
@@ -100,7 +101,7 @@ function listWithholdings(kind: PartyKind, qs: Record<string, string | undefined
     Number(qs.rate) ? eq(payments.withholdingBp, Number(qs.rate)) : undefined,
     qs.missing === "1" ? sql`coalesce(${payments.withholdingRef}, '') = ''` : undefined,
     ...normalizeSearch(p.q).split(" ").filter(Boolean).map((w) =>
-      or(like(payments.number, `%${w.toUpperCase()}%`), like(payments.withholdingRef, `%${w}%`), like(customers.search, `%${w}%`), like(suppliers.search, `%${w}%`))),
+      or(contains(payments.number, w.toUpperCase()), contains(payments.withholdingRef, w), contains(customers.search, w), contains(suppliers.search, w))),
   );
   const sums = {
     count: count(),
@@ -236,10 +237,11 @@ const paymentRoutes = new Hono<AppEnv>()
   })
   .put("/:id/certificate", async (c) => {
     const user = c.get("user");
-    const p = loadPayment(idParam(c));
+    const id = idParam(c);
+    const { withholdingRef, withholdingCode } = await body(c, certificateInput);
+    const p = loadPayment(id);
     if (!p) throw notFound("Règlement introuvable.");
     assertKind(user, p.partyKind, "edit");
-    const { withholdingRef, withholdingCode } = await body(c, certificateInput);
     if (p.status !== "validated") throw conflict("Ce règlement est annulé.");
     if (!p.withholding) throw conflict("Ce règlement n'a pas de retenue à la source.");
     db.transaction((tx) => {
@@ -251,10 +253,11 @@ const paymentRoutes = new Hono<AppEnv>()
   })
   .post("/:id/cancel", requirePerm(PAY.cancel), async (c) => {
     const user = c.get("user");
-    const p = loadPayment(idParam(c));
+    const id = idParam(c);
+    const { reason } = await body(c, z.object({ reason: zStr(500) }));
+    const p = loadPayment(id); // read after the body: it may have been cancelled or deposited meanwhile
     if (!p) throw notFound("Règlement introuvable.");
     assertKind(user, p.partyKind, "view");
-    const { reason } = await body(c, z.object({ reason: zStr(500) }));
     if (p.status !== "validated") throw conflict("Ce règlement est déjà annulé.");
     if (p.instrumentStatus === "deposited") throw conflict("Cet effet est sur un bordereau de remise : retirez-le du bordereau d'abord.");
     db.transaction((tx) => {
@@ -297,7 +300,7 @@ export const paymentsModule: ApiModule = {
         const ids = db
           .select({ id: t.id })
           .from(t)
-          .where(and(eq(t.isActive, true), ...words.map((w) => like(t.search, `%${w}%`))))
+          .where(and(eq(t.isActive, true), ...words.map((w) => contains(t.search, w))))
           .orderBy(t.name)
           .limit(p.pageSize)
           .all()
@@ -404,29 +407,29 @@ export const paymentsModule: ApiModule = {
         const res = db.transaction((tx) => {
           const kinds = tx.selectDistinct({ k: payments.partyKind }).from(payments).where(inArray(payments.id, input.ids)).all();
           for (const k of kinds) assertKind(user, k.k, "view");
-          const depositId = instrumentAction(tx, input.ids, input.action, input, user.id);
-          audit(user, `instrument.${input.action}`, "payments.payment", input.ids.length === 1 ? input.ids[0] : null, `${input.ids.length} effet(s)`, { ids: input.ids, reason: input.reason, depositId }, tx);
-          return { depositId };
+          const { depositId, freed } = instrumentAction(tx, input.ids, input.action, input, user.id);
+          audit(user, `instrument.${input.action}`, "payments.payment", input.ids.length === 1 ? input.ids[0] : null, `${input.ids.length} effet(s)`, { ids: input.ids, date: input.date, reason: input.reason, depositId, ...(freed.length ? { freed } : {}) }, tx);
+          return { depositId, freed };
         });
         return c.json(res);
       })
       .get("/deposits", (c) => {
         assertKind(c.get("user"), "customer", "view");
         const p = pageQuery(c);
-        const where = p.q ? or(like(paymentDeposits.number, `%${p.q.toUpperCase()}%`), like(paymentDeposits.bank, `%${p.q}%`)) : undefined;
-        // written out: in a select on one table, `${paymentDeposits.id}` becomes a bare "id", which the subquery takes for its own
-        const of = {
-          count: sql<number>`(select count(*) from payments p where p.deposit_id = payment_deposits.id)`,
-          total: sql<number>`(select coalesce(sum(p.amount), 0) from payments p where p.deposit_id = payment_deposits.id)`,
-          pending: sql<number>`(select count(*) from payments p where p.deposit_id = payment_deposits.id and p.instrument_status = 'deposited')`,
-        };
+        const where = p.q ? or(contains(paymentDeposits.number, p.q.toUpperCase()), contains(paymentDeposits.bank, p.q)) : undefined;
+        // counted once for all deposits: one by one, SQLite would read every payment for each
+        const held = db.select({
+          depositId: payments.depositId, n: count().as("n"), total: sql<number>`sum(${payments.amount})`.as("total"),
+          pending: sql<number>`sum(${payments.instrumentStatus} = 'deposited')`.as("pending"),
+        }).from(payments).where(isNotNull(payments.depositId)).groupBy(payments.depositId).as("held");
+        const of = { count: sql<number>`coalesce(${held.n}, 0)`, total: sql<number>`coalesce(${held.total}, 0)`, pending: sql<number>`coalesce(${held.pending}, 0)` };
         const order = sorting(c.req.query("sort"), { number: paymentDeposits.number, date: paymentDeposits.date, bank: byText(paymentDeposits.bank), ...of }, [desc(paymentDeposits.date), desc(paymentDeposits.id)]);
         const items = db
           .select({
             id: paymentDeposits.id, number: paymentDeposits.number, date: paymentDeposits.date, bank: paymentDeposits.bank,
             ...of,
           })
-          .from(paymentDeposits)
+          .from(paymentDeposits).leftJoin(held, eq(held.depositId, paymentDeposits.id))
           .where(where)
           .orderBy(...order.orderBy)
           .limit(p.pageSize)

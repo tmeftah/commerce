@@ -5,6 +5,7 @@ services:
     ports: !reset []
     environment:
       COOKIE_SECURE: "true"
+      TRUST_PROXY: "true"
     networks: [default, traefik]
     labels:
       - traefik.enable=true

@@ -1,3 +1,4 @@
+import { auditAction, AUDIT_ENTITIES, auditSummary } from "@app/shared";
 import { History } from "lucide-react";
 import { formatDateTime } from "@/lib/utils";
 import { ListPage, useServerList } from "@/components/list-page";
@@ -13,12 +14,6 @@ interface Row {
   userName: string | null;
 }
 
-const ACTIONS: Record<string, string> = {
-  create: "Création", update: "Modification", delete: "Suppression", validate: "Validation", cancel: "Annulation",
-  convert: "Transformation", correct: "Correction", link: "Rattachement", close: "Commande soldée", reopen: "Réouverture", duplicate: "Duplication", login: "Connexion", archive: "Archivage", restore: "Restauration",
-  deactivate: "Désactivation", password: "Mot de passe", backup: "Sauvegarde",
-};
-
 export function AuditPage() {
   const list = useServerList<Row>("/core/audit", {}, 100);
   return (
@@ -32,9 +27,9 @@ export function AuditPage() {
       columns={[
         { key: "date", header: "Date", width: "150px", cell: (r) => <span className="tnum text-fg-muted">{formatDateTime(r.createdAt)}</span> },
         { key: "user", header: "Utilisateur", width: "160px", cell: (r) => r.userName ?? <span className="text-fg-subtle">Système</span> },
-        { key: "action", header: "Action", width: "130px", cell: (r) => <Badge tone={r.action === "delete" || r.action === "cancel" ? "danger" : "neutral"}>{ACTIONS[r.action] ?? r.action}</Badge> },
-        { key: "entity", header: "Élément", width: "200px", cell: (r) => <code className="text-[11.5px] text-fg-muted">{r.entity}{r.entityId ? ` #${r.entityId}` : ""}</code> },
-        { key: "summary", header: "Détail", cell: (r) => r.summary },
+        { key: "action", header: "Action", width: "130px", cell: (r) => <Badge tone={r.action === "delete" || r.action === "cancel" ? "danger" : "neutral"}>{auditAction(r.entity, r.action)}</Badge> },
+        { key: "entity", header: "Élément", width: "200px", cell: (r) => <span className="text-fg-muted">{AUDIT_ENTITIES[r.entity] ?? r.entity}</span> },
+        { key: "summary", header: "Détail", cell: (r) => auditSummary(r.entity, r.summary) },
       ]}
     />
   );

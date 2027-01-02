@@ -176,9 +176,11 @@ const MAX_ITEMS = 8;
 function uninvoicedTax(from: string, to: string, until: string | undefined, tx: Tx) {
   const quota = new ChainQuota(tx, "sales", "invoice", { validatedOnly: true, until });
   const out = new Map<number, { id: number; number: string; name: string; tax: number }>();
-  for (const l of raw().all<{ line: number; quantity: number; vat: number; id: number; number: string; name: string }>(
+  const lines = raw().all<{ line: number; quantity: number; vat: number; id: number; number: string; name: string }>(
     `select l.id as line, l.quantity, l.tax as vat, d.id, d.number, c.name from sales_documents d join customers c on c.id = d.customer_id join sales_document_lines l on l.document_id = d.id
-     where d.type = 'delivery' and d.status = 'validated' and d.date between ? and ? and l.quantity > 0 order by d.date, d.id, l.position`, from, to)) {
+     where d.type = 'delivery' and d.status = 'validated' and d.date between ? and ? and l.quantity > 0 order by d.date, d.id, l.position`, from, to);
+  quota.preload(lines.map((l) => l.line));
+  for (const l of lines) {
     const left = quota.takeUpTo(l.line, l.quantity);
     if (!left) continue;
     const doc = out.get(l.id) ?? { id: l.id, number: l.number, name: l.name, tax: 0 };
@@ -199,7 +201,8 @@ const invoicedAfter = (deliveryId: number, date: string) => raw().all<{ number: 
    where d.type = 'invoice' and d.status = 'validated' and d.date > ? order by d.date, d.number`, deliveryId, date)
   .map((i) => `${i.number} du ${frDate(i.date)}`).join(", ");
 
-export function taxChecks(period: string, f: MonthFigures, inputs: DeclarationInputs, tx: Tx = db): TaxCheck[] {
+/** `carried`: TVA credit of the month before. */
+export function taxChecks(period: string, f: MonthFigures, inputs: DeclarationInputs, carried: PreviousCredit, tx: Tx = db): TaxCheck[] {
   const [from, to] = [`${period}-01`, periodEnd(period)];
   const s = taxSettings(tx);
   const checks: TaxCheck[] = [];
@@ -310,8 +313,11 @@ export function taxChecks(period: string, f: MonthFigures, inputs: DeclarationIn
   }
 
   const before = shiftPeriod(period, -1);
-  if (inputs.openingCredit == null && declarationRow(before, tx)?.status !== "filed") {
-    add("warn", `La déclaration de ${periodLabel(before)} n'est pas déposée dans l'application`, "Le crédit de TVA à reporter n'est pas connu : il est pris à 0. Déposez-la d'abord, ou saisissez le crédit du mois précédent.", [{ label: `Ouvrir ${periodLabel(before)}`, url: `/accounting/declarations/${before}` }]);
+  const previous = [{ label: `Ouvrir ${periodLabel(before)}`, url: `/accounting/declarations/${before}` }];
+  if (inputs.openingCredit == null && carried.provisional) {
+    add("warn", `La déclaration de ${periodLabel(before)} n'est pas déposée dans l'application`, `${carried.credit ? `Le crédit de TVA repris, ${formatAmount(carried.credit)} DT, est celui calculé à ce jour : il peut encore changer.` : "Aucun crédit de TVA n'est repris : à ce jour, l'application n'en calcule pas pour ce mois-là."} Déposez-la d'abord, ou saisissez le crédit du mois précédent.`, previous);
+  } else if (inputs.openingCredit != null && !carried.provisional && inputs.openingCredit !== carried.credit) {
+    add("warn", "Le crédit de TVA saisi n'est pas celui du mois précédent", `Vous avez saisi ${formatAmount(inputs.openingCredit)} DT ; la déclaration déposée de ${periodLabel(before)} en laisse ${formatAmount(carried.credit)}. Videz le champ pour reprendre ce montant.`, previous);
   }
   return checks;
 }
@@ -320,10 +326,44 @@ export function taxChecks(period: string, f: MonthFigures, inputs: DeclarationIn
 
 export const declarationRow = (period: string, tx: Tx = db) => tx.select().from(taxDeclarations).where(eq(taxDeclarations.period, period)).get();
 
-/** TVA credit carried from the previous month, once that month is filed. */
-export function previousCredit(period: string, tx: Tx = db): number {
-  const row = declarationRow(shiftPeriod(period, -1), tx);
-  return row?.status === "filed" ? row.snapshot!.declaration.vat.credit : 0;
+/** TVA credit left by the month before. Provisional while that month is not filed: as it stands now. */
+export interface PreviousCredit { credit: number; provisional: boolean }
+
+const MAX_CHAIN = 24;
+/**
+ * The credit goes from month to month, also through those not filed yet: the running month would otherwise show
+ * too much TVA to pay until the last one is filed. It starts from a filed month, a credit typed by hand or an empty month.
+ */
+export function previousCredit(period: string, tx: Tx = db, known = new Map<string, PreviousCredit>(), depth = 0): PreviousCredit {
+  const found = known.get(period);
+  if (found) return found;
+  const before = shiftPeriod(period, -1);
+  const row = declarationRow(before, tx);
+  let out: PreviousCredit = { credit: 0, provisional: true };
+  if (row?.status === "filed") out = { credit: row.snapshot!.declaration.vat.credit, provisional: false };
+  else if (depth < MAX_CHAIN) {
+    const figures = monthFigures(before);
+    if (row || figures.sales.invoiceCount + figures.sales.creditCount + figures.purchases.invoiceCount + figures.purchases.creditCount) {
+      const inputs = { ...emptyInputs(), ...row?.inputs };
+      const opening = inputs.openingCredit ?? previousCredit(before, tx, known, depth + 1).credit;
+      out.credit = computeDeclaration(figures, inputs, taxSettings(tx), opening).vat.credit;
+    }
+  }
+  known.set(period, out);
+  return out;
+}
+
+/** The rates a month was filed with: a rate changed in the settings since is no change of that month. */
+function filedRates(filed: Declaration, settings: TaxSettings): TaxSettings {
+  const rate = (key: string, now: number) => filed.sections.flatMap((x) => x.lines).find((l) => l.key === key)?.rateBp ?? now;
+  return { ...settings, tfpBp: rate("tfp", settings.tfpBp), foprolosBp: rate("foprolos", settings.foprolosBp), tclBp: rate("tcl", settings.tclBp), tclExportBp: rate("tcl-export", settings.tclExportBp) };
+}
+
+/** A month reopened after it was filed: what was declared and paid then. Only the difference is still to pay. */
+function filedBefore(row: ReturnType<typeof declarationRow>, total: number) {
+  if (row?.status !== "draft" || !row.snapshot || !row.filedOn) return null;
+  const before = row.snapshot.declaration.total;
+  return { filedOn: row.filedOn, reference: row.reference, total: before, left: Math.max(0, total - before) };
 }
 
 /** `checks: false` leaves out what to verify before filing: most of the work, for a screen that follows many months. */
@@ -333,27 +373,32 @@ export function loadDeclaration(period: string, tx: Tx = db, { checks = true }: 
   const inputs: DeclarationInputs = { ...emptyInputs(), ...row?.inputs };
   const current = monthFigures(period);
   const carried = previousCredit(period, tx);
-  const now = computeDeclaration(current, inputs, settings, carried);
   const filed = row?.status === "filed" ? row.snapshot! : null;
+  const now = computeDeclaration(current, inputs, filed ? filedRates(filed.declaration, settings) : settings, carried.credit);
   const declaration = filed?.declaration ?? now;
   const deadline = monthlyDeadline(period, settings.filer);
   const today = localToday();
+  const earlier = filedBefore(row, declaration.total);
+  const late = (total: number, paidOn: string) => latePenalty(total, deadline, paidOn);
   return {
     period,
     status: row?.status ?? ("draft" as const),
     inputs,
     settings,
     figures: filed?.figures ?? current,
-    previousCredit: carried,
+    previousCredit: carried.credit,
+    previousProvisional: carried.provisional,
     declaration,
-    checks: filed || !checks ? [] : taxChecks(period, current, inputs, tx),
+    checks: filed || !checks ? [] : taxChecks(period, current, inputs, carried, tx),
     /** Filed, and the documents have changed since: a corrective declaration may be needed. */
     drift: filed ? declarationDrift(filed.declaration, now) : [],
     deadline,
-    penalty: latePenalty(declaration.total, deadline, row?.filedOn ?? today),
-    filedOn: row?.filedOn ?? null,
-    filedByName: row?.filedBy ? tx.select({ name: users.name }).from(users).where(eq(users.id, row.filedBy)).get()?.name ?? null : null,
-    reference: row?.reference ?? null,
+    penalty: earlier ? late(earlier.total, earlier.filedOn) + late(earlier.left, today) : late(declaration.total, filed ? row!.filedOn! : today),
+    /** Reopened: the last time it was filed. */
+    earlier,
+    filedOn: filed ? row!.filedOn : null,
+    filedByName: filed && row?.filedBy ? tx.select({ name: users.name }).from(users).where(eq(users.id, row.filedBy)).get()?.name ?? null : null,
+    reference: filed ? row!.reference : null,
     reopened: row?.reopened ?? 0,
     updatedAt: row?.updatedAt ?? null,
   };
@@ -363,25 +408,30 @@ export function loadDeclaration(period: string, tx: Tx = db, { checks = true }: 
 export function declarationMonths(periods: string[], tx: Tx = db): DeclarationMonth[] {
   const today = localToday();
   const settings = taxSettings(tx);
+  const credits = new Map<string, PreviousCredit>();
   return periods.map((period) => {
     const row = declarationRow(period, tx);
     const declaration: Declaration = row?.status === "filed"
       ? row.snapshot!.declaration
-      : computeDeclaration(monthFigures(period), { ...emptyInputs(), ...row?.inputs }, settings, previousCredit(period, tx));
+      : computeDeclaration(monthFigures(period), { ...emptyInputs(), ...row?.inputs }, settings, previousCredit(period, tx, credits).credit);
     const deadline = monthlyDeadline(period, settings.filer);
     return {
       period, deadline,
       state: row?.status === "filed" ? "filed" : period === today.slice(0, 7) ? "running" : deadline < today ? "late" : "due",
       vatDue: declaration.vat.due, vatCredit: declaration.vat.credit, total: declaration.total,
-      filedOn: row?.filedOn ?? null, reference: row?.reference ?? null,
+      filedOn: row?.status === "filed" ? row.filedOn : null, reference: row?.status === "filed" ? row.reference : null,
+      refile: !!filedBefore(row, declaration.total),
     };
   });
 }
 
-/** The months of a year up to the current one, latest first. `books`: once filed, what the accounts say of its payment. */
-export function yearOverview(year: string, tx: Tx = db) {
+/**
+ * The months of a year up to the current one, latest first. `books`: once filed, what the accounts say of its payment.
+ * `also`: months of the years before that are still to file (December, in January).
+ */
+export function yearOverview(year: string, also: string[] = [], tx: Tx = db) {
   const now = localToday().slice(0, 7);
-  const months = declarationMonths(Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, "0")}`).filter((p) => p <= now).reverse(), tx);
+  const months = declarationMonths([...Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, "0")}`).filter((p) => p <= now).reverse(), ...also], tx);
   const books = inBooks(months.map((m) => m.period), tx);
   return months.map((m) => ({ ...m, books: books?.get(m.period) ?? null }));
 }

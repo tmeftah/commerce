@@ -1,14 +1,16 @@
 import { ClipboardList, FileMinus, FilePlus2, PackageCheck, Receipt } from "lucide-react";
 import { PURCHASE_LABELS, type PurchaseType } from "@app/shared";
+import { page } from "@/lib/pages";
 import { PartyLink } from "@/components/party-link";
 import type { SlotProps } from "../slots";
 import type { CommandDef, DocumentMenuEntry, NavItem, WebModule } from "../types";
 import { PURCHASE_SLUGS, purchasePerm } from "./api";
-import { PurchaseEditor } from "./document-editor";
-import { PurchasesPage } from "./documents";
 import { PrintPurchase, purchasePrints } from "./print";
 import { purchaseSections } from "./settings";
 import { ReplenishButton } from "./slots";
+
+const PurchaseEditor = page(() => import("./document-editor"), "PurchaseEditor");
+const PurchasesPage = page(() => import("./documents"), "PurchasesPage");
 
 /** "Factures" next to a supplier. */
 function SupplierInvoicesLink({ kind, id, from }: SlotProps["party.links"]) {

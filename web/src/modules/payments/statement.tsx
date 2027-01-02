@@ -8,7 +8,7 @@ import { useBack, useVisitState } from "@/lib/history";
 import { useHotkey } from "@/lib/hotkeys";
 import { useNavSection } from "@/lib/nav-section";
 import { Slot } from "@/modules/slots";
-import { cn, formatDate } from "@/lib/utils";
+import { cn, formatDate, todayISO } from "@/lib/utils";
 import { LoadError, loadFailed } from "@/components/load-error";
 import { PrintButton } from "@/components/print/view";
 import { Button, Spinner } from "@/components/ui/button";
@@ -100,7 +100,7 @@ export function StatementPage() {
               </div>
             }
           >
-            <StatementTable st={d} />
+            <StatementTable st={d} to={to} />
           </Card>
           <div className="flex gap-4 text-[12px]">
             <Link className="text-fg-muted hover:text-fg hover:underline" to={`/payments/t/${KIND_SLUGS[kind]}?partyId=${id}`}>Tous les règlements de ce compte</Link>
@@ -120,7 +120,7 @@ function Kpi({ label, value, strong, danger }: { label: string; value: number; s
   );
 }
 
-function StatementTable({ st }: { st: Statement }) {
+function StatementTable({ st, to }: { st: Statement; to: string }) {
   const cell = "px-3 py-1.5";
   return (
     <table className="w-full text-[12.5px]">
@@ -159,7 +159,7 @@ function StatementTable({ st }: { st: Statement }) {
       </tbody>
       <tfoot>
         <tr className="bg-subtle/50 font-medium">
-          <td className={cell} colSpan={3}>Solde au {formatDate(st.lines[st.lines.length - 1]?.date ?? new Date())}</td>
+          <td className={cell} colSpan={3}>Solde au {formatDate(to || todayISO())}</td>
           <td className={cn(cell, "text-right tnum")}>{formatAmount(st.lines.reduce((s, l) => s + l.debit, 0))}</td>
           <td className={cn(cell, "text-right tnum")}>{formatAmount(st.lines.reduce((s, l) => s + l.credit, 0))}</td>
           <td className={cn(cell, "text-right tnum")}>{formatAmount(st.closing)}</td>

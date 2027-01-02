@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { Ban, ExternalLink, FileText, Hash, Landmark, Printer, RotateCcw, ShieldCheck, SquareX, XCircle } from "lucide-react";
-import { INSTRUMENT_METHODS } from "@app/shared";
+import { formatAmount, INSTRUMENT_METHODS } from "@app/shared";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { copyText } from "@/lib/clipboard";
@@ -38,10 +39,15 @@ export function usePaymentActions(onDone?: () => void) {
   const qc = useQueryClient();
   const confirm = useConfirm();
   const [deposit, setDeposit] = useState<Subject[] | null>(null);
-  const act = useSave(({ path, body }: { path: string; body: unknown }) => api.post(path, body), {
+  const act = useSave(({ path, body }: { path: string; body: unknown }) => api.post<{ freed?: { number: string; amount: number }[] }>(path, body), {
     once: true,
     success: "Enregistré",
-    onSuccess: () => { invalidateMoney(qc); onDone?.(); },
+    onSuccess: (r) => {
+      invalidateMoney(qc);
+      // presented again, but its invoices were paid some other way meanwhile
+      for (const f of r.freed ?? []) toast.info(`${f.number} : ${formatAmount(f.amount)} DT restent en acompte`, { description: "Ce que cet effet réglait a été payé autrement entre-temps.", duration: 9000 });
+      onDone?.();
+    },
   });
   // refused: what is shown was out of date
   const run = (path: string, body: unknown) => void act.mutateAsync({ path, body }).catch(() => invalidateMoney(qc));

@@ -135,6 +135,20 @@ describe("pages", () => {
     expect(cuts(paginate(blocks(12, () => ({ keep: true })), h(100)))).toEqual([[0, 10], [10, 12]]);
     expect(cuts(paginate(blocks(3), h(100, { block: () => 150 })))).toEqual([[0, 1], [1, 2], [2, 3]]);
   });
+  it("never leaves the totals alone on the last page", () => {
+    const list = blocks(12, (i) => (i < 10 ? { table: 1 } : {}));
+    const p = paginate(list, h(100));
+    expect(cuts(p)).toEqual([[0, 9], [9, 12]]);
+    expect(p[1].resumes).toBe(1); // the titles of the columns with them
+  });
+  it("numbers the pages of every document that comes with the application, when there are several", () => {
+    for (const kind of PRINT_KIND_IDS) for (const preset of presetsOf(kind)) {
+      const sheet = new Sheet(kind, presetTemplate(kind, preset), samplePrintData(kind));
+      const number = (page: number, last: boolean, pages: number) => layoutOf(sheet).bottom(page, last).flatMap(({ r }) => sheet.template.rows[r].cells.map((_, c) => sheet.at({ page, pages, before: 0, upTo: 1 }).text(r, c, null).text)).filter((x) => x.startsWith("Page "));
+      if (!sheet.template.rows.some((r) => r.cells.some((c) => c?.t?.includes("Page.Pagination")))) continue;
+      expect([kind, preset, number(1, false, 2), number(2, true, 2), number(1, true, 1)]).toEqual([kind, preset, ["Page 1 / 2"], ["Page 2 / 2"], []]);
+    }
+  });
   it("prints a roll in one piece, and an empty document on one page", () => {
     expect(cuts(paginate(blocks(500), h(null)))).toEqual([[0, 500]]);
     expect(cuts(paginate([], h(100)))).toEqual([[0, 0]]);
@@ -197,6 +211,13 @@ describe("the templates that come with the application", () => {
     expect(printed("sales.quote", data)).toContain("Brouillon — document sans valeur");
     expect(printed("sales.quote", data)).toContain("BROUILLON #9");
   });
+  it("names the invoice an avoir is for", () => {
+    const avoir = { id: 9, type: "credit_note" as const, status: "validated" as const, number: "AV26-00003", date: "2026-03-02", dueDate: null, reference: "CHANTIER-12", notes: null, gross: 0, discount: 0, net: 0, fodec: 0, tax: 0, stamp: 0, total: 0, taxGroups: [], lines: [], sources: [{ number: "FA26-00592", date: "2026-02-14" }], createdByName: null, validatedByName: null, cancelReason: null, customer: null };
+    const print = (d: Parameters<typeof salesPrintData>[0]) => printed("sales.credit_note", salesPrintData(d, { name: "X" }, { fodecBp: 100, footer: "", invoiceTerms: "" }));
+    expect(print(avoir)).toContain("Facture d'origine : FA26-00592 du 14/02/2026");
+    expect(print(avoir)).toContain("Net à votre crédit");
+    expect(print({ ...avoir, sources: [], reference: "FA19-7" })).toContain("Facture d'origine : FA19-7");
+  });
   it("never shows a price on a receipt", () => {
     for (const preset of ["classic", "framed", "modern", "ticket"] as const) expect(printed("purchases.receipt", samplePrintData("purchases.receipt"), preset)).not.toMatch(/11,500|Total HT/);
   });
@@ -237,6 +258,15 @@ describe("the templates that come with the application", () => {
   it("have no numbered field, which would say nothing to a user", () => {
     expect(PRINT_KIND_IDS.flatMap((k) => fieldsOf(k).filter((f) => /\d/.test(f.key)).map((f) => f.key))).toEqual([]);
   });
+  it("leave room for an amount of millions to pay", () => {
+    for (const kind of PRINT_KIND_IDS) for (const preset of presetsOf(kind)) {
+      const t = presetTemplate(kind, preset);
+      if (t.page.size !== "A4") continue;
+      for (const row of t.rows) row.cells.forEach((cell, c) => {
+        if (cell?.t === "{Totaux.TTC}" && cell.s?.fmt === "dinars") expect([kind, preset, t.cols.slice(c, c + (cell.cs ?? 1)).reduce((a, b) => a + b, 0) >= 36]).toEqual([kind, preset, true]);
+      });
+    }
+  });
   it("print every total that is not zero, and all the rates of TVA", () => {
     const data = samplePrintData("sales.invoice");
     const shown = (d: typeof data) => {
@@ -265,5 +295,19 @@ describe("the counter in the number of a document", () => {
 
   it("is a field of every numbered document", () => {
     for (const kind of PRINT_KIND_IDS) expect(new Sheet(kind, presetTemplate(kind), samplePrintData(kind)).example("Document.NumeroSeul"), kind).toMatch(kind === "payments.statement" ? /^$/ : /^\d{5}$/);
+  });
+});
+
+describe("a template that would fill the memory", () => {
+  it("stops at a text no page could hold", () => {
+    const t = presetTemplate("sales.invoice", "blank");
+    const [row] = t.rows;
+    t.cols = [50];
+    t.rows = Array.from({ length: 40 }, (_, r) => ({ ...row, band: "body" as const, cells: [{ t: r ? `=A${r}&A${r}` : "x".repeat(1_000) }] }));
+    const sheet = new Sheet("sales.invoice", t, samplePrintData("sales.invoice"));
+    expect(sheet.text(5, 0, null).text).toHaveLength(32_000);
+    expect(sheet.text(39, 0, null)).toMatchObject({ error: "#VALEUR!" });
+    t.rows[1].cells = [{ t: "{A1}".repeat(60) }];
+    expect(new Sheet("sales.invoice", t, samplePrintData("sales.invoice")).text(1, 0, null)).toMatchObject({ error: "#VALEUR!" });
   });
 });

@@ -31,6 +31,15 @@ const ACTION_TONE: Record<ImportRowResult["action"], "ok" | "neutral" | "warn" |
 /** 19998 → « 19 998 » */
 const fmt = (n: number) => new Intl.NumberFormat("fr-FR").format(n);
 const cellText = (c: Cell) => (c == null ? "" : typeof c === "number" ? String(c).replace(".", ",") : String(c));
+/** Name of each column in the remembered mapping: two columns may have the same title. */
+const columnNames = (headers: string[]) => headers.map((h, i) => { const before = headers.slice(0, i).filter((x) => x === h).length; return before ? `${h} (${before + 1})` : h; });
+/** The titles come under a logo or an address at times: the first row with two names of fields, else the first that holds something. */
+const titleRow = (s: Sheet | undefined) => {
+  const named = (r: Sheet["rows"][number]) => r.filter((h) => guessImportField(String(h ?? ""), PRODUCT_IMPORT_FIELDS, new Set())).length >= 2;
+  const rows = s?.rows ?? [];
+  const found = rows.slice(0, 30).findIndex(named);
+  return Math.max(0, found >= 0 ? found : rows.findIndex((r) => !isEmptyRow(r))) + 1;
+};
 const memoryKey = (headers: string[]) => `product-import:${normalizeSearch(headers.join("|"))}`;
 
 export function ProductImportPage() {
@@ -76,7 +85,8 @@ export function ProductImportPage() {
     if (saved) {
       try {
         const m = JSON.parse(saved) as Record<string, string>;
-        setMapping(Object.fromEntries(headers.map((h, i) => [i, m[h] ?? ""]).filter(([, k]) => k)));
+        const used = new Set<string>();
+        setMapping(Object.fromEntries(columnNames(headers).map((h, i) => [i, m[h] ?? ""] as const).filter(([, k]) => k && !used.has(k) && used.add(k))));
         return;
       } catch { /* fall back to guessing */ }
     }
@@ -134,7 +144,7 @@ export function ProductImportPage() {
         if (r.dryRun) {
           setPreview(r);
           setStep(3);
-          localStorage.setItem(memoryKey(headers), JSON.stringify(Object.fromEntries(Object.entries(mapping).map(([i, k]) => [headers[Number(i)], k]))));
+          localStorage.setItem(memoryKey(headers), JSON.stringify(Object.fromEntries(Object.entries(mapping).map(([i, k]) => [columnNames(headers)[Number(i)], k]))));
         } else {
           setDone(r);
           setStep(4);
@@ -154,7 +164,7 @@ export function ProductImportPage() {
       const s = await readImportFile(file);
       setSheets(s);
       setSheetIdx(0);
-      setHeaderRow(1);
+      setHeaderRow(titleRow(s[0]));
       setFileName(file.name);
       setPreview(null);
     } catch (e) {
@@ -218,7 +228,7 @@ export function ProductImportPage() {
                     <div className="flex items-center gap-3 text-[12px] text-fg-muted">
                       {sheets.length > 1 && (
                         <label className="flex items-center gap-2">Feuille
-                          <Select className="h-7 w-[180px]" value={sheetIdx} onChange={(e) => setSheetIdx(Number(e.target.value))}>
+                          <Select className="h-7 w-[180px]" value={sheetIdx} onChange={(e) => { setSheetIdx(Number(e.target.value)); setHeaderRow(titleRow(sheets[Number(e.target.value)])); }}>
                             {sheets.map((s, i) => <option key={i} value={i}>{s.name}</option>)}
                           </Select>
                         </label>

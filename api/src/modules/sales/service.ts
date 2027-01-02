@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, lte, ne } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, ne, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
   computeDocument, DEFAULT_FODEC_BP, formatAmount, formatRate, formatQty, DEFAULT_STAMP_MILLIMES, DOCUMENT_FLOW, DOCUMENT_LABELS, exactTtc, lossBelowCost, type DocumentType,
@@ -7,12 +7,12 @@ import { users } from "../../core/schema";
 import { can } from "../../core/auth";
 import { assertFresh, assertOpenPeriod, assertPostingDate, getSetting, nextSequence, nextVersion } from "../../core/services";
 import { db, type Tx } from "../../db/client";
-import { assertNotClosed, ChainQuota, checkCreditNote, correctedPrice, isPriceCorrection, linkLines, trimCreditNote } from "../../lib/chain";
+import { assertNotClosed, ChainQuota, checkCreditNote, correctedPrice, isPriceCorrection, isReturn, linkLines, trimCreditNote } from "../../lib/chain";
 import { nextFreeNumber } from "../../lib/numbering";
 import { conflict, notFound, validationError } from "../../lib/errors";
 import { assertTotal, frDate, localToday } from "../../lib/http";
 import { listSome, raise, type ControlMode, type Issue } from "../issues";
-import { products, taxRates, units, variants } from "../products/schema";
+import { priceLists, products, taxRates, units, variants } from "../products/schema";
 import { defaultPriceListId, resolvePrice, unitCosts } from "../products/service";
 import type { AuthUser } from "../types";
 import { customers, salesDocumentLines, salesDocumentLinks, salesDocuments, type CustomerSnapshot } from "./schema";
@@ -89,6 +89,9 @@ export function writeDocument(tx: Tx, input: DocumentInput, userId: number, opts
   const customer = tx.select().from(customers).where(eq(customers.id, input.customerId)).get();
   if (!customer) throw validationError({ customerId: "Client introuvable." });
   const priceListId = input.priceListId ?? customer.priceListId ?? defaultPriceListId(tx);
+  if (priceListId && !tx.select({ id: priceLists.id }).from(priceLists).where(eq(priceLists.id, priceListId)).get()) {
+    throw validationError({ priceListId: "Liste de prix introuvable." }, "Liste de prix introuvable : elle a été supprimée. Choisissez-en une autre.");
+  }
 
   const lines = input.lines.map((l, i) => {
     let { description, sku, unit, taxBp, fodec, unitPrice, discountBp } = l;
@@ -110,6 +113,7 @@ export function writeDocument(tx: Tx, input: DocumentInput, userId: number, opts
     if (src && !opts.canOverridePrices) {
       // transformed lines keep the commercial terms agreed on the source document
       ({ unitPrice, discountBp, taxBp, fodec } = src);
+      if (input.type === "credit_note") unitPrice = correctedPrice(tx, "sales", src, existingId);
       productId = src.productId;
       sku = src.sku;
       unit = src.unit;
@@ -217,8 +221,16 @@ export function writeDocument(tx: Tx, input: DocumentInput, userId: number, opts
       )
       .run();
   }
+  linkSources(tx, docId, input.customerId);
   if (existingId && input.type === "credit_note") checkCreditNote(tx, "sales", docId);
   return docId;
+}
+
+/** The document is linked to those its lines come from, and no longer to those of a former customer. */
+function linkSources(tx: Tx, docId: number, customerId: number) {
+  tx.run(sql`delete from sales_document_links where target_id = ${docId} and source_id in (select id from sales_documents where customer_id <> ${customerId})`);
+  tx.run(sql`insert or ignore into sales_document_links (source_id, target_id)
+    select distinct s.document_id, l.document_id from sales_document_lines l join sales_document_lines s on s.id = l.source_line_id where l.document_id = ${docId}`);
 }
 
 /** Locks a draft: assigns its legal number and freezes the customer details. */
@@ -352,7 +364,7 @@ function checkTax(tx: Tx, id: number, customerId: number, user: AuthUser, issues
  * invoice numbers. Lines taken over unchanged from a validated document were already accepted there.
  */
 export function checkSalesRules(tx: Tx, id: number, user: AuthUser, issues: Issue[], correcting = false) {
-  const doc = tx.select({ type: salesDocuments.type, date: salesDocuments.date, reference: salesDocuments.reference, customerId: salesDocuments.customerId }).from(salesDocuments).where(eq(salesDocuments.id, id)).get()!;
+  const doc = tx.select({ type: salesDocuments.type, date: salesDocuments.date, reference: salesDocuments.reference, customerId: salesDocuments.customerId, ext: salesDocuments.ext }).from(salesDocuments).where(eq(salesDocuments.id, id)).get()!;
   const settings = salesSettings(tx);
 
   if (doc.type === "invoice") {
@@ -368,6 +380,11 @@ export function checkSalesRules(tx: Tx, id: number, user: AuthUser, issues: Issu
       if (!can(user, "sales.credit_note.free")) issues.push({ level: "block", message: "Un avoir se fait depuis sa facture : ouvrez la facture, puis « Transformer en… » → « Avoir »." });
       else if (!doc.reference?.trim()) issues.push({ level: "block", message: "Avoir sans facture dans l'application : indiquez le numéro de l'ancienne facture." });
       else issues.push({ level: "warn", message: `Avoir sur une ancienne facture (${doc.reference}) absente de l'application : le montant ne peut pas être contrôlé.` });
+    } else if (isReturn(doc.ext)) {
+      // typed by hand or a copied line: nothing limits it to what was invoiced
+      const extra = tx.select({ sku: salesDocumentLines.sku, description: salesDocumentLines.description, quantity: salesDocumentLines.quantity }).from(salesDocumentLines)
+        .where(and(eq(salesDocumentLines.documentId, id), isNotNull(salesDocumentLines.variantId), isNull(salesDocumentLines.sourceLineId))).orderBy(asc(salesDocumentLines.position)).all();
+      if (extra.length) issues.push({ level: "warn", message: `Lignes ajoutées à la main, absentes de la facture : ${listSome(extra.map((l) => `${l.sku ?? l.description} (${formatQty(l.quantity)})`))}. Elles entreront en stock en entier : vérifiez que cette marchandise est bien revenue.` });
     }
   }
 
@@ -434,7 +451,7 @@ export function loadDocument(id: number) {
     .all();
   // how much of each line has already been carried into each next type, directly or further down the chain
   const targets = doc.status === "validated" && !doc.closedAt ? DOCUMENT_FLOW[doc.type].targets : [];
-  const quotas = targets.map((t) => ({ type: t, quota: new ChainQuota(db, "sales", t) }));
+  const quotas = targets.map((t) => ({ type: t, quota: new ChainQuota(db, "sales", t, { withReturns: true }) }));
   const nameOf = (uid: number | null) => (uid ? db.select({ name: users.name }).from(users).where(eq(users.id, uid)).get()?.name ?? null : null);
   return {
     ...doc,
@@ -493,11 +510,13 @@ export function convertDocuments(
       unit: l.unit, quantity: remaining, unitPrice: type === "credit_note" ? correctedPrice(tx, "sales", l) : l.unitPrice, discountBp: l.discountBp, taxBp: l.taxBp, fodec: l.fodec,
     }];
   });
-  if (!lines.length) throw conflict(`Tout a déjà été transformé en ${DOCUMENT_LABELS[type].many.toLowerCase()}.`);
+  if (!lines.length) throw conflict(`Tout a déjà été transformé en ${DOCUMENT_LABELS[type].many.toLowerCase()}${type === "delivery" ? ", ou rendu par un avoir" : ""}.`);
 
-  const first = sources[0];
-  const refs = sources.map((s) => s.number).filter(Boolean).join(", ");
-  const id = writeDocument(
+  // a document with nothing left is not an origin
+  const origins = sources.filter((s) => srcLines.some((l) => l.documentId === s.id && lines.some((x) => x.sourceLineId === l.id)));
+  const first = origins[0];
+  const refs = origins.map((s) => s.number).filter(Boolean).join(", ");
+  return writeDocument(
     tx,
     {
       type, customerId: first.customerId, date, dueDate: null, reference: first.reference, priceListId: first.priceListId,
@@ -507,8 +526,6 @@ export function convertDocuments(
     userId,
     { canOverridePrices: true }, // terms come from validated sources
   );
-  tx.insert(salesDocumentLinks).values(sources.map((s) => ({ sourceId: s.id, targetId: id }))).run();
-  return id;
 }
 
 /** Links a draft typed by hand to the documents its goods come from (commande, BL, or the invoice already made). */
@@ -519,6 +536,5 @@ export function linkDocument(tx: Tx, id: number, userId: number, opts: WriteOpti
   const own = tx.select().from(salesDocumentLines).where(eq(salesDocumentLines.documentId, id)).orderBy(asc(salesDocumentLines.position)).all();
   const { lines, sourceIds } = linkLines(tx, "sales", id, doc.type, own, opts.mayView);
   writeDocument(tx, { ...doc, ext: undefined, updatedAt: undefined, lines }, userId, opts, id);
-  tx.insert(salesDocumentLinks).values(sourceIds.map((sourceId) => ({ sourceId, targetId: id }))).onConflictDoNothing().run();
   return sourceIds;
 }

@@ -1,6 +1,8 @@
 import { sql } from "drizzle-orm";
-import { formatAmount, type TaxGroup } from "@app/shared";
+import { formatAmount, roundHalfUp, type TaxGroup } from "@app/shared";
+import { getSetting } from "../core/services";
 import type { Tx } from "../db/client";
+import { isModuleEnabled } from "../modules/hooks";
 import { conflict, forbidden, notFound, validationError } from "./errors";
 import { frDate } from "./http";
 
@@ -22,6 +24,8 @@ export interface ChainOptions {
   validatedOnly?: boolean;
   /** Ignore documents dated after this day. */
   until?: string;
+  /** What is really on documents of the target type, whether or not the goods came back (to show it). */
+  withReturns?: boolean;
 }
 
 /**
@@ -44,7 +48,7 @@ export class ChainQuota {
 
   constructor(private tx: Tx, private module: ChainModule, private type: string, private opts: ChainOptions = {}) {}
 
-  /** The line and its ancestors, with what is left on each. */
+  /** The line and its ancestors, with what is left on each. `cross join`: otherwise SQLite reads every document. */
   private chain(lineId: number): number[] {
     const known = this.chains.get(lineId);
     if (known) return known;
@@ -55,17 +59,56 @@ export class ChainQuota {
         union all
         select l.id, l.quantity, l.source_line_id, l.document_id, up.depth + 1 from ${lines} l join up on l.id = up.source_line_id where up.depth < 20
       )
-      select up.id, up.quantity, d.type, ${keptSql(this.module, "up.id")} as kept from up join ${docs} d on d.id = up.document_id order by up.depth`);
+      select up.id, up.quantity, d.type, ${keptSql(this.module, "up.id")} as kept from up cross join ${docs} d on d.id = up.document_id order by up.depth`);
     // a line that is, or comes from, a document of the target type is already there (facture → BL → facture),
     // except what a credit note took back while the goods stayed: that is to be invoiced again
     for (const [depth, r] of rows.entries()) {
       if (this.left.has(r.id)) continue;
       const start = r.type !== this.type ? r.quantity : this.type === "invoice" ? r.kept : 0;
-      this.left.set(r.id, start - this.carried(r.id, depth === 0));
+      const carried = this.carried(r.id, depth === 0);
+      // goods given back before any BL are not delivered any more
+      this.left.set(r.id, start - (this.type === TABLES[this.module].mover && !this.opts.withReturns ? Math.max(carried, this.returned(r.id)) : carried));
     }
     const ids = rows.map((r) => r.id);
     this.chains.set(lineId, ids);
     return ids;
+  }
+
+  /**
+   * What is left to invoice on many lines, read at once: the same figures as line by line (see chain.test.ts),
+   * in two queries instead of several per line. Optional, for invoices only.
+   */
+  preload(lineIds: number[]) {
+    if (this.type !== "invoice") throw new Error("ChainQuota.preload: for invoices only.");
+    const { lines, docs } = TABLES[this.module];
+    for (const id of lineIds) this.chains.set(id, []);
+    const rows = this.tx.all<{ start: number; id: number; quantity: number; type: string; kept: number }>(sql`
+      with recursive up(start, id, quantity, source_line_id, document_id, depth) as (
+        select id, id, quantity, source_line_id, document_id, 0 from ${lines} where id in (select value from json_each(${JSON.stringify(lineIds)}))
+        union all
+        select up.start, l.id, l.quantity, l.source_line_id, l.document_id, up.depth + 1 from up cross join ${lines} l on l.id = up.source_line_id where up.depth < 20
+      )
+      select up.start, up.id, up.quantity, d.type, ${keptSql(this.module, "up.id")} as kept from up cross join ${docs} d on d.id = up.document_id order by up.depth`);
+    const carried = new Map(this.tx.all<{ root: number; q: number }>(sql`
+      with recursive tree(root, id) as (
+        select source_line_id, id from ${lines} where source_line_id in (select value from json_each(${JSON.stringify([...new Set(rows.map((r) => r.id))])}))
+        union all
+        select t.root, l.id from tree t cross join ${lines} l on l.source_line_id = t.id
+      )
+      select t.root, sum(l.quantity - ${keptSql(this.module, "l.id")}) as q
+      from tree t cross join ${lines} l on l.id = t.id cross join ${docs} d on d.id = l.document_id
+      where d.type = 'invoice' ${this.conditions()} group by t.root`).map((r) => [r.root, r.q]));
+    for (const r of rows) {
+      this.chains.get(r.start)!.push(r.id);
+      if (!this.left.has(r.id)) this.left.set(r.id, (r.type === "invoice" ? r.kept : r.quantity) - (carried.get(r.id) ?? 0));
+    }
+  }
+
+  /** Which documents `d` count. */
+  private conditions() {
+    return sql`${this.opts.until ? sql`and d.date <= ${this.opts.until}` : sql``}
+        and ${this.opts.validatedOnly ? sql`d.status = 'validated'` : sql`d.status <> 'cancelled'`}
+        ${this.opts.excludeId ? sql`and d.id <> ${this.opts.excludeId}` : sql``}`;
   }
 
   /** Quantity carried into documents of the target type anywhere below a line. */
@@ -83,9 +126,20 @@ export class ChainQuota {
         ${this.type === "credit_note" ? sql`and not ${isCorrectionSql(this.module)}` : sql``}
         ${/* on the invoice itself, its own credit notes; above it, not the goods that were invoiced again */
           this.type !== "credit_note" ? sql`` : own ? sql`and l.source_line_id = ${lineId}` : sql`and not ${isKeptSql}`}
-        ${this.opts.until ? sql`and d.date <= ${this.opts.until}` : sql``}
-        and ${this.opts.validatedOnly ? sql`d.status = 'validated'` : sql`d.status <> 'cancelled'`}
-        ${this.opts.excludeId ? sql`and d.id <> ${this.opts.excludeId}` : sql``}`)!.q;
+        ${this.conditions()}`)!.q;
+  }
+
+  /** Quantity that validated credit notes brought back from the invoices below a line, without a BL in between. */
+  private returned(lineId: number): number {
+    const { lines, docs, mover } = TABLES[this.module];
+    return this.tx.get<{ q: number }>(sql`
+      with recursive tree(id, type) as (
+        select l.id, d.type from ${lines} l join ${docs} d on d.id = l.document_id where l.source_line_id = ${lineId}
+        union all
+        select l.id, d.type from ${lines} l join tree t on l.source_line_id = t.id join ${docs} d on d.id = l.document_id where t.type <> ${mover}
+      )
+      select coalesce(sum(l.quantity), 0) as q from ${lines} l join ${docs} d on d.id = l.document_id
+      where l.id in (select id from tree) and +d.type = 'credit_note' and d.status = 'validated' and coalesce(json_extract(d.ext, '$.stock.restock'), 1) <> 0`)!.q;
   }
 
   remaining(lineId: number): number {
@@ -127,6 +181,8 @@ const netPrice = (l: Priced) => l.unitPrice * (10_000 - l.discountBp);
  */
 export const isPriceCorrection = (type: string, ext: Record<string, unknown> | null | undefined, line: Priced, src: Priced) =>
   type === "credit_note" && isPlainRefund(ext?.stock) && netPrice(line) < netPrice(src);
+/** Credit note whose goods come back ("retour en stock", ticked unless said otherwise). */
+export const isReturn = (ext: Record<string, unknown> | null | undefined) => (ext?.stock as { restock?: boolean } | undefined)?.restock !== false;
 const isPlainRefund = (stock: unknown) => (stock as { restock?: boolean } | undefined)?.restock === false && !(stock as { kept?: boolean }).kept;
 
 /** The same rule in SQL, on a line `l` and its document `d`. */
@@ -140,14 +196,22 @@ export const priceCorrections = (tx: Tx, module: ChainModule, lineId: number): n
     select coalesce(sum(l.net + l.fodec_amount), 0) as n from ${TABLES[module].lines} l join ${TABLES[module].docs} d on d.id = l.document_id
     where l.source_line_id = ${lineId} and d.type = 'credit_note' and d.status = 'validated' and ${isCorrectionSql(module)}`)!.n;
 
-/** Unit price of an invoiced line once its price corrections are taken off: what a return is worth. */
-export function correctedPrice(tx: Tx, module: ChainModule, line: Priced & { id: number; quantity: number }): number {
+/**
+ * Unit price of an invoiced line once its price corrections are taken off: what a return is worth.
+ * It spreads what is left to credit over the quantity left, as a correction may cover a part of the goods only.
+ */
+export function correctedPrice(tx: Tx, module: ChainModule, line: Priced & { id: number; quantity: number; net: number }, excludeId = 0): number {
   const { lines, docs } = TABLES[module];
   if (line.discountBp >= 10_000 || !line.quantity) return line.unitPrice;
-  const net = tx.get<{ n: number }>(sql`
-    select coalesce(sum(l.net), 0) as n from ${lines} l join ${docs} d on d.id = l.document_id
-    where l.source_line_id = ${line.id} and d.type = 'credit_note' and d.status <> 'cancelled' and ${isCorrectionSql(module)}`)!.n;
-  return Math.max(0, line.unitPrice - Math.round((net * 1000 * 10_000) / line.quantity / (10_000 - line.discountBp)));
+  const credited = tx.get<{ corrections: number; net: number; returned: number }>(sql`
+    select coalesce(sum(c.fix), 0) as corrections, coalesce(sum(c.net), 0) as net, coalesce(sum(case when c.fix then 0 else c.quantity end), 0) as returned
+    from (select l.net, l.quantity, ${isCorrectionSql(module)} as fix from ${lines} l join ${docs} d on d.id = l.document_id
+      where l.source_line_id = ${line.id} and d.type = 'credit_note' and d.status <> 'cancelled' and d.id <> ${excludeId}) c`)!;
+  const quantity = line.quantity - credited.returned;
+  if (!credited.corrections || quantity <= 0) return line.unitPrice;
+  // rounded down: together the credit notes must not exceed the invoice
+  const price = (BigInt(Math.max(0, line.net - credited.net)) * 10_000_000n) / (BigInt(quantity) * BigInt(10_000 - line.discountBp));
+  return Math.min(line.unitPrice, Number(price));
 }
 
 /* ───────────────────────────── orders: what is left ───────────────────────────── */
@@ -156,10 +220,14 @@ export function correctedPrice(tx: Tx, module: ChainModule, line: Priced & { id:
  * Quantity of an order line `l` (document `d`) still to deliver or receive. A unit delivered and a unit
  * invoiced may be the same one: the larger of the two totals of the whole chain is served, not their sum.
  * Drafts serve nothing yet; a closed order waits for nothing more.
+ * When invoices don't move the stock (setting), they deliver nothing: only BL and receipts serve an order.
  * `+cd.type`: with the index on the type, SQLite reads every BL and invoice for each order line.
  */
 export const openQuantitySql = (module: ChainModule) => {
   const { lines, docs, mover } = TABLES[module];
+  const moves = getSetting("stock", { invoiceMovesStock: true, supplierInvoiceMovesStock: true });
+  const invoices = (module === "sales" ? moves.invoiceMovesStock : moves.supplierInvoiceMovesStock) || !isModuleEnabled("stock") ? sql`` // one that moved goods before the setting was changed still counts
+    : sql`and (cd.type <> 'invoice' or exists (select 1 from stock_movements m where m.source_type = ${module} and m.source_line_id = c.id))`;
   return sql`(case when d.closed_at is not null then 0 else max(0, l.quantity - coalesce((
     with recursive tree(id) as (
       select x.id from ${lines} x where x.source_line_id = l.id
@@ -168,9 +236,47 @@ export const openQuantitySql = (module: ChainModule) => {
     )
     select max(q) from (
       select sum(c.quantity - ${keptSql(module, "c.id")}) as q from ${lines} c join ${docs} cd on cd.id = c.document_id
-      where c.id in (select id from tree) and +cd.type in (${mover}, 'invoice') and +cd.status = 'validated' group by cd.type)
+      where c.id in (select id from tree) and +cd.type in (${mover}, 'invoice') and +cd.status = 'validated' ${invoices} group by cd.type)
   ), 0)) end)`;
 };
+
+/**
+ * BL or receipts dated before that day with something that no invoice covers, and what it is worth TTC. The invoice may have been
+ * made from the order: for the whole chain, goods moved minus goods invoiced, and the last ones moved are those still waiting.
+ */
+export function uninvoicedGoods(tx: Tx, module: ChainModule, before: string): { id: number; number: string; party: number; amount: number }[] {
+  const { lines, docs, party, mover } = TABLES[module];
+  const moved = (own: ReturnType<typeof sql>) => sql`select l.id, l.document_id, l.quantity, l.total, d.number, d.date, d.${party} as party,
+      (select coalesce(sum(i.quantity - ${keptSql(module, "i.id")}), 0) from ${lines} i join ${docs} di on di.id = i.document_id where i.source_line_id = l.id and di.type = 'invoice' and di.status = 'validated') as billed
+    from ${lines} l join ${docs} d on d.id = l.document_id where d.type = ${mover} and d.status = 'validated' and l.quantity > 0 and ${own}`;
+  const waiting = tx.all<{ id: number }>(sql`select id from (${moved(sql`d.date < ${before}`)}) where quantity > billed`);
+  const out = new Map<number, { id: number; number: string; party: number; amount: number }>();
+  const seen = new Set<number>();
+  for (const { id } of waiting) {
+    const root = tx.get<{ id: number }>(sql`
+      with recursive up(id, source_line_id, depth) as (
+        select id, source_line_id, 0 from ${lines} where id = ${id}
+        union all
+        select l.id, l.source_line_id, up.depth + 1 from ${lines} l join up on l.id = up.source_line_id where up.depth < 20
+      ) select id from up order by depth desc limit 1`)!.id;
+    if (seen.has(root)) continue;
+    seen.add(root);
+    const tree = sql`(with recursive tree(id) as (select ${root} union all select l.id from ${lines} l join tree t on l.source_line_id = t.id) select id from tree)`;
+    const goods = tx.all<{ document_id: number; quantity: number; total: number; number: string; date: string; party: number; billed: number }>(sql`${moved(sql`l.id in ${tree}`)} order by d.date desc, d.id desc, l.id desc`);
+    const invoiced = tx.get<{ q: number }>(sql`select coalesce(sum(l.quantity - ${keptSql(module, "l.id")}), 0) as q from ${lines} l join ${docs} d on d.id = l.document_id where l.id in ${tree} and +d.type = 'invoice' and +d.status = 'validated'`)!.q;
+    let left = goods.reduce((n, g) => n + g.quantity, 0) - invoiced;
+    for (const g of goods) {
+      const open = Math.min(left, g.quantity - g.billed);
+      if (open <= 0) continue;
+      left -= open;
+      if (g.date >= before) continue;
+      const doc = out.get(g.document_id) ?? { id: g.document_id, number: g.number, party: g.party, amount: 0 };
+      doc.amount += roundHalfUp((g.total * open) / g.quantity);
+      out.set(g.document_id, doc);
+    }
+  }
+  return [...out.values()].sort((a, b) => b.amount - a.amount);
+}
 
 /** Closes a validated order whose rest will not come ("solder"), or opens it again. */
 export function setOrderClosed(tx: Tx, module: ChainModule, id: number, reason: string | null) {

@@ -330,4 +330,6 @@ export interface DeclarationMonth {
   total: number;
   filedOn: string | null;
   reference: string | null;
+  /** Reopened after it was filed: to be filed again. */
+  refile: boolean;
 }

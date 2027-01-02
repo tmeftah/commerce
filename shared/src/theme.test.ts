@@ -17,7 +17,7 @@ describe("theme", () => {
   it("stays readable whatever the colour, light and dark, in the page and in the menu", () => {
     const bad = LOOKS.flatMap((l) => [false, true].flatMap((dark) => [shades(l, dark), menuShades(l, dark)].flatMap((s, i) => (s ? faults(s).map((f) => `${l.color} ${l.tint} ${l.menu} ${dark ? "dark" : "light"} ${i ? "menu" : "page"}: ${f}`) : []))));
     expect(bad).toEqual([]);
-  });
+  }, 30_000); // every colour, in every look: long on a busy machine
 
   it("keeps the company's own colour on the buttons when it can be read", () => {
     for (const color of ["#155e9c", "#4d6b2c", "#facc15", "#1e3a5f"]) expect(shades({ color, tint: "none", menu: "plain" }, false).accent).toBe(color);

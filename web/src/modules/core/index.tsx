@@ -1,10 +1,13 @@
 import { History, ShieldCheck, UserPlus, Users } from "lucide-react";
+import { page } from "@/lib/pages";
 import type { WebModule } from "../types";
-import { AccountPage } from "./account";
-import { AuditPage } from "./audit";
-import { RoleEditor, RolesPage } from "./roles";
 import { coreSections } from "./settings";
-import { UsersPage } from "./users";
+
+const AccountPage = page(() => import("./account"), "AccountPage");
+const AuditPage = page(() => import("./audit"), "AuditPage");
+const RoleEditor = page(() => import("./roles"), "RoleEditor");
+const RolesPage = page(() => import("./roles"), "RolesPage");
+const UsersPage = page(() => import("./users"), "UsersPage");
 
 export const coreModule: WebModule = {
   id: "core",

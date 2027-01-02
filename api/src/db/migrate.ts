@@ -1,6 +1,7 @@
 import { readMigrationFiles } from "drizzle-orm/migrator";
 import { config } from "../config";
 import { backupBeforeUpdate } from "../lib/backup";
+import { isFromNewerVersion } from "../lib/version";
 import { sqlite } from "./client";
 
 type Orphans = Map<string, number>;
@@ -33,6 +34,11 @@ function pendingMigrations(migrationsFolder: string): { pending: Migration[]; ex
  */
 export async function runMigrations(migrationsFolder = config.migrationsDir) {
   const { pending, existing } = pendingMigrations(migrationsFolder);
+  if (existing && isFromNewerVersion(sqlite, migrationsFolder)) {
+    const message = "This database was updated by a newer version of the app, which this one does not know. Install that version, or restore the backup made before the update (make restore FILE=avant-mise-a-jour-….db).";
+    if (config.isProd) throw new Error(message);
+    console.warn(message); // in development, going from one branch to another
+  }
   if (pending.length && existing) {
     const file = await backupBeforeUpdate().catch((e: Error) => {
       throw new Error(`The database was not updated, because it could not be backed up first: ${e.message}`);

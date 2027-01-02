@@ -591,7 +591,7 @@ function Editor() {
   if (failed) return <LoadError query={failed} notFound={failed === doc ? "Document introuvable" : undefined} />;
   if ((id && doc.isLoading) || !catalog.data || !settings.data) return <div className="flex h-full items-center justify-center text-fg-subtle"><Spinner /></div>;
   if (!type) return <EmptyState title="Document introuvable" />;
-  if (!can(docPerm(type, "view"))) return <EmptyState title="Accès refusé" />;
+  if (!can(docPerm(type, id ? "view" : "edit"))) return <EmptyState title="Accès refusé" />;
 
   const d = doc.data;
   const labels = DOCUMENT_LABELS[type];
@@ -846,7 +846,7 @@ function Editor() {
                           </div>
                         ) : (
                           <div className="flex items-center gap-2">
-                            <input className="h-7 w-full min-w-0 flex-1 rounded border border-transparent bg-transparent px-1.5 outline-none hover:border-border focus:border-mark/50 focus:bg-panel" value={l.description} onChange={(e) => patchLine(l.key, { description: e.target.value })} />
+                            <input aria-label="Désignation" className="h-7 w-full min-w-0 flex-1 rounded border border-transparent bg-transparent px-1.5 outline-none hover:border-border focus:border-mark/50 focus:bg-panel" value={l.description} onChange={(e) => patchLine(l.key, { description: e.target.value })} />
                             {promo}
                           </div>
                         )}
@@ -855,6 +855,7 @@ function Editor() {
                         {ro || goodsLocked ? <div className="text-right tnum">{formatQty(l.quantity)} <span className="text-fg-subtle">{l.unit}</span></div> : (
                           <QtyInput
                             data-col="qty"
+                            aria-label="Quantité"
                             className="h-7"
                             invalid={!!errors[`lines.${i}.quantity`]}
                             title={errors[`lines.${i}.quantity`]}
@@ -872,12 +873,12 @@ function Editor() {
                         {priceRo ? (
                           <div className="flex items-center justify-end gap-1 px-1.5 tnum">{warn}{formatAmount(l.unitPrice)}</div>
                         ) : (
-                          <div className="flex items-center gap-1">{warn}<AmountInput className="h-7 min-w-0 flex-1" value={l.unitPrice} onValue={(n) => patchLine(l.key, { unitPrice: n ?? 0, ...((n ?? 0) !== l.unitPrice ? { regularPrice: null } : {}) })} /></div>
+                          <div className="flex items-center gap-1">{warn}<AmountInput aria-label="Prix unitaire HT" className="h-7 min-w-0 flex-1" value={l.unitPrice} onValue={(n) => patchLine(l.key, { unitPrice: n ?? 0, ...((n ?? 0) !== l.unitPrice ? { regularPrice: null } : {}) })} /></div>
                         )}
                       </td>
                       {showTtc && <td className="px-2 py-1.5 text-right text-fg-muted tnum">{ttc != null ? formatAmount(ttc) : <span className="text-fg-subtle" title="Prix hors liste TTC : le total est calculé depuis le P.U. HT">—</span>}</td>}
                       <td className="px-1 py-1.5">
-                        {priceRo ? <div className="px-1.5 text-right tnum text-fg-muted">{l.discountBp ? formatRate(l.discountBp) : ""}</div> : <RateInput className="h-7" value={l.discountBp} onValue={(n) => patchLine(l.key, { discountBp: n ?? 0 })} suffix="%" />}
+                        {priceRo ? <div className="px-1.5 text-right tnum text-fg-muted">{l.discountBp ? formatRate(l.discountBp) : ""}</div> : <RateInput aria-label="Remise" className="h-7" value={l.discountBp} onValue={(n) => patchLine(l.key, { discountBp: n ?? 0 })} suffix="%" />}
                       </td>
                       <td className="px-1 py-1.5">
                         {priceRo || exemptLine(l) ? <div className="px-1.5 text-right tnum text-fg-muted">{formatRate(taxOf(l))}{l.fodec ? <span className="ml-1 text-[10px] text-fg-subtle">+F</span> : null}</div> : (

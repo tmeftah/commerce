@@ -76,6 +76,8 @@ export function ProductEditor() {
   const initialized = useRef<string | null>(null);
   /** Id given by the first save, known here before the address changes. */
   const created = useRef<number | null>(null);
+  /** Version of the sheet in the form, sent back so that nobody's change is undone. */
+  const version = useRef<string | null>(null);
 
   // initialise the form once per product (or for a fresh/copy form once options are loaded)
   useEffect(() => {
@@ -93,6 +95,7 @@ export function ProductEditor() {
         f.suppliers = f.suppliers?.map((s) => ({ ...s, variantSku: s.variantSku ? `${s.variantSku}-COPIE` : null }));
       }
       form.reset(f);
+      version.current = detail.data.updatedAt;
       setVariantMode(detail.data.hasVariants);
       if (copyFrom && !id) form.setDirty(true);
     } else if (form.dirty) {
@@ -106,6 +109,12 @@ export function ProductEditor() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [o, detail.data, id, copyFrom]);
 
+  const load = (p: ProductDetail) => {
+    version.current = p.updatedAt;
+    form.reset(toForm(p));
+    setVariantMode(p.hasVariants);
+  };
+
   const save = useSave(
     async (_: void) => {
       const target = id ?? created.current;
@@ -116,13 +125,12 @@ export function ProductEditor() {
       stays: true,
       invalidate: [["/products/items"]],
       success: id ? "Produit enregistré" : "Produit créé",
+      onStale: () => void detail.refetch().then((r) => r.data && load(r.data)),
       onSuccess: (p, edited) => {
+        version.current = p.updatedAt;
         qc.setQueryData(["/products/items", p.id], p);
         initialized.current = `${p.id}:`;
-        if (!edited) {
-          form.reset(toForm(p));
-          setVariantMode(p.hasVariants);
-        }
+        if (!edited) load(p);
         if (!id) {
           created.current = p.id;
           navigate(`/products/${p.id}`, { replace: true });
@@ -137,12 +145,20 @@ export function ProductEditor() {
     const variants: VariantForm[] = variantMode
       ? v.variants
       : [{ ...(v.variants[0] ?? { isActive: true, weightGrams: null, barcodes: [], name: null }), sku: v.sku, name: null, valueIds: [] }];
+    // back to a simple product: what was said of its first variant is now said of the product, the rest goes with the others
+    const first = v.variants[0]?.sku;
+    const simple = <T extends { variantSku: string | null }>(rows: T[], same: (a: T, b: T) => boolean) => {
+      if (variantMode) return rows;
+      const own = rows.filter((r) => r.variantSku && r.variantSku === first);
+      return [...own, ...rows.filter((r) => !r.variantSku && !own.some((x) => same(x, r)))].map((r) => ({ ...r, variantSku: null }));
+    };
     return {
       ...v,
+      updatedAt: id ?? created.current ? version.current : null,
       attributes: variantMode ? v.attributes : [],
       variants: variants.map(({ cost: _c, ...x }) => x),
-      prices: canPrices ? v.prices.filter((p) => p.price != null).map((p) => ({ ...p, minQty: p.minQty ?? 0 })) : (undefined as never),
-      suppliers: canCosts ? (v.suppliers ?? []).filter((s) => s.supplierId).map((s) => ({ ...s, purchasePrice: s.purchasePrice ?? 0, discountBp: s.discountBp ?? 0, minQty: s.minQty ?? 1000 })) : undefined,
+      prices: canPrices ? simple(v.prices, (a, b) => a.priceListId === b.priceListId && a.minQty === b.minQty && a.validFrom === b.validFrom && a.validTo === b.validTo).filter((p) => p.price != null).map((p) => ({ ...p, minQty: p.minQty ?? 0 })) : (undefined as never),
+      suppliers: canCosts ? simple(v.suppliers ?? [], (a, b) => a.supplierId === b.supplierId).filter((s) => s.supplierId).map((s) => ({ ...s, purchasePrice: s.purchasePrice ?? 0, discountBp: s.discountBp ?? 0, minQty: s.minQty ?? 1000 })) : undefined,
     };
   };
   const submit = () => canEdit && save.mutate();
@@ -161,7 +177,15 @@ export function ProductEditor() {
   const archive = useSave((active: boolean) => api.post(`/products/items/${id}/archive`, { active }), {
     invalidate: [["/products/items"]],
     success: (r) => (r ? "Produit mis à jour" : ""),
-    onSuccess: () => detail.refetch().then((r) => r.data && form.reset(toForm(r.data))),
+    // what was typed and not saved yet stays on screen
+    onSuccess: () => void detail.refetch().then((r) => {
+      if (!r.data) return;
+      if (!form.dirty) load(r.data);
+      else {
+        version.current = r.data.updatedAt;
+        form.setValues((f) => ({ ...f, isActive: r.data!.isActive }));
+      }
+    }),
   });
 
   const createRef = (path: string, field: "categoryId" | "brandId") => async (name: string) => {
@@ -294,7 +318,7 @@ export function ProductEditor() {
                   </Field>
                 )}
                 <Field label="Mots-clés" className={variantMode ? "col-span-6" : "col-span-3"} hint="Aident la recherche (séparés par des virgules)">
-                  <Input value={v.tags.join(", ")} onChange={(e) => set("tags", e.target.value.split(",").map((s) => s.trim()).filter(Boolean))} />
+                  <TagsInput value={v.tags} onChange={(t) => set("tags", t)} />
                 </Field>
                 <Field label="Description" className="col-span-6">
                   <Textarea value={v.description ?? ""} onChange={(e) => set("description", e.target.value || null)} rows={3} />
@@ -430,6 +454,18 @@ function Section({ id, n, title, actions, children }: { id: string; n: number; t
   );
 }
 
+/** Keeps the text as typed (a comma, a space) while the field is in use. */
+function TagsInput({ value, onChange }: { value: string[]; onChange: (t: string[]) => void }) {
+  const [text, setText] = useState<string | null>(null);
+  return (
+    <Input
+      value={text ?? value.join(", ")}
+      onChange={(e) => { setText(e.target.value); onChange(e.target.value.split(",").map((s) => s.trim()).filter(Boolean)); }}
+      onBlur={() => setText(null)}
+    />
+  );
+}
+
 function BarcodesInput({ value, onChange }: { value: { code: string; kind: string }[]; onChange: (b: { code: string; kind: string }[]) => void }) {
   const [text, setText] = useState(value.map((b) => b.code).join(" "));
   const [focused, setFocused] = useState(false);
@@ -442,6 +478,7 @@ function BarcodesInput({ value, onChange }: { value: { code: string; kind: strin
   };
   return (
     <Input
+      aria-label="Codes-barres"
       className="font-mono"
       value={text}
       onFocus={() => setFocused(true)}
@@ -459,6 +496,17 @@ function BarcodesInput({ value, onChange }: { value: { code: string; kind: strin
 }
 
 /* ───────────────────────────── variants ───────────────────────────── */
+
+/** The form without the prices and suppliers of variants that go away. */
+const withoutVariants = (f: ProductForm, skus: string[]): ProductForm => ({
+  ...f,
+  prices: f.prices.filter((p) => !p.variantSku || !skus.includes(p.variantSku)),
+  suppliers: f.suppliers?.filter((s) => !s.variantSku || !skus.includes(s.variantSku)),
+});
+const renameVariant = (f: ProductForm, from: string, to: string): Partial<ProductForm> => ({
+  prices: f.prices.map((p) => (p.variantSku === from ? { ...p, variantSku: to } : p)),
+  suppliers: f.suppliers?.map((s) => (s.variantSku === from ? { ...s, variantSku: to } : s)),
+});
 
 function VariantsEditor({ form, options, setForm, errors }: { form: ProductForm; options: CatalogOptions; setForm: (fn: (f: ProductForm) => ProductForm) => void; errors: Record<string, string> }) {
   const confirm = useConfirm();
@@ -496,18 +544,31 @@ function VariantsEditor({ form, options, setForm, errors }: { form: ProductForm;
     }
     const key = (ids: number[]) => [...ids].sort((a, b) => a - b).join(",");
     const existing = new Map(form.variants.map((x) => [key(x.valueIds), x]));
+    const taken = new Set(form.variants.map((x) => x.sku));
     const next: VariantForm[] = combos.map((ids) => {
       const found = existing.get(key(ids));
       if (found) return found;
       const labels = ids.map((x) => valueById.get(x)!.value);
-      return { sku: [form.sku || "REF", ...labels.map((l) => slug(l).slice(0, 4))].join("-"), name: labels.join(" / "), isActive: true, weightGrams: null, valueIds: ids, barcodes: [] };
+      // four letters each, more when two values start alike ("Rouge vif", "Rouge foncé")
+      const refs = [4, 8, 60].map((n) => [form.sku || "REF", ...labels.map((l) => slug(l).slice(0, n))].join("-"));
+      const sku = refs.find((r) => !taken.has(r)) ?? `${refs[2]}-${taken.size + 1}`;
+      taken.add(sku);
+      return { sku, name: labels.join(" / "), isActive: true, weightGrams: null, valueIds: ids, barcodes: [] };
     });
-    const removed = form.variants.filter((x) => !combos.some((c) => key(c) === key(x.valueIds)));
-    if (removed.length && !(await confirm({ title: `Supprimer ${removed.length} variante(s) ?`, message: removed.map((r) => r.sku).join(", "), danger: true, confirmLabel: "Continuer" }))) return;
-    setForm((f) => ({ ...f, attributes: attrs.map((a) => ({ attributeId: a.id })), variants: next }));
+    const out = form.variants.filter((x) => !combos.some((c) => key(c) === key(x.valueIds)));
+    // a saved one may have stock and documents: it stays, off sale. The bin deletes it when it was never used.
+    const kept = out.filter((x) => x.id).map((x) => ({ ...x, isActive: false }));
+    const removed = out.filter((x) => !x.id);
+    if (kept.some((k) => out.find((x) => x.id === k.id)!.isActive) && !(await confirm({ title: `Désactiver ${kept.length} variante(s) ?`, message: `${kept.map((r) => r.sku).join(", ")} : plus dans ces combinaisons. Leur stock et leurs documents restent ; supprimez ensuite celles qui n'ont jamais servi.`, confirmLabel: "Continuer" }))) return;
+    setForm((f) => ({ ...withoutVariants(f, removed.map((r) => r.sku)), attributes: attrs.map((a) => ({ attributeId: a.id })), variants: [...next, ...kept] }));
   };
 
-  const patch = (i: number, p: Partial<VariantForm>) => setForm((f) => ({ ...f, variants: f.variants.map((x, k) => (k === i ? { ...x, ...p } : x)) }));
+  const patch = (i: number, p: Partial<VariantForm>) => setForm((f) => ({
+    ...f,
+    variants: f.variants.map((x, k) => (k === i ? { ...x, ...p } : x)),
+    // prices and suppliers of one variant name it by its reference
+    ...(p.sku !== undefined && renameVariant(f, f.variants[i].sku, p.sku)),
+  }));
 
   return (
     <div className="flex flex-col gap-4">
@@ -557,12 +618,12 @@ function VariantsEditor({ form, options, setForm, errors }: { form: ProductForm;
             <tbody>
               {form.variants.map((x, i) => (
                 <tr key={x.id ?? `n${i}`} className="border-t border-border">
-                  <td className="p-1.5 pl-2"><Input className="h-7 font-mono text-[12px]" value={x.sku} onChange={(e) => patch(i, { sku: e.target.value.toUpperCase() })} /></td>
-                  <td className="p-1.5"><Input className="h-7" value={x.name ?? ""} onChange={(e) => patch(i, { name: e.target.value || null })} /></td>
+                  <td className="p-1.5 pl-2"><Input aria-label="Référence" className="h-7 font-mono text-[12px]" value={x.sku} onChange={(e) => patch(i, { sku: e.target.value.toUpperCase() })} /></td>
+                  <td className="p-1.5"><Input aria-label="Libellé" className="h-7" value={x.name ?? ""} onChange={(e) => patch(i, { name: e.target.value || null })} /></td>
                   <td className="p-1.5"><BarcodesInput value={x.barcodes} onChange={(b) => patch(i, { barcodes: b })} /></td>
-                  <td className="p-1.5 text-center"><input type="checkbox" className="size-4 accent-[var(--accent)]" checked={x.isActive} onChange={(e) => patch(i, { isActive: e.target.checked })} /></td>
+                  <td className="p-1.5 text-center"><input type="checkbox" aria-label="Actif" className="size-4 accent-[var(--accent)]" checked={x.isActive} onChange={(e) => patch(i, { isActive: e.target.checked })} /></td>
                   <td className="p-1.5 pr-2">
-                    <Button size="icon" variant="ghost" className="size-7" title="Supprimer" onClick={() => setForm((f) => ({ ...f, variants: f.variants.filter((_, k) => k !== i) }))}><Trash2 size={13} /></Button>
+                    <Button size="icon" variant="ghost" className="size-7" title="Supprimer" onClick={() => setForm((f) => ({ ...withoutVariants(f, [x.sku]), variants: f.variants.filter((_, k) => k !== i) }))}><Trash2 size={13} /></Button>
                   </td>
                 </tr>
               ))}
@@ -645,14 +706,14 @@ function PriceListBlock({
               <tr key={i} className="border-t border-border/70">
                 {variants.length > 0 && (
                   <td className="p-1.5 pl-2">
-                    <Select className="h-7 min-w-[96px]" value={p.variantSku ?? ""} onChange={(e) => onChange(i, { variantSku: e.target.value || null })}>
+                    <Select aria-label="Variante" className="h-7 min-w-[96px]" value={p.variantSku ?? ""} onChange={(e) => onChange(i, { variantSku: e.target.value || null })}>
                       <option value="">Toutes</option>
                       {variants.map((x) => <option key={x.sku} value={x.sku}>{x.name ?? x.sku}</option>)}
                     </Select>
                   </td>
                 )}
-                <td className="p-1.5"><QtyInput className="h-7 min-w-[64px]" value={p.minQty} onValue={(n) => onChange(i, { minQty: n })} suffix={unit} /></td>
-                <td className="p-1.5"><AmountInput autoFocus={p.price == null} className="h-7 min-w-[86px] font-medium" value={p.price} onValue={(n) => onChange(i, { price: n })} /></td>
+                <td className="p-1.5"><QtyInput aria-label="À partir de la quantité" className="h-7 min-w-[64px]" value={p.minQty} onValue={(n) => onChange(i, { minQty: n })} suffix={unit} /></td>
+                <td className="p-1.5"><AmountInput aria-label="Prix" autoFocus={p.price == null} className="h-7 min-w-[86px] font-medium" value={p.price} onValue={(n) => onChange(i, { price: n })} /></td>
                 {showCost && (
                   <td className="p-1.5">
                     <MarkupInput price={p.price} cost={costFor(p.variantSku)} effectiveBp={effectiveBp} includesTax={pl.pricesIncludeTax} onPrice={(price) => onChange(i, { price })} />
@@ -669,8 +730,8 @@ function PriceListBlock({
                     </span>
                   )}
                 </td>
-                <td className="p-1.5"><DateInput dense value={p.validFrom} onValue={(d) => onChange(i, { validFrom: d || null })} clearable /></td>
-                <td className="p-1.5"><DateInput dense after={p.validFrom} value={p.validTo} onValue={(d) => onChange(i, { validTo: d || null })} clearable /></td>
+                <td className="p-1.5"><DateInput dense aria-label="Du" value={p.validFrom} onValue={(d) => onChange(i, { validFrom: d || null })} clearable /></td>
+                <td className="p-1.5"><DateInput dense aria-label="Au" after={p.validFrom} value={p.validTo} onValue={(d) => onChange(i, { validTo: d || null })} clearable /></td>
                 <td className="p-1.5 pr-2"><Button size="icon" variant="ghost" className="size-7" onClick={() => onRemove(i)} title="Supprimer"><X size={13} /></Button></td>
               </tr>
             ))}
@@ -767,17 +828,17 @@ function SuppliersEditor({ rows, options, variants, onChange }: { rows: Supplier
                   </td>
                   {variants.length > 0 && (
                     <td className="p-1.5">
-                      <Select className="h-7" value={r.variantSku ?? ""} onChange={(e) => patch(i, { variantSku: e.target.value || null })}>
+                      <Select aria-label="Variante" className="h-7" value={r.variantSku ?? ""} onChange={(e) => patch(i, { variantSku: e.target.value || null })}>
                         <option value="">Toutes</option>
                         {variants.map((x) => <option key={x.sku} value={x.sku}>{x.name ?? x.sku}</option>)}
                       </Select>
                     </td>
                   )}
-                  <td className="p-1.5"><Input className="h-7 font-mono text-[12px]" value={r.supplierSku ?? ""} onChange={(e) => patch(i, { supplierSku: e.target.value || null })} /></td>
-                  <td className="p-1.5"><AmountInput className="h-7" value={r.purchasePrice} onValue={(n) => patch(i, { purchasePrice: n })} /></td>
-                  <td className="p-1.5"><RateInput className="h-7" value={r.discountBp} onValue={(n) => patch(i, { discountBp: n })} suffix="%" /></td>
-                  <td className="p-1.5"><QtyInput className="h-7" value={r.minQty} onValue={(n) => patch(i, { minQty: n })} /></td>
-                  <td className="p-1.5"><IntInput className="h-7" value={r.leadTimeDays} onValue={(n) => patch(i, { leadTimeDays: n })} /></td>
+                  <td className="p-1.5"><Input aria-label="Réf. fournisseur" className="h-7 font-mono text-[12px]" value={r.supplierSku ?? ""} onChange={(e) => patch(i, { supplierSku: e.target.value || null })} /></td>
+                  <td className="p-1.5"><AmountInput aria-label="Prix achat HT" className="h-7" value={r.purchasePrice} onValue={(n) => patch(i, { purchasePrice: n })} /></td>
+                  <td className="p-1.5"><RateInput aria-label="Remise" className="h-7" value={r.discountBp} onValue={(n) => patch(i, { discountBp: n })} suffix="%" /></td>
+                  <td className="p-1.5"><QtyInput aria-label="Qté min" className="h-7" value={r.minQty} onValue={(n) => patch(i, { minQty: n })} /></td>
+                  <td className="p-1.5"><IntInput aria-label="Délai j" className="h-7" value={r.leadTimeDays} onValue={(n) => patch(i, { leadTimeDays: n })} /></td>
                   <td className="p-1.5 pr-2"><Button size="icon" variant="ghost" className="size-7" onClick={() => onChange(rows.filter((_, k) => k !== i))} title="Retirer"><X size={13} /></Button></td>
                 </tr>
               ))}
@@ -819,7 +880,7 @@ function SpecsEditor({ value, onChange }: { value: Record<string, string>; onCha
         <div key={i} className="grid grid-cols-[220px_1fr_32px] gap-2">
           <Input className="h-7" placeholder="Caractéristique" value={k} onChange={(e) => update(rows.map((r, j) => (j === i ? [e.target.value, r[1]] : r)))} />
           <Input className="h-7" placeholder="Valeur" value={val} onChange={(e) => update(rows.map((r, j) => (j === i ? [r[0], e.target.value] : r)))} />
-          <Button size="icon" variant="ghost" className="size-7" onClick={() => update(rows.filter((_, j) => j !== i))}><X size={13} /></Button>
+          <Button size="icon" variant="ghost" className="size-7" onClick={() => update(rows.filter((_, j) => j !== i))} title="Retirer"><X size={13} /></Button>
         </div>
       ))}
       <div>

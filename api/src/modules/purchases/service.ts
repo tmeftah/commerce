@@ -10,6 +10,7 @@ import { nextFreeNumber } from "../../lib/numbering";
 import { conflict, notFound, validationError } from "../../lib/errors";
 import { assertTotal, frDate, localToday } from "../../lib/http";
 import { unitCosts } from "../products/service";
+import { documentWarehouseSql } from "../stock/service";
 import { productSuppliers, products, suppliers, units, variants } from "../products/schema";
 import { purchaseDocumentLines, purchaseDocumentLinks, purchaseDocuments, type PriceChange, type SupplierSnapshot } from "./schema";
 import type { PurchaseInput } from "./validation";
@@ -210,8 +211,16 @@ export function writePurchase(tx: Tx, input: PurchaseInput, userId: number | nul
       .values(lines.map((l, i) => ({ ...l, documentId: docId, gross: totals.lines[i].gross, discount: totals.lines[i].discount, net: totals.lines[i].net, fodecAmount: totals.lines[i].fodec, tax: totals.lines[i].tax, total: totals.lines[i].total })))
       .run();
   }
+  linkSources(tx, docId, input.supplierId);
   if (existingId && input.type === "credit_note") checkCreditNote(tx, "purchases", docId);
   return docId;
+}
+
+/** The document is linked to those its lines come from, and no longer to those of a former supplier. */
+function linkSources(tx: Tx, docId: number, supplierId: number) {
+  tx.run(sql`delete from purchase_document_links where target_id = ${docId} and source_id in (select id from purchase_documents where supplier_id <> ${supplierId})`);
+  tx.run(sql`insert or ignore into purchase_document_links (source_id, target_id)
+    select distinct s.document_id, l.document_id from purchase_document_lines l join purchase_document_lines s on s.id = l.source_line_id where l.document_id = ${docId}`);
 }
 
 /** The same supplier invoice (or credit note) entered twice would be paid twice. */
@@ -290,7 +299,7 @@ export function loadPurchase(id: number) {
   const sources = db.select(linkCols).from(purchaseDocumentLinks).innerJoin(purchaseDocuments, eq(purchaseDocuments.id, purchaseDocumentLinks.sourceId)).where(eq(purchaseDocumentLinks.targetId, id)).all();
   const derived = db.select(linkCols).from(purchaseDocumentLinks).innerJoin(purchaseDocuments, eq(purchaseDocuments.id, purchaseDocumentLinks.targetId)).where(eq(purchaseDocumentLinks.sourceId, id)).all();
   const targets = doc.status === "validated" && !doc.closedAt ? PURCHASE_FLOW[doc.type].targets : [];
-  const quotas = targets.map((t) => ({ type: t, quota: new ChainQuota(db, "purchases", t) }));
+  const quotas = targets.map((t) => ({ type: t, quota: new ChainQuota(db, "purchases", t, { withReturns: true }) }));
   const nameOf = (uid: number | null) => (uid ? db.select({ name: users.name }).from(users).where(eq(users.id, uid)).get()?.name ?? null : null);
   const supplier = db.select().from(suppliers).where(eq(suppliers.id, doc.supplierId)).get();
   return {
@@ -328,15 +337,15 @@ export function convertPurchases(tx: Tx, sourceIds: number[], type: PurchaseType
     return [{ sourceLineId: l.id, variantId: l.variantId, sku: l.sku, supplierSku: l.supplierSku, description: l.description, unit: l.unit, quantity: remaining, unitPrice: type === "credit_note" ? correctedPrice(tx, "purchases", l) : l.unitPrice, discountBp: l.discountBp, taxBp: l.taxBp, fodec: l.fodec }];
   });
   if (!lines.length) throw conflict(`Tout a déjà été transformé en ${PURCHASE_LABELS[type].many.toLowerCase()}.`);
-  const first = sources[0];
-  const refs = sources.map((s) => s.number).filter(Boolean).join(", ");
-  const id = writePurchase(
+  // a document with nothing left is not an origin
+  const origins = sources.filter((s) => srcLines.some((l) => l.documentId === s.id && lines.some((x) => x.sourceLineId === l.id)));
+  const first = origins[0];
+  const refs = origins.map((s) => s.number).filter(Boolean).join(", ");
+  return writePurchase(
     tx,
     { type, supplierId: first.supplierId, date, dueDate: null, receivedOn: null, supplierReference: null, notes: null, internalNotes: refs ? `Origine : ${refs}` : null, applyStamp: true, lines, ext: first.ext },
     userId,
   );
-  tx.insert(purchaseDocumentLinks).values(sources.map((s) => ({ sourceId: s.id, targetId: id }))).run();
-  return id;
 }
 
 /* ───────────────────────────── on order ───────────────────────────── */
@@ -348,7 +357,7 @@ export function convertPurchases(tx: Tx, sourceIds: number[], type: PurchaseType
 export function onOrderQuantities(tx: Tx = db, defaultWarehouseId = 0) {
   const rows = tx.all<{ variantId: number; warehouseId: number; qty: number }>(sql`
     select l.variant_id as variantId,
-           coalesce(json_extract(d.ext, '$.stock.warehouseId'), ${defaultWarehouseId}) as warehouseId,
+           ${documentWarehouseSql(defaultWarehouseId)} as warehouseId,
            sum(${openQuantitySql("purchases")}) as qty
     from purchase_document_lines l join purchase_documents d on d.id = l.document_id
     where d.type = 'order' and d.status = 'validated' and l.variant_id is not null
@@ -364,7 +373,6 @@ export function linkPurchase(tx: Tx, id: number, userId: number | null, mayView:
   const own = tx.select().from(purchaseDocumentLines).where(eq(purchaseDocumentLines.documentId, id)).orderBy(asc(purchaseDocumentLines.position)).all();
   const { lines, sourceIds } = linkLines(tx, "purchases", id, doc.type, own, mayView);
   writePurchase(tx, { ...doc, ext: undefined, updatedAt: undefined, applyStamp: doc.stamp > 0, lines }, userId, id);
-  tx.insert(purchaseDocumentLinks).values(sourceIds.map((sourceId) => ({ sourceId, targetId: id }))).onConflictDoNothing().run();
   return sourceIds;
 }
 

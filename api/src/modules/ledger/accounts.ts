@@ -30,6 +30,8 @@ export function deleteAccount(code: string, tx: Tx = db) {
   if (!a.isCustom) throw conflict("Ce compte fait partie du plan comptable : il ne se supprime pas.");
   const s = ledgerSettings(tx);
   if (Object.values(s.accounts).includes(code) || (vatSplit(s) && vatRateOfAccount(s, code))) throw conflict("Ce compte sert aux écritures automatiques : choisissez-en un autre dans les paramètres d'abord.");
+  const journal = s.journals.find((j) => j.account === code);
+  if (journal) throw conflict(`Ce compte a son journal (${journal.code}) : retirez-le dans les paramètres d'abord.`);
   if (raw().get("select 1 from ledger_lines where account = ? union select 1 from ledger_rules where account = ? union select 1 from ledger_assets where account = ? union select 1 from ledger_bank_lines where account = ? limit 1", code, code, code, code)) {
     throw conflict("Ce compte a déjà servi : il ne peut plus être supprimé.");
   }

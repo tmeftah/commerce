@@ -1,12 +1,14 @@
 import { Box, FileUp, PackagePlus, Settings2, Truck } from "lucide-react";
+import { page } from "@/lib/pages";
 import { PartyLink } from "@/components/party-link";
 import type { SlotProps } from "../slots";
 import type { WebModule } from "../types";
-import { CatalogSettingsPage } from "./catalog";
-import { ProductEditor } from "./editor";
-import { ProductImportPage } from "./import";
-import { ProductsPage } from "./list";
-import { SuppliersPage } from "./suppliers";
+
+const CatalogSettingsPage = page(() => import("./catalog"), "CatalogSettingsPage");
+const ProductEditor = page(() => import("./editor"), "ProductEditor");
+const ProductImportPage = page(() => import("./import"), "ProductImportPage");
+const ProductsPage = page(() => import("./list"), "ProductsPage");
+const SuppliersPage = page(() => import("./suppliers"), "SuppliersPage");
 
 const viewSuppliers = ["products.suppliers.view", "products.suppliers.manage"];
 

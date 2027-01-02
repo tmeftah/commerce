@@ -117,7 +117,9 @@ function totals(add: Add, taxes: boolean, col: string, span: number, colored?: C
     [before, span + 1, label, { color: "#404040" }], [next, 1, amount, { align: "right" }],
   ], { if: when, keep: true }));
   const total: CellStyle = { size: 9.5, b: true, bt: line(), ...colored };
-  add(7, [[before, span + 1, "{Totaux.TTCLibelle}", total], [next, 1, "{Totaux.TTC}", { ...total, align: "right", fmt: "dinars", nowrap: true }]], { keep: true });
+  // over two columns: an amount of millions, in this size, is wider than one
+  const wide = String.fromCharCode(next.charCodeAt(0) - 1);
+  add(7, [[before, span, "{Totaux.TTCLibelle}", total], [wide, 2, "{Totaux.TTC}", { ...total, align: "right", fmt: "dinars", nowrap: true }]], { keep: true });
 }
 /** Amount in words, notes, conditions. */
 function closing(add: Add, kind: PrintKind, cols: number) {
@@ -293,7 +295,7 @@ function payment(kind: PrintKind): PrintTemplate {
     add(5.5, [["A", 1, "{Ligne.Date}", cell], ["B", 2, "{Ligne.Libelle}", cell], ["D", 2, "{Ligne.Numero}", cell], ["F", 1, "{Ligne.Debit}", { ...cellR, noZero: true }], ["G", 2, "{Ligne.Credit}", { ...cellR, noZero: true }], ["I", 1, "{Ligne.Solde}", cellR]], { band: "line" });
     add(7, [["A", 5, "Solde au {Releve.Au}", last], ["F", 1, "{Totaux.Debit}", { ...last, ...right }], ["G", 2, "{Totaux.Credit}", { ...last, ...right }], ["I", 1, "{Releve.Solde}", { ...last, ...right }]], { keep: true });
     add(9, [["A", 9, "{Releve.SoldeSens} : {Releve.SoldeSansSigne} DT", { size: 9, b: true }]], { keep: true });
-    add(5, [["A", 9, "Dont effets remis non encore encaissés : {Releve.EffetsEnCours} DT.", { size: 7.5, color: GREY }]], { if: "Releve.EffetsEnCours>0" });
+    add(5, [["A", 9, "Effets non encore encaissés, déjà déduits du solde : {Releve.EffetsEnCours} DT.", { size: 7.5, color: GREY }]], { if: "Releve.EffetsEnCours>0" });
   } else {
     side([[], [], []], third);
     add(6);

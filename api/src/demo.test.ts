@@ -72,8 +72,8 @@ describe("demo data", () => {
   it("counts per row in the lists, not over the whole table", async () => {
     const list = async (url: string) => (await gerant.get(url)).data.items as any[];
     for (const c of (await list("/sales/customers?active=all")).slice(0, 5)) {
-      const mine = await list(`/sales/documents?type=invoice&status=validated&pageSize=200&customerId=${c.id}`);
-      expect(c.invoiced, c.name).toBe(mine.reduce((sum, d) => sum + d.total, 0));
+      const total = async (type: string) => (await list(`/sales/documents?type=${type}&status=validated&pageSize=200&customerId=${c.id}`)).reduce((sum, d) => sum + d.total, 0);
+      expect(c.invoiced, c.name).toBe(await total("invoice") - await total("credit_note"));
     }
     for (const s of await list("/products/suppliers?active=all")) {
       expect(s.productCount, s.name).toBe((await list(`/products/items?active=all&pageSize=200&supplierId=${s.id}`)).length);
@@ -84,6 +84,14 @@ describe("demo data", () => {
     const admin = await session("admin", "admin-test-pass");
     const users = (await admin.get("/core/users")).data.items as any[];
     expect(new Set(users.filter((u) => !u.isSuperadmin).map((u) => u.roles)).size).toBeGreaterThan(2);
+  });
+
+  it("searches % as it is in the lists of documents", async () => {
+    for (const url of ["/sales/documents?type=invoice", "/purchases/documents?type=invoice", "/payments/payments?", "/payments/deposits?", "/stock/movements?"]) {
+      const total = async (q: string) => (await gerant.get(`${url}&q=${encodeURIComponent(q)}`)).data.total as number;
+      expect(await total(""), url).toBeGreaterThan(0);
+      expect(await total("%"), url).toBe(0);
+    }
   });
 
   it("gives each demo account its own role", async () => {

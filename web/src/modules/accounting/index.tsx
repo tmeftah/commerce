@@ -1,13 +1,15 @@
 import { BookOpenText, CalendarClock, FileOutput, Landmark, Send } from "lucide-react";
+import { page } from "@/lib/pages";
 import type { WebModule } from "../types";
-import { DeclarationPage } from "./declaration";
-import { DeclarationsPage } from "./declarations";
-import { DossierPage } from "./dossier";
-import { JournalsPage } from "./journals";
-import { ObligationsPage } from "./obligations";
-import { PrintDeclaration } from "./print";
 import { taxSections } from "./settings";
-import { TejPage } from "./tej";
+
+const DeclarationPage = page(() => import("./declaration"), "DeclarationPage");
+const DeclarationsPage = page(() => import("./declarations"), "DeclarationsPage");
+const DossierPage = page(() => import("./dossier"), "DossierPage");
+const JournalsPage = page(() => import("./journals"), "JournalsPage");
+const ObligationsPage = page(() => import("./obligations"), "ObligationsPage");
+const PrintDeclaration = page(() => import("./print"), "PrintDeclaration");
+const TejPage = page(() => import("./tej"), "TejPage");
 
 const view = "accounting.declaration.view";
 

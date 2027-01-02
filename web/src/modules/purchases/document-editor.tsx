@@ -409,7 +409,7 @@ function Editor() {
   if (failed) return <LoadError query={failed} notFound={failed === doc ? "Document introuvable" : undefined} />;
   if ((id && doc.isLoading) || asked.isLoading || !catalog.data) return <div className="flex h-full items-center justify-center text-fg-subtle"><Spinner /></div>;
   if (!type) return <EmptyState title="Document introuvable" />;
-  if (!can(purchasePerm(type, "view"))) return <EmptyState title="Accès refusé" />;
+  if (!can(purchasePerm(type, id ? "view" : "edit"))) return <EmptyState title="Accès refusé" />;
 
   const d = doc.data;
   const labels = PURCHASE_LABELS[type];
@@ -611,7 +611,7 @@ function Editor() {
                             )}
                           </div>
                         ) : (
-                          <input className="h-7 w-full rounded border border-transparent bg-transparent px-1.5 outline-none hover:border-border focus:border-mark/50 focus:bg-panel" value={l.description} onChange={(e) => patchLine(l.key, { description: e.target.value })} />
+                          <input aria-label="Désignation" className="h-7 w-full rounded border border-transparent bg-transparent px-1.5 outline-none hover:border-border focus:border-mark/50 focus:bg-panel" value={l.description} onChange={(e) => patchLine(l.key, { description: e.target.value })} />
                         )}
                       </td>
                       {split && (
@@ -623,6 +623,7 @@ function Editor() {
                         {ro ? <div className="text-right tnum">{formatQty(l.quantity)} <span className="text-fg-subtle">{l.unit}</span></div> : (
                           <QtyInput
                             data-col="qty"
+                            aria-label="Quantité"
                             className="h-7"
                             invalid={!!errors[`lines.${i}.quantity`]}
                             title={errors[`lines.${i}.quantity`]}
@@ -637,10 +638,10 @@ function Editor() {
                         )}
                       </td>
                       <td className="px-1 py-1.5">
-                        {ro ? <div className="px-1.5 text-right tnum">{formatAmount(l.unitPrice)}</div> : <AmountInput className="h-7" value={split && !l.unitPrice ? null : l.unitPrice} onValue={(n) => patchLine(l.key, { unitPrice: n ?? 0 })} />}
+                        {ro ? <div className="px-1.5 text-right tnum">{formatAmount(l.unitPrice)}</div> : <AmountInput aria-label="Prix unitaire HT" className="h-7" value={split && !l.unitPrice ? null : l.unitPrice} onValue={(n) => patchLine(l.key, { unitPrice: n ?? 0 })} />}
                       </td>
                       <td className="px-1 py-1.5">
-                        {ro ? <div className="px-1.5 text-right tnum text-fg-muted">{l.discountBp ? formatRate(l.discountBp) : ""}</div> : <RateInput className="h-7" value={l.discountBp} onValue={(n) => patchLine(l.key, { discountBp: n ?? 0 })} suffix="%" />}
+                        {ro ? <div className="px-1.5 text-right tnum text-fg-muted">{l.discountBp ? formatRate(l.discountBp) : ""}</div> : <RateInput aria-label="Remise" className="h-7" value={l.discountBp} onValue={(n) => patchLine(l.key, { discountBp: n ?? 0 })} suffix="%" />}
                       </td>
                       <td className="px-1 py-1.5">
                         {ro ? <div className="px-1.5 text-right tnum text-fg-muted">{formatRate(l.taxBp)}{l.fodec ? <span className="ml-1 text-[10px] text-fg-subtle">+F</span> : null}</div> : (

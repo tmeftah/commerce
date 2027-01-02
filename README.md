@@ -35,7 +35,7 @@ banks are invented.
 
 | Account (password `demo1234`) | Role |
 |---|---|
-| `gerant` | Everything except users and roles |
+| `gerant` | Everything except users, roles, downloading a backup and the rights kept for the administrator |
 | `commercial` | Quotes, orders, deliveries, customers; no purchase prices |
 | `magasin` | Receipts, stock, inventories |
 | `compta` | Payments, cheques, balances, statements, tax declarations |
@@ -44,8 +44,7 @@ What to look at (search the customer code with `Ctrl K`):
 
 | Where | What it shows |
 |---|---|
-| Tableau de bord | Twelve months of revenue, best sellers, drafts |
-| Dashboard | Key figures, what needs action, what to watch, money expected over six weeks |
+| Tableau de bord | Key figures, what needs action, what to watch, money expected over six weeks |
 | Factures → draft of C0006 | Sale at a loss and free article: press *Valider* as `gerant` to see the warnings |
 | Bons de livraison → draft of C0004 | More than the stock: refused to `commercial`, `gerant` can confirm |
 | C0011 Chantiers du Littoral | Overdue invoices of several ages, a bounced cheque, credit limit exceeded, *relevé de compte* |
@@ -59,7 +58,7 @@ What to look at (search the customer code with `Ctrl K`):
 | Achats | Order partly received (`OFFRE-118`), supplier credit note, 1 % withholding on payments |
 | Produits | Colours and sizes, barcodes, quantity prices, a promotion (`VISS-18V`), an archived article |
 | Déclarations | Every month filed but the last one: open it, enter the payroll, read the checks, *Marquer déposée* |
-| Société | A closed period: documents of the months declared can't be cancelled |
+| Paramètres → Clôture et sauvegarde | A closed period: documents of the months declared can't be cancelled |
 | Journal d'activité | Who did what, on each day |
 | C0013 Ancien Client | Bought during the first year, then stopped: archived, with its history |
 
@@ -89,6 +88,7 @@ One container serves the API and the built web app. A second container runs a ba
 `BACKUP_KEEP` files. Data lives on
 the host in `./data` (the SQLite DB) and `./backups`. Migrations run automatically on start.
 
+- `BACKUP_INTERVAL_HOURS` is a number from 1 to 720. Any other value counts as 24.
 - `BACKUP_KEEP` must be a whole number of at least 1. Any other value counts as 30.
 - Each backup is checked before it gets its name. If it fails, or if the database is damaged, no old backup is deleted.
 - The second copy catches up by itself: each run copies every backup that is missing there.
@@ -96,11 +96,17 @@ the host in `./data` (the SQLite DB) and `./backups`. Migrations run automatical
   a copy on the same disk, to those who may download backups. It reads this in `backups/etat.json`.
 - Migrations run with foreign keys off, so rebuilding a table can't delete the rows that point to it. If a
   migration leaves broken links, all of it is undone and the app stops at startup, saying which.
+- On `make prod`, `make prod-restart` or a reboot, the requests under way get their answer before the app stops (8 s at most).
+- **What runs:** `curl -s http://localhost:8080/api/health` answers the version (first release of the change log) and the commit
+  the image was built from, as does the first line of `make prod-logs`. It answers an error when the database can't be read.
+- The logs of each container are kept up to 50 MB. An unexpected error is written there with the request that caused it.
+- When the disk has less than 1 GB left, the dashboard says so to those who may download backups.
 - **Before a migration, the database is backed up** to `backups/avant-mise-a-jour-*.db` (the newest 5 are kept, apart
   from the periodic ones). If that backup fails, a full disk for example, nothing is migrated and the app doesn't start.
 - **Going back after a bad update:** check out the previous version, `make prod`, then
   `make restore FILE=avant-mise-a-jour-….db`. In that order: the newer version would migrate the restored database
-  again. What was entered since the update is lost.
+  again. What was entered since the update is lost. From 0.9 on, the previous version refuses to open a database of a
+  newer one, so `make prod` ends with « unhealthy »: this is expected, the restore that follows starts the app.
 
 | `.env` | Default | |
 |---|---|---|
@@ -110,6 +116,7 @@ the host in `./data` (the SQLite DB) and `./backups`. Migrations run automatical
 | `DOMAIN` | | Domain served through Traefik; empty = no Traefik |
 | `TRAEFIK_NETWORK` / `TRAEFIK_ENTRYPOINT` / `TRAEFIK_CERTRESOLVER` | traefik / websecure / letsencrypt | Names used by your Traefik |
 | `COOKIE_SECURE` | false | `true` behind HTTPS; always `true` when `DOMAIN` is set |
+| `TRUST_PROXY` | false | `true` behind another proxy that adds the visitor's address to `X-Forwarded-For`; always `true` when `DOMAIN` is set |
 | `SESSION_DAYS` | 14 | Session lifetime |
 | `BACKUP_INTERVAL_HOURS` / `BACKUP_KEEP` | 24 / 30 | Automatic backups |
 | `BACKUP_COPY_PATH` | | Second folder that receives a copy of each automatic backup |
@@ -125,8 +132,9 @@ the host in `./data` (the SQLite DB) and `./backups`. Migrations run automatical
 | `dev-backup`, `dev-reset` | Back up / delete the dev DB |
 | `prod`, `prod-down`, `prod-logs`, `prod-restart`, `prod-shell` | Production stack |
 | `backup`, `backups` | Back up production now / list backups |
-| `restore FILE=…` | Restore a backup. A damaged file, or one that isn't from this app, is refused and nothing changes. The current DB, latest entries included, is kept as `data/commerce.db.before-restore-*` |
+| `restore FILE=…` | Restore a backup. A damaged file, one that isn't from this app or one from a newer version is refused and nothing changes. The current DB, latest entries included, is kept as `data/commerce.db.before-restore-*` |
 | `reset-password LOGIN=… PASS=…` | Reset a user's password |
+| `screens URL=…` | Open every screen of a running instance (see *Tests*) |
 | `install`, `test`, `typecheck`, `build`, `clean` | Local tooling |
 
 Admins can also download a backup from *Paramètres → Clôture et sauvegarde*.
@@ -144,6 +152,9 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
 - **Auth.** Session cookie (`sid`, httpOnly, SameSite=Lax). The DB stores only a sha256
   of the token. Mutations must send `Content-Type: application/json` (CSRF guard).
   Passwords are hashed with scrypt.
+- **Headers.** A Content-Security-Policy lets the pages load only this application (`contentPolicy` in `app.ts`; the inline script of
+  `index.html` is known by its hash). Answers of the API are not kept by the browser (`no-store`), and changes sent by another site
+  (`Sec-Fetch-Site`) are refused.
 - **Permissions.** Permissions are strings `module.resource.action` and are granted to
   roles. `module.*` wildcards are allowed, and superadmins bypass every check. The API
   enforces all checks. The UI only hides what the user can't use.
@@ -161,7 +172,7 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
 - **Block, warn or ignore.** Sales at a loss, free lines and negative stock each have a mode in the
   settings: block (default), warn, or nothing. When blocked, a user with the matching override
   permission gets a warning and can confirm.
-- **Check before validation.** `GET /api/sales|purchases/documents/:id/check` runs the validation and
+- **Check before validation.** `GET /api/sales|purchases/documents/:id/check` (and `/api/stock/operations/:id/check`) runs the validation and
   rolls it back. The confirmation dialog lists what it found.
 - **Dates.** Posting dates can't be in the future. *Paramètres → Clôture et sauvegarde*
   closes everything up to a date: no document, payment or stock movement of that period can be
@@ -265,7 +276,9 @@ The engine has no DOM and is tested in `shared/src/print/print.test.ts`.
   rights they hold. Administrator accounts are changed by administrators only, and the password of
   an account with more rights can't be reset by someone with fewer.
 - **Wrong passwords.** After 8 attempts from one address (30 from anywhere) on the same account,
-  login waits 10 minutes. The proxy must add the visitor's address to `X-Forwarded-For` (Traefik does).
+  login waits 10 minutes. Behind a proxy the address is the last one of `X-Forwarded-For` (`TRUST_PROXY`, on with Traefik); without one,
+  that header is ignored. The limit of 30 does not hold back an address the account is already connected from, so that a stranger can't
+  keep its owner out. Wrong passwords are in the activity log: the first one, and when login starts to wait.
 - **New password.** Changing it disconnects the account's other devices.
 - **Purchase costs.** Without *Voir les prix d'achat*, the app does not send costs, suppliers, or how
   a price list is calculated (those who manage price lists still see that). Purchase documents show their prices to whoever may view them.
@@ -290,7 +303,8 @@ The engine has no DOM and is tested in `shared/src/print/print.test.ts`.
     that existed before migration `0005` keep it off, so their prices did not change.
 - **Promotions.** A price with an **end date** that is lower than the usual one is a promotion, also
   through a list based on another. A price with only a start date is a new tariff. `resolvePrice`
-  gives the usual price as `regularHt`.
+  gives the usual price as `regularHt`. Of several promotions on the same day, the lowest wins; one that is
+  not below the usual price (a quantity break, a newer tariff) is ignored.
   - On every sales document, the line shows a **Promo** badge (the usual price is in its tooltip)
     and the print adds « Promotion : au lieu de … HT ». The article search shows the badge too.
   - The product list shows it for promotions running today in the price list on screen, and the
@@ -314,6 +328,11 @@ The engine has no DOM and is tested in `shared/src/print/print.test.ts`.
   These on-screen warnings are hidden from users without `products.costs.view`. Validation applies
   the loss control to everyone (see *Sales documents*).
 - Products and variants used by a document or a stock movement can't be deleted, only archived.
+- **Saving the sheet.** It sends back the `updatedAt` it was opened with: if the product, its prices or its suppliers
+  changed since (a colleague, a receipt), the API answers 409 `stale` and the sheet reloads. Variants are matched by
+  id, then by reference. The log keeps the old and the new selling prices.
+- **Search.** `hasWords` (`api/src/lib/search.ts`) for the small lists, `searchWords` for products: every word, in any
+  order, without accents or case; `%` and `_` are plain characters; "4x40" finds "4 × 40" and "600w" finds "600 W".
 - A price list can't be deleted while it is the default, holds prices, or is used by a customer or another list;
   nor can a unit, brand or category that has products.
 
@@ -322,7 +341,7 @@ The engine has no DOM and is tested in `shared/src/print/print.test.ts`.
 `Produits → Importer` (or `Ctrl K` → « Importer des produits ») opens a four-step wizard:
 
 1. **Fichier**: drop a `.csv` file (separator `;` `,` tab or `|`, UTF-8 or Windows-1252) or an
-   `.xlsx` file, and choose the sheet and header row. Old `.xls` files are refused: save them as
+   `.xlsx` file, and choose the sheet and header row (proposed: the first row that looks like titles). Old `.xls` files are refused: save them as
    `.xlsx` first. A CSV template can be downloaded.
 2. **Correspondance**: map each column to a field. Columns are matched from their French header
    names (Référence, Désignation, Prix d'achat HT, TVA…) and price-list names. The mapping is
@@ -349,6 +368,9 @@ Rules:
   Their attribute columns (Taille, Couleur…) give the variant values.
   A row whose reference is the model's updates the product itself and its common prices, and creates no variant.
   Variants with their own price keep it, and the preview says so. A barcode, weight or attribute on such a row is an error.
+  The row of an existing variant changes that variant only: a different name, TVA or category is left out with a message.
+- A reference or barcode that Excel turned into `6,19E+12` is an error, and so is a supplier discount below 1 without `%`
+  (is `0,1` 10 % or 0,1 %?). Categories, brands… created for a row that fails are removed.
 - Categories accept paths (`Outillage > Clés`). Missing categories, brands, suppliers and
   attribute values are created only when « Créer les éléments manquants » is ticked and the user
   has the matching rights.
@@ -466,14 +488,16 @@ Rules:
   - cancelling a document reverses its movements; when an invoice validated before the BL is
     cancelled, the BL that stands takes its goods over in the ledger
 - **Reserved** = validated orders not yet delivered or invoiced: ordered minus the larger of the two,
-  over the whole chain. A draft BL keeps the reservation; a closed order has none. **Available** = on hand − reserved.
+  over the whole chain. A draft BL keeps the reservation; a closed order has none. When direct invoices don't move the stock (setting), an invoice frees nothing:
+  the goods are still promised until the BL. **Available** = on hand − reserved.
 - **Operations**, all drafts until validated (then numbered `AJ26-…`, `TR26-…`, `INV26-…` and immutable):
   - adjustment: signed changes with a reason (casse, perte, stock initial…)
   - transfer between two warehouses
   - inventory count: posts the difference with the stock **at the time each article was counted**, so
     it can be validated later: sales and receipts made since then stand (count 20, sell 5, validate →
     15). The line shows « −5 depuis le comptage »; « Déjà compris » says that the count already
-    includes them (BL typed in after the goods left). A *full* count also sets every uncounted
+    includes them (BL typed in after the goods left). When two sheets count the same article, the last one
+    validated has the last word, its difference is not added to the first. A *full* count also sets every uncounted
     article of the warehouse to zero, except what came in since the count started.
 - Negative stock is blocked by default: validations that would go below zero are refused, except for
   `stock.negative.override`. *Paramètres → Contrôles* can change this to a warning or allow it.
@@ -495,6 +519,7 @@ Rules:
   - The supplier's invoice has the last word: goods received at 20 and invoiced at 25 are valued at 25.
     Validation warns about the difference, and cancelling the invoice brings the receipt price back.
   - A receipt at price 0 leaves the CMP unchanged, and validation warns about it.
+  - There is one computation, a replay of the ledger (`recomputeAverageCost`), so that what is cancelled leaves no trace in the cost.
 - Only products of type "Article stocké" are tracked; services and consumables are not.
 
 ### ABC analysis
@@ -561,7 +586,8 @@ The screens use plain names (`ABC_GROUPS`), the letter is only a mark. Articles 
 - **Duplicate cheques.** Recording a cheque that already exists asks for confirmation.
 - **Cheques and traites** go through the portfolio (*Effets*):
   - en portefeuille → remis en banque (bordereau de remise `RB`, printed) → encaissé
-  - an impayé no longer settles anything, so its invoices are due again; it can be presented again
+  - an impayé no longer settles anything, so its invoices are due again; it can be presented again: it then settles
+    what they still have left to pay, and the rest is an advance
   - effects we issue to suppliers are tracked until debited
 - **Retenue à la source.** On supplier payments from the threshold (1 000 DT TTC by default) the
   form proposes the first configured rate. The settled amount is net paid + retenue, and the
@@ -580,7 +606,8 @@ The screens use plain names (`ABC_GROUPS`), the letter is only a mark. Articles 
   - *Exporter* writes what is shown, every page included, to a CSV file for Excel
 - **Balances and statements:**
   - balance = invoices − credit notes − payments + refunds; effects not yet cashed are shown apart
-  - overdue amounts by age (1–30, 31–60, 61–90, > 90 days)
+  - overdue amounts by age (1–30, 31–60, 61–90, > 90 days); the overdue total never exceeds the balance, so an
+    advance or a credit note not lettered yet does not make a party late
   - *relevé de compte* with opening balance, running balance and print
 - **Credit limit.** The customer's limit (customer form) is compared with their exposure (balance +
   effects not cashed + goods delivered but not invoiced + the document). *Paramètres → Contrôles* chooses: nothing, a warning in the
@@ -604,7 +631,8 @@ What has to be declared, when, and the official sources are in `docs/fiscalite/O
   - the calculation is `computeDeclaration` in `shared/src/accounting.ts`: the API files with it, the screen
     runs it while typing
   - credit notes have their own TVA lines, in the month of the credit note
-  - a TVA credit goes to the next month and never reduces the other taxes; at least 30 DT is due
+  - a TVA credit goes to the next month and never reduces the other taxes; at least 30 DT is due. It also goes through
+    months that are not filed yet, as it stands today, and the declaration says it can still change
 - **Checks before filing:** drafts of the month, goods delivered but not invoiced, missing matricule fiscal,
   supplier payments without withholding, large cash payments, FODEC charged to customers, invoices without TVA to a
   customer who is not exempt.
@@ -615,12 +643,14 @@ What has to be declared, when, and the official sources are in `docs/fiscalite/O
 - **Marquer déposée** freezes the figures and closes the month (*Clôture de période*): this is what stops
   corrections of its invoices. If documents change all the same, the declaration shows filed and current amounts.
 - **Rouvrir** needs `accounting.declaration.reopen`, which `accounting.*` does not include. The latest month is
-  reopened first, and the closing date goes back to what it was.
+  reopened first, and the closing date goes back to what it was, never before a month still filed. What had been filed
+  stays on the row: the screen, the radar and the penalty count only the difference.
 - **Journals** (`g j`): sales, purchases, withholdings made and undergone, per month, with a CSV export. The
   declaration adds up these same rows.
 - **TEJ certificates** (`g q`): one XML file per month of payment, one certificate per supplier payment
   (`shared/src/tej.ts`). Accepted files are kept: the next file of the month only holds additions, corrections and
-  cancellations. Certificates with missing supplier data stay out of the file. The user uploads it on TEJ.
+  cancellations. Certificates with missing supplier data stay out of the file, and an accepted one stays accepted when
+  only contact data goes missing. A file not sent yet that no longer matches the payments says so. The user uploads it on TEJ.
 - **Dossier fiscal** (`g z`): one Excel file for a month, a quarter or a year (`api/src/modules/accounting/dossier.ts`):
   the declarations side by side, points to check, sales, purchases, withholdings, payments. It is meant for the
   accountant who prepares or checks the taxes; the books have their own exports (see below). `api/src/lib/xlsx.ts` writes it.
@@ -785,6 +815,8 @@ A guided operation of the books opens filled in from an address: `/ledger?operat
    `api/src/db/schema.ts`. Then run `make db-generate NAME=<id>_init`.
 3. **Web.** Create `web/src/modules/<id>/index.tsx` exporting a `WebModule` with the
    same id: nav items (with `g` shortcuts: a letter opens one screen only, a test checks it), routes, ⌘K commands and settings (see *Settings*).
+   Give each screen with `page(() => import("./file"), "Name")` (`web/src/lib/pages.ts`): it is loaded when opened, and a
+   screen that fails leaves the menu usable. What another module needs at once (slots, settings) is imported directly.
    Register it in `web/src/modules/registry.ts`.
 4. **Handbook.** Add its topic to `TOPICS` and its articles in `web/src/modules/help/` (see above).
 
@@ -847,7 +879,7 @@ Press `?` in the app for the full list.
 | `↑ ↓` or `j k`, `Enter` | Move in lists, open |
 | `PgUp PgDn` | Previous / next page |
 | `x` or `Space` | Select rows. Several selected quotes/orders can be merged into one document; selected drafts can be deleted |
-| `Ctrl S` / `Ctrl Enter` | Save |
+| `Ctrl S` / `Ctrl Enter` | Save, in a window too |
 | `Esc` | Leave the field, then the page (back to where you came from) |
 | `Alt 1…5` | Jump to a section of the product form |
 | `Ctrl Enter` / `Esc` | Product import: next step / previous step |
@@ -874,7 +906,14 @@ last run. The analysis, the checks made on screen and how to add a situation are
 
 ```sh
 make test   # shared maths (vitest) + API integration tests on a throwaway SQLite DB
+APP_PASSWORD=… make screens URL=http://localhost:8080   # before a release: every screen, in a real Chrome
 ```
+
+`web/scripts/screens.mjs` opens every route of the modules, with the first records found for those of a document or a client
+and a few pages of the handbook (about 130 screens, 3 minutes). It fails on an error in the console (content policy included), a 5xx, a missing file, a
+blank screen or one that does not load, and names the screen. It changes nothing: a request that would write is stopped
+in the browser. `APP_USER` (default `admin`) picks the user, `CHROME` the browser; a second argument of the script keeps the
+routes that match it. A route with a new kind of parameter goes in `FILL`; those left out are listed at the end.
 
 `api/src/controls.test.ts` covers the business controls: double billing, sales at a loss or free,
 late stock counts, credit notes (limits, dates, rounding, stock, TVA), turnover, closing, concurrent edits, credit notes used on other invoices, credit
@@ -882,6 +921,7 @@ limit, duplicate cheques and supplier invoices, CMP after a cancellation, deleti
 default passwords, rights given by managers, login limits, hidden costs and backup copies.
 
 `api/src/integrity.test.ts` covers the serious findings of the audit of 28/12/2026 (`docs/audit/2026-12-28/`).
+The audit before production of 02/01/2027, with what is open and the questions, is in `docs/audit/2027-01-02/STATUS.md`.
 
 `api/src/accounting.test.ts` covers the tax declaration: calculation, deadlines and penalties, journals, filing,
 closing, reopening, the TEJ file, the Excel file and rights. `api/src/radar.test.ts` covers the dashboard, and that it shows nobody more than their rights.

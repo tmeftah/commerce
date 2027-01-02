@@ -360,18 +360,19 @@ let seen: string | null = null;
 /** After a change the fingerprint can't see (settings), or a rollback. */
 export const forgetSync = () => void (seen = null);
 
+/** Dates of change are added up, not compared: a clock once ahead would hide what came after it. */
 function fingerprint(): string {
   const one = (sql: string) => Object.values(raw().get<Record<string, unknown>>(sql)!).join("/");
   return [
-    one("select count(*) a, max(updated_at) b, sum(status = 'validated') c from sales_documents"),
-    one("select count(*) a, max(updated_at) b, sum(status = 'validated') c from purchase_documents"),
-    one("select count(*) a, max(updated_at) b from payments"),
+    one("select count(*) a, cast(sum(updated_at) as text) b, sum(status = 'validated') c from sales_documents"),
+    one("select count(*) a, cast(sum(updated_at) as text) b, sum(status = 'validated') c from purchase_documents"),
+    one("select count(*) a, cast(sum(updated_at) as text) b from payments"),
     one("select count(*) a, max(id) b, sum(amount) c from payment_allocations"),
-    one("select count(*) a, max(updated_at) b from tax_declarations"),
-    one("select count(*) a, max(updated_at) b, max(id) c from ledger_rules"),
-    one("select count(*) a, max(updated_at) b, sum(quantity) c from ledger_assets where purchase_line_id is not null"),
-    one("select count(*) a, max(updated_at) b from products"),
-    one("select count(*) a, coalesce(max(updated_at), 0) b from ledger_entries where source_key is null"),
+    one("select count(*) a, cast(sum(updated_at) as text) b from tax_declarations"),
+    one("select count(*) a, cast(sum(updated_at) as text) b, max(id) c from ledger_rules"),
+    one("select count(*) a, cast(sum(updated_at) as text) b, sum(quantity) c from ledger_assets where purchase_line_id is not null"),
+    one("select count(*) a, cast(sum(updated_at) as text) b from products"),
+    one("select count(*) a, cast(sum(updated_at) as text) b from ledger_entries where source_key is null"),
     one("select coalesce(max(value), '') a from settings where key = 'payments'"),
   ].join("|");
 }

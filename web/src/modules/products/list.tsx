@@ -114,7 +114,7 @@ export function ProductsPage() {
             <option value="false">Archivés</option>
             <option value="all">Tous</option>
           </Select>
-          <Select className="w-[150px]" value={priceListId ?? ""} onChange={(e) => setPriceListId(Number(e.target.value) || null)} title="Liste de prix affichée">
+          <Select className="w-[150px]" value={pl?.id ?? ""} onChange={(e) => setPriceListId(Number(e.target.value) || null)} title="Liste de prix affichée">
             {opts.data?.priceLists.map((p) => <option key={p.id} value={p.id}>Prix : {p.name}</option>)}
           </Select>
         </>

@@ -133,7 +133,9 @@ function exactLines(fodecBp: number) {
     const key = `${line.taxBp}:${line.fodec}`;
     const before = running.get(key) ?? { ttc: 0, net: 0, fodec: 0 };
     const ttc = before.ttc + total;
-    const after = { ttc, net: toHt(ttc), fodec: roundHalfUp(toHt(ttc) * fodecRate) };
+    const fodecSum = roundHalfUp(toHt(ttc) * fodecRate);
+    // at 0 % the TVA can't take the rounding: the HT does
+    const after = { ttc, net: line.taxBp ? toHt(ttc) : ttc - fodecSum, fodec: fodecSum };
     running.set(key, after);
     const net = after.net - before.net;
     const fodec = after.fodec - before.fodec;
@@ -196,14 +198,14 @@ export const describeCost = (c: UnitCost, format: (m: number) => string) => `${C
 
 /**
  * Net purchase price from supplier lines, as the server picks it: lines for this variant first,
- * then the preferred one, then the cheapest; supplier discount deducted.
+ * then the preferred one, then the cheapest; supplier discount deducted. No price (or 0) is not a cost.
  */
 export function supplierNetCost(
   rows: { supplierId: number | null; variantSku: string | null; purchasePrice: number | null; discountBp: number | null; isPreferred: boolean }[],
   variantSku: string | null,
 ): number | null {
   const best = rows
-    .filter((r) => r.supplierId && r.purchasePrice != null && (r.variantSku == null || r.variantSku === variantSku))
+    .filter((r) => r.supplierId && r.purchasePrice && (r.variantSku == null || r.variantSku === variantSku))
     .sort((a, b) => Number(a.variantSku == null) - Number(b.variantSku == null) || Number(b.isPreferred) - Number(a.isPreferred) || a.purchasePrice! - b.purchasePrice!)[0];
   return best ? roundHalfUp((best.purchasePrice! * (BP - (best.discountBp ?? 0))) / BP) : null;
 }

@@ -33,14 +33,14 @@ export type Proposal =
 
 const LINKED = "(select coalesce(sum(x.debit - x.credit), 0) from ledger_entries y join ledger_lines x on x.entry_id = y.id where y.bank_line_id = b.id and x.account = b.account)";
 /** Still to settle: not set aside, and what is linked does not add up to it (nothing linked, or an entry that changed since). */
-export const openLines = (account: string) => raw().all<BankLine>(`select b.id, b.account, b.date, b.label, b.amount, b.ignored from ledger_bank_lines b where b.account = ? and b.ignored is null and ${LINKED} <> b.amount order by b.date, b.id`, account);
+export const openLines = (account: string) => raw().all<BankLine & { linked: number }>(`select b.id, b.account, b.date, b.label, b.amount, b.ignored, ${LINKED} as linked from ledger_bank_lines b where b.account = ? and b.ignored is null and ${LINKED} <> b.amount order by b.date, b.id`, account);
 
 const openEntries = (account: string) => raw().all<OpenEntry>(
   `select e.id, e.date, e.label, e.piece, sum(l.debit - l.credit) as amount, e.source_key as key, p.instrument_number as instrument, coalesce(c.name, s.name) as name, p.deposit_id as depositId, d.number as deposit
    from ledger_entries e join ledger_lines l on l.entry_id = e.id
      left join payments p on (e.source_key = 'payment:' || p.id or e.source_key = 'paid:' || p.id or e.source_key = 'rejected:' || p.id)
      left join customers c on c.id = p.customer_id left join suppliers s on s.id = p.supplier_id left join payment_deposits d on d.id = p.deposit_id
-   where l.account = ? and e.bank_line_id is null and e.journal <> 'AN' group by e.id having amount <> 0 order by e.date, e.id`, account);
+   where l.account = ? and e.bank_line_id is null and e.journal <> 'AN' group by e.id having sum(l.debit - l.credit) <> 0 order by e.date, e.id`, account);
 
 const days = (a: string, b: string) => Math.round((Date.parse(a) - Date.parse(b)) / 86_400_000);
 const words = (s: string | null) => normalizeSearch(s ?? "").split(/[^a-z0-9]+/).filter((w) => w.length > 3 && !/^(societe|sarl|suarl|cheque|virement|facture)$/.test(w));
@@ -144,7 +144,7 @@ export function bankView(account: string, tx: Tx = db) {
   const rules = new Map(raw().all<{ key: string; account: string }>("select key, account from ledger_rules where kind = 'bank'").map((r) => [r.key, r.account]));
   const [lines, open, waiting] = [openLines(account), openEntries(account), waitingInstruments()];
   const parties = lines.length ? partyNames() : [];
-  const todo = lines.map((line) => {
+  const todo = lines.map(({ linked: _, ...line }) => {
     let proposal: Proposal | null = entryProposal(line, open) ?? instrumentProposal(line, waiting, s);
     if (!proposal) {
       const learned = rules.get(bankRuleKey(line.label));
@@ -165,10 +165,12 @@ export function bankView(account: string, tx: Tx = db) {
   const book = balanceOf(account, until, tx, true);
   // before the first statement imported, nothing could be matched: those entries are not "missing"
   const unseen = open.filter((e) => last.first && e.date >= last.first && e.date <= until);
+  // a line of a validated month is booked on the first open day: the bank has it, the books of that day not yet
+  const later = raw().get<{ n: number | null }>("select sum(l.debit - l.credit) as n from ledger_lines l join ledger_entries e on e.id = l.entry_id join ledger_bank_lines b on b.id = e.bank_line_id and b.account = l.account where l.account = ? and e.date > ?", account, until)!.n ?? 0;
   return {
     account, label: labels.get(account)!, /** Lines from before this day are booked on it: their month is validated. */ openFrom: s.lockedUntil ? firstOpenDay(s) : null, imported: last.n, from: last.first, until: last.d, book,
     /** What the bank should show that day if everything is right. */
-    expected: book - unseen.reduce((n, e) => n + e.amount, 0) + lines.reduce((n, l) => n + l.amount, 0),
+    expected: book - unseen.reduce((n, e) => n + e.amount, 0) + lines.reduce((n, l) => n + l.amount - l.linked, 0) + later,
     todo, unseen: unseen.map(({ id, date, label, piece, amount }) => ({ id, date, label, piece, amount })),
     done: raw().all<BankLine & { entries: string | null; entryIds: string | null }>(
       `select b.id, b.account, b.date, b.label, b.amount, b.ignored, (select group_concat(e.label, ' · ') from ledger_entries e where e.bank_line_id = b.id) as entries

@@ -1,6 +1,9 @@
+import fs from "node:fs";
+import path from "node:path";
 import { Hono } from "hono";
 import { z } from "zod";
 import { DEFAULT_RADAR_SETTINGS, formatAmount, RADAR_COMPARES, RADAR_PERIODS, radarRange, radarWeeks, shiftDate, sortSignals, type RadarCompare, type RadarFigure, type RadarFlow, type RadarPart, type RadarPeriod, type RadarSettings, type RadarView } from "@app/shared";
+import { config } from "../config";
 import { latestBackupAge } from "../lib/backup";
 import { readBackupStatus } from "../lib/backup-job";
 import { body, localToday, zInt } from "../lib/http";
@@ -22,10 +25,25 @@ const settingsInput = z.object({
   monthlyGoal: zInt(),
 });
 
+const LOW_SPACE = 1024 ** 3;
+/** Bytes left on the disk of the database, or null when the system does not say. */
+function freeSpace(): number | null {
+  try {
+    const disk = fs.statfsSync(path.dirname(config.databasePath));
+    return disk.bavail * disk.bsize;
+  } catch {
+    return null;
+  }
+}
+
 /** What only the application knows about itself. */
 function systemReport(user: AuthUser): RadarPart {
   const signals: RadarPart["signals"] = [];
   if (can(user, "core.backup.download")) {
+    const free = freeSpace();
+    if (free != null && free < LOW_SPACE) {
+      signals.push({ id: "core.disk", area: "system", level: "act", title: "Le disque du serveur est presque plein", detail: `Il reste ${Math.floor(free / 1024 ** 2)} Mo. Une fois plein, plus rien ne s'enregistre et les sauvegardes s'arrêtent. Demandez à la personne qui gère le serveur de libérer de la place.` });
+    }
     const daysOf = (age: number) => Math.floor(age / 86_400_000);
     const age = latestBackupAge();
     const days = age == null ? null : daysOf(age);

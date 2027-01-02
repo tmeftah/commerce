@@ -4,18 +4,19 @@ import { z } from "zod";
 import { DOCUMENT_TYPES, NO_WITHHOLDING, normalizeSearch, PURCHASE_TYPES, tejOperation } from "@app/shared";
 import { can, requirePerm } from "../../core/auth";
 import { audit } from "../../core/services";
-import { db } from "../../db/client";
+import { db, type Tx } from "../../db/client";
 import { raw } from "../../db/raw";
 import { nextCode } from "../../lib/codes";
 import { crud } from "../../lib/crud";
 import { conflict, fromSqliteError, notFound } from "../../lib/errors";
-import { body, idParam, localToday, pageQuery, paged, zDate, zInt, zOptId, zOptStr, zStr } from "../../lib/http";
+import { body, idParam, localToday, pageQuery, paged, queryInt, zDate, zInt, zOptId, zOptStr, zStr } from "../../lib/http";
+import { escapeLike } from "../../lib/search";
 import { byText, sorting } from "../../lib/sort";
 import type { ApiModule, AppEnv } from "../types";
 import {
   attributeValues, attributes, barcodes, brands, categories, priceLists, products, suppliers, taxRates, units, variants,
 } from "./schema";
-import { bestCost, currentPromotions, defaultPriceListId, loadProduct, publicPrice, resolvePrice, saveProduct, searchWords, unitCosts, variantUsage } from "./service";
+import { bestCost, currentPromotions, defaultPriceListId, loadProduct, priceChanges, publicPrice, rebuildProductSearch, resolvePrice, saveProduct, searchWords, unitCosts, variantUsage } from "./service";
 import { importInput, productInput, resolvePricesInput, unitCostsInput } from "./validation";
 import { productsFacts } from "./ask";
 import { getImportJob, jobView, startImportJob } from "./import";
@@ -141,10 +142,14 @@ const itemsRoutes = new Hono<AppEnv>()
     const input = await body(c, productInput);
     if (!can(user, PP.costs)) input.suppliers = undefined;
     if (!can(user, PP.prices)) input.prices = undefined;
+    // archiving has its own right: without it, the article stays as it is
+    if (!can(user, PP.archive)) input.isActive = db.select({ on: products.isActive }).from(products).where(eq(products.id, id)).get()?.on ?? true;
     try {
       db.transaction((tx) => {
+        const before = priceChanges(id, tx);
         saveProduct(tx, input, id);
-        audit(user, "update", "products.product", id, `${input.sku} · ${input.name}`, undefined, tx);
+        const changed = before();
+        audit(user, "update", "products.product", id, [`${input.sku} · ${input.name}`, ...changed.slice(0, 3), ...(changed.length > 3 ? [`et ${changed.length - 3} autres prix`] : [])].join(" · "), changed.length ? { prices: changed } : undefined, tx);
       });
     } catch (e) {
       throw fromSqliteError(e) ?? e;
@@ -154,9 +159,9 @@ const itemsRoutes = new Hono<AppEnv>()
   .post("/:id/archive", requirePerm(PP.archive), async (c) => {
     const id = idParam(c);
     const { active } = await body(c, z.object({ active: z.boolean() }));
-    const r = db.update(products).set({ isActive: active }).where(eq(products.id, id)).run();
-    if (!r.changes) throw notFound();
-    audit(c.get("user"), active ? "restore" : "archive", "products.product", id);
+    const r = db.update(products).set({ isActive: active }).where(eq(products.id, id)).returning({ sku: products.sku, name: products.name }).get();
+    if (!r) throw notFound();
+    audit(c.get("user"), active ? "restore" : "archive", "products.product", id, `${r.sku} · ${r.name}`);
     return c.json({ ok: true });
   })
   .delete("/:id", requirePerm(PP.archive), (c) => {
@@ -164,16 +169,14 @@ const itemsRoutes = new Hono<AppEnv>()
     // documents would lose the link to their article: once used, it can only be archived
     const ids = db.select({ id: variants.id }).from(variants).where(eq(variants.productId, id)).all().map((v) => v.id);
     if (variantUsage(ids)) throw conflict("Ce produit est utilisé dans des documents : archivez-le plutôt.");
+    let gone: { sku: string; name: string } | undefined;
     try {
-      const r = db.delete(products).where(eq(products.id, id)).run();
-      if (!r.changes) throw notFound();
+      gone = db.delete(products).where(eq(products.id, id)).returning({ sku: products.sku, name: products.name }).get();
     } catch (e) {
-      if ((e as { code?: string }).code === "SQLITE_CONSTRAINT_FOREIGNKEY") {
-        throw conflict("Ce produit est utilisé dans des documents : archivez-le plutôt.");
-      }
-      throw e;
+      throw fromSqliteError(e) ? conflict("Ce produit est utilisé dans des documents : archivez-le plutôt.") : e;
     }
-    audit(c.get("user"), "delete", "products.product", id);
+    if (!gone) throw notFound();
+    audit(c.get("user"), "delete", "products.product", id, `${gone.sku} · ${gone.name}`);
     return c.json({ ok: true });
   });
 
@@ -181,9 +184,9 @@ const itemsRoutes = new Hono<AppEnv>()
 
 const lookupRoutes = new Hono<AppEnv>().get("/", requirePerm(PP.view, "sales.documents.create"), (c) => {
   const q = (c.req.query("q") ?? "").trim();
-  const limit = Math.min(50, Number(c.req.query("limit")) || 15);
+  const limit = Math.min(50, queryInt(c, "limit", 15));
   const priceListId = Number(c.req.query("priceListId")) || defaultPriceListId();
-  const qty = Number(c.req.query("qty")) || 1000;
+  const qty = queryInt(c, "qty", 1000);
   const date = zDate.safeParse(c.req.query("date")).data; // the document's date; default today
   const base = db
     .select({
@@ -210,20 +213,20 @@ const lookupRoutes = new Hono<AppEnv>().get("/", requirePerm(PP.view, "sales.doc
     : [];
   const exact = rows.length > 0;
   if (!exact) {
-    const text = normalizeSearch(q).replace(/[%_]/g, "").trim();
+    const text = escapeLike(normalizeSearch(q));
     const words = text.split(" ").filter(Boolean);
     // "vis": the screws (name or reference starting with it) before the "haute visibilité" vests
     const spaced = sql`' ' || replace(${variants.search}, '-', ' ')`;
     const rank = sql`case
-      when ${variants.sku} like ${text + "%"} or ${products.name} like ${text + "%"} or ${products.name} like ${q.replace(/[%_]/g, "") + "%"} then 0
-      when ${words.length ? and(...words.map((w) => sql`${spaced} like ${"% " + w.replace(/-/g, " ") + "%"}`)) : sql`1`} then 1
+      when ${variants.sku} like ${text + "%"} escape '\\' or ${products.name} like ${text + "%"} escape '\\' or ${products.name} like ${escapeLike(q) + "%"} escape '\\' then 0
+      when ${words.length ? and(...words.map((w) => sql`${spaced} like ${"% " + w.replace(/-/g, " ") + "%"} escape '\\'`)) : sql`1`} then 1
       else 2 end`;
     rows = base
       .where(
         and(
           eq(products.isActive, true),
           eq(variants.isActive, true),
-          ...words.map((w) => sql`${variants.search} like ${"%" + w + "%"}`),
+          searchWords(variants.search, q),
         ),
       )
       .orderBy(rank, asc(products.name), asc(variants.position))
@@ -357,6 +360,11 @@ function loadAttribute(id: number) {
   return { ...a, values };
 }
 
+/** The search text of the products holds the name of their brand and category. */
+function renameInSearch(tx: Tx, column: "brand_id" | "category_id", id: number) {
+  for (const p of tx.all<{ id: number }>(sql`select id from products where ${sql.identifier(column)} = ${id}`)) rebuildProductSearch(p.id, undefined, false);
+}
+
 /** Whoever opens a sales or purchase document, or a client's card. */
 const DOCUMENT_PERMS = [
   "sales.customers.view",
@@ -396,7 +404,7 @@ const catalogRoutes = new Hono<AppEnv>()
   .route("/brands", crud({
     beforeDelete: refuseIfOnProducts("brand_id", "Cette marque est utilisée"),
     table: brands, entity: "products.brand", input: brandInput, viewPerm: PP.view, managePerm: PP.catalog,
-    orderBy: [brands.name], searchColumns: [brands.name], label: (r) => r.name,
+    orderBy: [brands.name], searchColumns: [brands.name], label: (r) => r.name, afterWrite: (tx, id) => renameInSearch(tx, "brand_id", id),
   }))
   .route("/categories", crud({
     beforeDelete: refuseIfOnProducts("category_id", "Cette catégorie est utilisée"),
@@ -409,6 +417,7 @@ const catalogRoutes = new Hono<AppEnv>()
         if (cur === id) throw conflict("Une catégorie ne peut pas être son propre parent.", { parentId: "Boucle détectée." });
         cur = tx.select({ p: categories.parentId }).from(categories).where(eq(categories.id, cur)).get()?.p ?? null;
       }
+      renameInSearch(tx, "category_id", id);
     },
   }))
   .route("/attributes", crud({
@@ -416,6 +425,7 @@ const catalogRoutes = new Hono<AppEnv>()
     orderBy: [attributes.position, attributes.name], label: (r) => r.name,
     toRow: ({ values, ...row }) => row,
     load: loadAttribute,
+    withAll: true,
     afterWrite: (tx, id, input) => {
       const existing = tx.select().from(attributeValues).where(eq(attributeValues.attributeId, id)).all();
       const keep = new Set<number>();
@@ -441,7 +451,17 @@ const catalogRoutes = new Hono<AppEnv>()
   .route("/price-lists", crud({
     beforeDelete: refusePriceListInUse,
     table: priceLists, entity: "products.price_list", input: priceListInput, viewPerm: PP.costs, managePerm: PP.catalog,
-    orderBy: [priceLists.position, priceLists.name], label: (r) => r.name, afterWrite: singleDefault(priceLists),
+    orderBy: [priceLists.position, priceLists.name], label: (r) => r.name,
+    afterWrite: (tx, id, input) => {
+      singleDefault(priceLists)(tx, id, input);
+      // lists calculated from one another in a circle would give no price at all
+      let cur = input.basis === "list" ? input.baseListId : null;
+      for (let i = 0; cur && i < 50; i++) {
+        if (cur === id) throw conflict("Cette liste se calculerait depuis elle-même : choisissez une autre liste de base.", { baseListId: "Boucle détectée." });
+        const next = tx.select({ basis: priceLists.basis, base: priceLists.baseListId }).from(priceLists).where(eq(priceLists.id, cur)).get();
+        cur = next?.basis === "list" ? next.base : null;
+      }
+    },
   }));
 
 /* ───────────────────────────── module ───────────────────────────── */
@@ -517,7 +537,7 @@ export const productsModule: ApiModule = {
         const id = idParam(c);
         const listId = Number(c.req.query("priceListId")) || defaultPriceListId();
         if (!listId) return c.json(null);
-        return c.json(publicPrice(resolvePrice(id, listId, Number(c.req.query("qty")) || 1000), can(c.get("user"), PP.costs)));
+        return c.json(publicPrice(resolvePrice(id, listId, queryInt(c, "qty", 1000)), can(c.get("user"), PP.costs)));
       }),
   hooks: {
     "ask.facts": ({ user, question }) => (can(user, PP.view) ? productsFacts(can(user, PP.costs), question) : []),

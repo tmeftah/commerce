@@ -144,7 +144,7 @@ describe("price lists", () => {
 
   it("applies a promotion whether it was entered before or after the usual price", async () => {
     const hammer = await variantId("MART-500");
-    const product = (await admin.get(`/products/items/${hammer.productId}`)).data;
+    const product = { ...(await admin.get(`/products/items/${hammer.productId}`)).data, updatedAt: undefined }; // written several times
     const list = (await admin.post("/products/price-lists", { name: "Vitrine", code: "VITR", basis: "manual" })).data.id;
     const at = async (date: string, qty = 1000) => (await admin.post("/products/prices/resolve", { priceListId: list, date, items: [{ variantId: hammer.variantId, qty }] })).data[0].ht;
     const usual = { priceListId: list, variantSku: null, price: 100_000, minQty: 0, validFrom: null, validTo: null };
@@ -161,7 +161,7 @@ describe("price lists", () => {
 
   it("marks the lines sold at a promotional price, from the quote to the invoice", async () => {
     const hammer = await variantId("MART-500");
-    const product = (await admin.get(`/products/items/${hammer.productId}`)).data;
+    const product = { ...(await admin.get(`/products/items/${hammer.productId}`)).data, updatedAt: undefined }; // written several times
     const list = (await admin.post("/products/price-lists", { name: "Vitrine promo", code: "VPROMO", basis: "manual" })).data.id;
     const row = { priceListId: list, variantSku: null, minQty: 0, validFrom: null, validTo: null };
     const saved = await admin.put(`/products/items/${hammer.productId}`, {
@@ -204,7 +204,7 @@ describe("price lists", () => {
 
   it("does not call a new tariff, a higher price or a quantity price a promotion", async () => {
     const hammer = await variantId("MART-500");
-    const product = (await admin.get(`/products/items/${hammer.productId}`)).data;
+    const product = { ...(await admin.get(`/products/items/${hammer.productId}`)).data, updatedAt: undefined }; // written several times
     const list = (await admin.post("/products/price-lists", { name: "Tarif", code: "TARIF", basis: "manual" })).data.id;
     const derived = (await admin.post("/products/price-lists", { name: "Tarif -10 %", code: "TARIF10", basis: "list", baseListId: list, adjustmentBp: -1_000, floorAtCost: false })).data.id;
     const at = async (date: string, qty = 1000, priceListId = list) => {
@@ -250,7 +250,7 @@ describe("price lists", () => {
   it("leaves prices typed by hand alone, even below the floor", async () => {
     const list = await admin.post("/products/price-lists", { name: "Négocié", code: "NEGO", basis: "list", baseListId: await detail(), adjustmentBp: 0 });
     const hammer = await variantId("MART-500");
-    const product = (await admin.get(`/products/items/${hammer.productId}`)).data;
+    const product = { ...(await admin.get(`/products/items/${hammer.productId}`)).data, updatedAt: undefined }; // written several times
     const res = await admin.put(`/products/items/${hammer.productId}`, {
       ...product,
       prices: [...product.prices, { priceListId: list.data.id, variantSku: null, price: 1_000, minQty: 0, validFrom: null, validTo: null }],
