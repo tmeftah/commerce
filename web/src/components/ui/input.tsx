@@ -103,7 +103,7 @@ function makeNumeric(parse: (s: string) => number | null, format: (n: number | n
     /** Value when the cursor came in, and when each character was typed since: to undo and recognise a scan. */
     const start = useRef(value);
     const keys = useRef<Key[]>([]);
-    const unreadable = (s: string) => !!onScan && s.trim() !== "" && parse(s) == null;
+    const unreadable = (s: string) => s.trim() !== "" && parse(s) == null;
     useEffect(() => {
       // while typing, keep the raw text unless the value was changed from outside (e.g. a preset)
       if (!focused || (parse(text) ?? 0) !== (value ?? 0)) setText(format(value));
@@ -115,7 +115,7 @@ function makeNumeric(parse: (s: string) => number | null, format: (n: number | n
           ref={ref}
           inputMode="decimal"
           autoComplete="off"
-          aria-invalid={invalid || undefined}
+          aria-invalid={invalid || unreadable(text) || undefined}
           className={cn(inputClass, "tnum text-right", suffix && (suffix.length > 2 ? "pr-12" : "pr-8"), className)}
           value={text}
           onFocus={(e) => {
@@ -126,7 +126,7 @@ function makeNumeric(parse: (s: string) => number | null, format: (n: number | n
           }}
           onChange={(e) => {
             setText(e.target.value);
-            // not a number: the quantity must not become 0 without a word
+            // not a number: the quantity or price must not become 0 without a word
             if (!unreadable(e.target.value)) onValue(parse(e.target.value));
           }}
           onKeyDown={(e) => {

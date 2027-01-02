@@ -41,11 +41,15 @@ export function formatRate(bp: number | null | undefined): string {
   return `${pctFmt.format(bp / 100)} %`;
 }
 
+/** "1.234,500" or "1,234.500", copied from a bank or a spreadsheet: the last separator is the decimal one. */
+const ungroup = (s: string) =>
+  /^-?\d{1,3}(\.\d{3})+,\d*$/.test(s) ? s.replace(/\./g, "") : /^-?\d{1,3}(,\d{3})+\.\d*$/.test(s) ? s.replace(/,/g, "") : s;
+
 /** Parses user input like "1 234,5", "1234.500", "12" into an integer scaled value. */
 function parseScaled(input: string | number | null | undefined, scale: number): number | null {
   if (input == null) return null;
   if (typeof input === "number") return Number.isFinite(input) ? roundHalfUp(input * scale) : null;
-  const s = input.trim().replace(/[\s\u00a0\u202f]/g, "").replace(/(DT|TND|%)$/i, "").replace(",", ".");
+  const s = ungroup(input.trim().replace(/[\s\u00a0\u202f]/g, "").replace(/(DT|TND|%)$/i, "")).replace(",", ".");
   if (s === "" || !/^-?\d*\.?\d*$/.test(s) || s === "." || s === "-") return null;
   return roundHalfUp(Number(s) * scale);
 }

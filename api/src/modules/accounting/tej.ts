@@ -39,7 +39,7 @@ interface Source {
 
 const VAT_RATES = [0, 700, 1300, 1900];
 
-function certificate(w: WithholdingRow): { certificate: TejCertificate | null; code: string | null; issues: TejIssue[] } {
+function certificate(w: WithholdingRow): { certificate: TejCertificate | null; code: string | null; beneficiary: string | null; issues: TejIssue[] } {
   const s = raw().get<Source>(
     `select s.name, s.matricule_fiscal as matricule, s.tax_category as category, s.cin, s.birth_date as birthDate, s.address, s.city, s.email, s.phone,
        p.withholding_code as code, p.amount + p.withholding as settled
@@ -76,15 +76,22 @@ function certificate(w: WithholdingRow): { certificate: TejCertificate | null; c
   if (s.settled > invoices.reduce((n, i) => n + i.amount, 0)) add("warn", "payment", "Acompte sans facture : déclaré sans TVA. Lettrez-le avec sa facture, puis envoyez une correction");
   if (code === "RS7_000002" && category === "PP") add("warn", "supplier", "1 % est prévu pour une société imposée à 20 % ; pour une personne physique, le taux est de 1,5 %");
 
-  if (issues.some((i) => i.level === "block")) return { certificate: null, code, issues };
+  const beneficiary = mf?.id ?? s.cin;
+  if (issues.some((i) => i.level === "block")) return { certificate: null, code, beneficiary, issues };
   return {
-    code, issues,
+    code, beneficiary, issues,
     certificate: {
       ref: w.number, date: w.date, code: code!, rateBp: w.rateBp, operations,
       beneficiary: { idType: mf ? "matricule" : "cin", id: mf?.id ?? s.cin!, birthDate: mf ? null : s.birthDate, category: category!, name, address, email: s.email!, phone: tejText(s.phone) },
     },
   };
 }
+
+/** Accepted by TEJ, and nothing it declared has changed: an e-mail or an address taken off the supplier's card since asks for nothing. */
+const stillRight = (c: TejCertificate, w: WithholdingRow, code: string | null, beneficiary: string | null) => {
+  const sum = (of: (o: TejCertificate["operations"][number]) => number) => c.operations.reduce((n, o) => n + of(o), 0);
+  return c.date === w.date && c.code === code && c.rateBp === w.rateBp && c.beneficiary.id === beneficiary && sum((o) => o.ttc) === w.base && sum((o) => o.rs) === w.amount;
+};
 
 export const tejFilesOf = (period: string, tx: Tx = db) => tx.select().from(tejFiles).where(eq(tejFiles.period, period)).orderBy(asc(tejFiles.id)).all();
 export function tejFile(id: number, tx: Tx = db) {
@@ -105,9 +112,11 @@ export function tejMonth(period: string, tx: Tx = db) {
   const inFile = new Set([...(waiting?.changes.add ?? []), ...(waiting?.changes.modify ?? [])].map((c) => c.ref));
 
   const changes: TejChanges = { add: [], modify: [], cancel: [] };
+  const current = new Map<string, TejCertificate>();
   const standing = withholdings("supplier", `${period}-01`, periodEnd(period));
   const rows = standing.map((w): TejRow => {
-    const { certificate: cert, code, issues } = certificate(w);
+    const { certificate: cert, code, beneficiary, issues } = certificate(w);
+    if (cert) current.set(w.number, cert);
     const old = known.get(w.number);
     let state: TejRow["state"] = "incomplete";
     if (cert && !old) {
@@ -116,16 +125,20 @@ export function tejMonth(period: string, tx: Tx = db) {
     } else if (cert && old) {
       state = sameCertificate(cert, old) ? "declared" : "changed";
       if (state === "changed") changes.modify.push(cert);
-    }
+    } else if (old && stillRight(old, w, code, beneficiary)) state = "declared";
     if (inFile.has(w.number)) state = "prepared";
     return {
       paymentId: w.id, number: w.number, date: w.date, partyId: w.partyId, partyName: w.partyName, matriculeFiscal: w.matriculeFiscal, documents: w.documents,
-      code, rateBp: w.rateBp, base: w.base, amount: w.amount, issues, state,
+      code, rateBp: w.rateBp, base: w.base, amount: w.amount, issues: state === "declared" ? issues.filter((i) => i.level === "warn") : issues, state,
     };
   });
   const present = new Set(standing.map((w) => w.number));
   const cancelled = [...known.values()].filter((c) => !present.has(c.ref));
   changes.cancel = cancelled.map((c) => c.ref);
+
+  // the file waiting to be sent was made before a payment changed
+  const same = (c: TejCertificate) => !!current.get(c.ref) && sameCertificate(current.get(c.ref)!, c);
+  const outdated = !!waiting && !([...waiting.changes.add, ...waiting.changes.modify].every(same) && waiting.changes.cancel.every((ref) => !present.has(ref)));
 
   const mf = tejMatricule(getSetting("company", DEFAULT_COMPANY, tx).matriculeFiscal);
   const declarant: TejDeclarant | null = mf && { id: mf.id, category: taxSettings(tx).filer === "individual" ? "PP" : "PM" };
@@ -148,6 +161,8 @@ export function tejMonth(period: string, tx: Tx = db) {
     /** `version` proves that the user saw these very changes. */
     next: some ? { act, changes, version: createHash("sha1").update(JSON.stringify([act, changes])).digest("hex") } : null,
     pending: !!waiting,
+    /** What it holds is no longer what the payments say. */
+    outdated,
     files: files.map((f) => ({
       id: f.id, act: f.act, name: f.name, status: f.status, acceptedOn: f.acceptedOn, reference: f.reference, createdAt: f.createdAt,
       createdByName: f.createdBy ? names.get(f.createdBy) ?? null : null,

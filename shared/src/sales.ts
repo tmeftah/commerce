@@ -133,7 +133,9 @@ function exactLines(fodecBp: number) {
     const key = `${line.taxBp}:${line.fodec}`;
     const before = running.get(key) ?? { ttc: 0, net: 0, fodec: 0 };
     const ttc = before.ttc + total;
-    const after = { ttc, net: toHt(ttc), fodec: roundHalfUp(toHt(ttc) * fodecRate) };
+    const fodecSum = roundHalfUp(toHt(ttc) * fodecRate);
+    // at 0 % the TVA can't take the rounding: the HT does
+    const after = { ttc, net: line.taxBp ? toHt(ttc) : ttc - fodecSum, fodec: fodecSum };
     running.set(key, after);
     const net = after.net - before.net;
     const fodec = after.fodec - before.fodec;

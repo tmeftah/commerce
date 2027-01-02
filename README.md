@@ -110,6 +110,7 @@ the host in `./data` (the SQLite DB) and `./backups`. Migrations run automatical
 | `DOMAIN` | | Domain served through Traefik; empty = no Traefik |
 | `TRAEFIK_NETWORK` / `TRAEFIK_ENTRYPOINT` / `TRAEFIK_CERTRESOLVER` | traefik / websecure / letsencrypt | Names used by your Traefik |
 | `COOKIE_SECURE` | false | `true` behind HTTPS; always `true` when `DOMAIN` is set |
+| `TRUST_PROXY` | false | `true` behind another proxy that adds the visitor's address to `X-Forwarded-For`; always `true` when `DOMAIN` is set |
 | `SESSION_DAYS` | 14 | Session lifetime |
 | `BACKUP_INTERVAL_HOURS` / `BACKUP_KEEP` | 24 / 30 | Automatic backups |
 | `BACKUP_COPY_PATH` | | Second folder that receives a copy of each automatic backup |
@@ -144,6 +145,9 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
 - **Auth.** Session cookie (`sid`, httpOnly, SameSite=Lax). The DB stores only a sha256
   of the token. Mutations must send `Content-Type: application/json` (CSRF guard).
   Passwords are hashed with scrypt.
+- **Headers.** A Content-Security-Policy lets the pages load only this application (`contentPolicy` in `app.ts`; the inline script of
+  `index.html` is known by its hash). Answers of the API are not kept by the browser (`no-store`), and changes sent by another site
+  (`Sec-Fetch-Site`) are refused.
 - **Permissions.** Permissions are strings `module.resource.action` and are granted to
   roles. `module.*` wildcards are allowed, and superadmins bypass every check. The API
   enforces all checks. The UI only hides what the user can't use.
@@ -161,7 +165,7 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
 - **Block, warn or ignore.** Sales at a loss, free lines and negative stock each have a mode in the
   settings: block (default), warn, or nothing. When blocked, a user with the matching override
   permission gets a warning and can confirm.
-- **Check before validation.** `GET /api/sales|purchases/documents/:id/check` runs the validation and
+- **Check before validation.** `GET /api/sales|purchases/documents/:id/check` (and `/api/stock/operations/:id/check`) runs the validation and
   rolls it back. The confirmation dialog lists what it found.
 - **Dates.** Posting dates can't be in the future. *Paramètres → Clôture et sauvegarde*
   closes everything up to a date: no document, payment or stock movement of that period can be
@@ -265,7 +269,9 @@ The engine has no DOM and is tested in `shared/src/print/print.test.ts`.
   rights they hold. Administrator accounts are changed by administrators only, and the password of
   an account with more rights can't be reset by someone with fewer.
 - **Wrong passwords.** After 8 attempts from one address (30 from anywhere) on the same account,
-  login waits 10 minutes. The proxy must add the visitor's address to `X-Forwarded-For` (Traefik does).
+  login waits 10 minutes. Behind a proxy the address is the last one of `X-Forwarded-For` (`TRUST_PROXY`, on with Traefik); without one,
+  that header is ignored. The limit of 30 does not hold back an address the account is already connected from, so that a stranger can't
+  keep its owner out. Wrong passwords are in the activity log: the first one, and when login starts to wait.
 - **New password.** Changing it disconnects the account's other devices.
 - **Purchase costs.** Without *Voir les prix d'achat*, the app does not send costs, suppliers, or how
   a price list is calculated (those who manage price lists still see that). Purchase documents show their prices to whoever may view them.
@@ -475,14 +481,16 @@ Rules:
   - cancelling a document reverses its movements; when an invoice validated before the BL is
     cancelled, the BL that stands takes its goods over in the ledger
 - **Reserved** = validated orders not yet delivered or invoiced: ordered minus the larger of the two,
-  over the whole chain. A draft BL keeps the reservation; a closed order has none. **Available** = on hand − reserved.
+  over the whole chain. A draft BL keeps the reservation; a closed order has none. When direct invoices don't move the stock (setting), an invoice frees nothing:
+  the goods are still promised until the BL. **Available** = on hand − reserved.
 - **Operations**, all drafts until validated (then numbered `AJ26-…`, `TR26-…`, `INV26-…` and immutable):
   - adjustment: signed changes with a reason (casse, perte, stock initial…)
   - transfer between two warehouses
   - inventory count: posts the difference with the stock **at the time each article was counted**, so
     it can be validated later: sales and receipts made since then stand (count 20, sell 5, validate →
     15). The line shows « −5 depuis le comptage »; « Déjà compris » says that the count already
-    includes them (BL typed in after the goods left). A *full* count also sets every uncounted
+    includes them (BL typed in after the goods left). When two sheets count the same article, the last one
+    validated has the last word, its difference is not added to the first. A *full* count also sets every uncounted
     article of the warehouse to zero, except what came in since the count started.
 - Negative stock is blocked by default: validations that would go below zero are refused, except for
   `stock.negative.override`. *Paramètres → Contrôles* can change this to a warning or allow it.
@@ -504,6 +512,7 @@ Rules:
   - The supplier's invoice has the last word: goods received at 20 and invoiced at 25 are valued at 25.
     Validation warns about the difference, and cancelling the invoice brings the receipt price back.
   - A receipt at price 0 leaves the CMP unchanged, and validation warns about it.
+  - There is one computation, a replay of the ledger (`recomputeAverageCost`), so that what is cancelled leaves no trace in the cost.
 - Only products of type "Article stocké" are tracked; services and consumables are not.
 
 ### ABC analysis
@@ -570,7 +579,8 @@ The screens use plain names (`ABC_GROUPS`), the letter is only a mark. Articles 
 - **Duplicate cheques.** Recording a cheque that already exists asks for confirmation.
 - **Cheques and traites** go through the portfolio (*Effets*):
   - en portefeuille → remis en banque (bordereau de remise `RB`, printed) → encaissé
-  - an impayé no longer settles anything, so its invoices are due again; it can be presented again
+  - an impayé no longer settles anything, so its invoices are due again; it can be presented again: it then settles
+    what they still have left to pay, and the rest is an advance
   - effects we issue to suppliers are tracked until debited
 - **Retenue à la source.** On supplier payments from the threshold (1 000 DT TTC by default) the
   form proposes the first configured rate. The settled amount is net paid + retenue, and the
@@ -589,7 +599,8 @@ The screens use plain names (`ABC_GROUPS`), the letter is only a mark. Articles 
   - *Exporter* writes what is shown, every page included, to a CSV file for Excel
 - **Balances and statements:**
   - balance = invoices − credit notes − payments + refunds; effects not yet cashed are shown apart
-  - overdue amounts by age (1–30, 31–60, 61–90, > 90 days)
+  - overdue amounts by age (1–30, 31–60, 61–90, > 90 days); the overdue total never exceeds the balance, so an
+    advance or a credit note not lettered yet does not make a party late
   - *relevé de compte* with opening balance, running balance and print
 - **Credit limit.** The customer's limit (customer form) is compared with their exposure (balance +
   effects not cashed + goods delivered but not invoiced + the document). *Paramètres → Contrôles* chooses: nothing, a warning in the
@@ -613,7 +624,8 @@ What has to be declared, when, and the official sources are in `docs/fiscalite/O
   - the calculation is `computeDeclaration` in `shared/src/accounting.ts`: the API files with it, the screen
     runs it while typing
   - credit notes have their own TVA lines, in the month of the credit note
-  - a TVA credit goes to the next month and never reduces the other taxes; at least 30 DT is due
+  - a TVA credit goes to the next month and never reduces the other taxes; at least 30 DT is due. It also goes through
+    months that are not filed yet, as it stands today, and the declaration says it can still change
 - **Checks before filing:** drafts of the month, goods delivered but not invoiced, missing matricule fiscal,
   supplier payments without withholding, large cash payments, FODEC charged to customers, invoices without TVA to a
   customer who is not exempt.
@@ -624,12 +636,14 @@ What has to be declared, when, and the official sources are in `docs/fiscalite/O
 - **Marquer déposée** freezes the figures and closes the month (*Clôture de période*): this is what stops
   corrections of its invoices. If documents change all the same, the declaration shows filed and current amounts.
 - **Rouvrir** needs `accounting.declaration.reopen`, which `accounting.*` does not include. The latest month is
-  reopened first, and the closing date goes back to what it was.
+  reopened first, and the closing date goes back to what it was, never before a month still filed. What had been filed
+  stays on the row: the screen, the radar and the penalty count only the difference.
 - **Journals** (`g j`): sales, purchases, withholdings made and undergone, per month, with a CSV export. The
   declaration adds up these same rows.
 - **TEJ certificates** (`g q`): one XML file per month of payment, one certificate per supplier payment
   (`shared/src/tej.ts`). Accepted files are kept: the next file of the month only holds additions, corrections and
-  cancellations. Certificates with missing supplier data stay out of the file. The user uploads it on TEJ.
+  cancellations. Certificates with missing supplier data stay out of the file, and an accepted one stays accepted when
+  only contact data goes missing. A file not sent yet that no longer matches the payments says so. The user uploads it on TEJ.
 - **Dossier fiscal** (`g z`): one Excel file for a month, a quarter or a year (`api/src/modules/accounting/dossier.ts`):
   the declarations side by side, points to check, sales, purchases, withholdings, payments. It is meant for the
   accountant who prepares or checks the taxes; the books have their own exports (see below). `api/src/lib/xlsx.ts` writes it.

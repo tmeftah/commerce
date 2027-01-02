@@ -257,7 +257,7 @@ describe("the lists of the catalogue and the activity log", () => {
     const fs = await import("node:fs");
     const files = fs.readdirSync(new URL(".", import.meta.url), { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".ts") && !f.includes("test"));
     const code = files.map((f) => fs.readFileSync(new URL(f, import.meta.url), "utf8")).join("\n");
-    const actions = [...code.matchAll(/\baudit\((?:[^"(]|\([^)]*\))*?"([a-z]+)"/g)].map((m) => m[1]);
+    const actions = [...code.matchAll(/\baudit\((?:[^"(]|\([^)]*\))*?"([a-z_]+)"/g)].map((m) => m[1]);
     const entities = [...code.matchAll(/(?:\bentity: |\bE(?:NTITY|NTRY) = |"[a-z]+", )"([a-z]+\.[a-z_]+)"(?=[,;])/g)].map((m) => m[1]);
     expect(entities.length).toBeGreaterThan(60);
     expect(actions.length).toBeGreaterThan(60);

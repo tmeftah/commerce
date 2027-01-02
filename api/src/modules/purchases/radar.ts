@@ -2,7 +2,8 @@ import { sql } from "drizzle-orm";
 import { backMonths, lastMonths, movers, shiftDate, type RadarFigure, type RadarPart, type RadarRange, type RadarSettings } from "@app/shared";
 import { db } from "../../db/client";
 import { raw } from "../../db/raw";
-import { keptQuantity, openQuantitySql } from "../../lib/chain";
+import { openQuantitySql, uninvoicedGoods } from "../../lib/chain";
+import { suppliers } from "../products/schema";
 
 const add = <T>(rows: T[], of: (r: T) => number) => rows.reduce((n, r) => n + of(r), 0);
 
@@ -44,15 +45,10 @@ export function purchaseFigures(may: { orders: boolean; invoices: boolean }, tod
 }
 
 /** Receipts dated before that day with something the supplier has not invoiced, and what it is worth. */
-export const uninvoicedReceipts = (before: string) =>
-  raw().all<{ id: number; number: string; name: string; amount: number }>(
-    `select d.id, d.number, f.name, cast(round(sum(l.total * (l.quantity - l.billed) * 1.0 / l.quantity)) as integer) as amount
-     from (select x.*, (select coalesce(sum(i.quantity - ${keptQuantity("purchases", "i.id")}), 0) from purchase_document_lines i join purchase_documents di on di.id = i.document_id
-             where i.source_line_id = x.id and di.type = 'invoice' and di.status = 'validated') as billed from purchase_document_lines x where x.quantity > 0) l
-     join purchase_documents d on d.id = l.document_id join suppliers f on f.id = d.supplier_id
-     where d.type = 'receipt' and d.status = 'validated' and d.date < ? and l.quantity > l.billed
-       and not exists (select 1 from purchase_document_lines s join purchase_documents sd on sd.id = s.document_id where s.id = l.source_line_id and sd.type = 'invoice')
-     group by d.id order by amount desc`, before);
+export function uninvoicedReceipts(before: string) {
+  const names = new Map(db.select({ id: suppliers.id, name: suppliers.name }).from(suppliers).all().map((f) => [f.id, f.name]));
+  return uninvoicedGoods(db, "purchases", before).map(({ party, ...d }) => ({ ...d, name: names.get(party) ?? "" }));
+}
 
 /** Goods received that the supplier has not invoiced: a debt that shows nowhere yet. */
 export function purchasesRadar(today: string, s: RadarSettings): RadarPart {

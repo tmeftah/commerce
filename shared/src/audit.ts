@@ -8,7 +8,7 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   allocate: "Lettrage", impute: "Avoir utilisé", unimpute: "Avoir retiré", paid: "Encaissé ou débité",
   "instrument.deposit": "Remise en banque", "instrument.paid": "Encaissé ou débité", "instrument.rejected": "Impayé", "instrument.pending": "Remis en portefeuille",
   file: "Dépôt", accept: "Accepté par TEJ", discard: "Fichier retiré", dispose: "Sortie du bien", start: "Démarrage",
-  login: "Connexion", password: "Mot de passe", deactivate: "Désactivation", backup: "Sauvegarde",
+  login: "Connexion", login_failed: "Mot de passe faux", login_blocked: "Connexion bloquée", password: "Mot de passe", deactivate: "Désactivation", backup: "Sauvegarde",
 };
 
 export const AUDIT_ENTITIES: Record<string, string> = {

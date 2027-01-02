@@ -1,9 +1,9 @@
-import { operationOf, PAYMENT_METHOD_LABELS, periodEnd, periodLabel, shiftPeriod, tejOperation, type PaymentMethod } from "@app/shared";
+import { formatAmount, operationOf, PAYMENT_METHOD_LABELS, periodEnd, periodLabel, shiftPeriod, tejOperation, type PaymentMethod } from "@app/shared";
 import { DEFAULT_COMPANY, getSetting } from "../../core/services";
 import { raw } from "../../db/raw";
 import { frDate } from "../../lib/http";
 import type { CellType, CellValue, Column, Sheet } from "../../lib/xlsx";
-import { journal, loadDeclaration, withholdings, type JournalRow, type TaxCheck } from "./service";
+import { journal, loadDeclaration, monthFigures, taxChecks, withholdings, type JournalRow, type TaxCheck } from "./service";
 
 /**
  * Everything the accountant needs to prepare and check the taxes of some months, in one workbook. The
@@ -136,9 +136,24 @@ function checksSheet(months: Loaded[]): Sheet {
   };
 }
 
+/**
+ * A month with its points to check. Once filed, its figures are frozen but the journals follow the documents: what
+ * changed since is said, or the sheets would disagree without a word.
+ */
+function monthOf(period: string) {
+  const d = loadDeclaration(period);
+  if (d.status !== "filed") return d;
+  const checks = taxChecks(period, monthFigures(period), d.inputs, { credit: d.previousCredit, provisional: d.previousProvisional }).filter((c) => c.level !== "block");
+  const drift: TaxCheck[] = d.drift.length ? [{
+    level: "warn", title: "Montants changés depuis le dépôt", items: [{ label: `Déclaration de ${periodLabel(period)}`, url: `/accounting/declarations/${period}` }],
+    detail: `La synthèse garde ce qui a été déposé, les autres feuilles montrent les documents d'aujourd'hui. ${d.drift.map((x) => `${x.label} : ${formatAmount(x.filed)} déposé, ${formatAmount(x.now)} à ce jour`).join(" ; ")}.`,
+  }] : [];
+  return { ...d, checks: [...drift, ...checks] };
+}
+
 export function buildDossier(from: string, to: string) {
   const [first, last] = [`${from}-01`, periodEnd(to)];
-  const months = periodsBetween(from, to).map((p) => loadDeclaration(p));
+  const months = periodsBetween(from, to).map(monthOf);
   const withheld = withholdings("supplier", first, last);
   const suffered = withholdings("customer", first, last);
   const sheets: Sheet[] = [

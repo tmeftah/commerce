@@ -246,7 +246,7 @@ function checkAllocations(tx: Tx, kind: PartyKind, direction: PaymentDirection, 
   allocations.forEach((a, i) => {
     const d = docs.find((x) => x.id === a.documentId);
     if (!d) throw validationError({ [`allocations.${i}.documentId`]: "Document introuvable, non validé ou d'un autre tiers." });
-    if (a.amount > d.remaining) throw validationError({ [`allocations.${i}.amount`]: `Il ne reste que ${(d.remaining / 1000).toFixed(3)} DT à régler sur ${d.number}.` });
+    if (a.amount > d.remaining) throw validationError({ [`allocations.${i}.amount`]: `Il ne reste que ${formatAmount(d.remaining)} DT à régler sur ${d.number}.` });
   });
   const total = allocations.reduce((s, a) => s + a.amount, 0);
   if (total > value) throw validationError({ allocations: "Le lettrage dépasse le montant du règlement." });
@@ -359,8 +359,8 @@ export function loadPayment(id: number) {
   if (!p) return null;
   const module = MODULE_OF[p.partyKind];
   const t = DOC_TABLE[module];
-  const allocations = db.all<{ id: number; documentId: number; amount: number; type: string; number: string; date: string; dueDate: string | null; total: number; status: string }>(sql`
-    select a.id, a.document_id as documentId, a.amount, d.type, d.number, d.date, d.due_date as dueDate, d.total, d.status
+  const allocations = db.all<{ id: number; documentId: number; amount: number; type: string; number: string; supplierReference: string | null; date: string; dueDate: string | null; total: number; status: string }>(sql`
+    select a.id, a.document_id as documentId, a.amount, d.type, d.number, ${module === "purchases" ? sql.raw("d.supplier_reference") : sql`null`} as supplierReference, d.date, d.due_date as dueDate, d.total, d.status
     from payment_allocations a join ${t.table} d on d.id = a.document_id
     where a.payment_id = ${id} order by d.date, d.id`);
   const party = p.partyKind === "customer"
@@ -380,8 +380,9 @@ export function loadPayment(id: number) {
 
 export type InstrumentAction = "deposit" | "paid" | "rejected" | "pending";
 
-/** Moves cheques / traites through the portfolio. Returns the deposit slip id when one was made. */
+/** Moves cheques / traites through the portfolio. Returns the deposit slip id when one was made, and what an effect presented again can no longer settle. */
 export function instrumentAction(tx: Tx, ids: number[], action: InstrumentAction, opts: { date: string; bank?: string | null; reason?: string | null; notes?: string | null }, userId: number | null) {
+  const freed: { number: string; amount: number }[] = [];
   const rows = tx.select().from(payments).where(inArray(payments.id, ids)).all();
   if (rows.length !== ids.length) throw notFound("Règlement introuvable.");
   for (const p of rows) {
@@ -409,23 +410,31 @@ export function instrumentAction(tx: Tx, ids: number[], action: InstrumentAction
     // back to the portfolio: out of its deposit slip, or a rejected effect presented again
     // one by one, so that each effect sees what the previous one settles again
     for (const p of rows) {
-      if (p.instrumentStatus === "rejected") assertAllocationsStillFit(tx, p.id, p.partyKind);
+      const again = p.instrumentStatus === "rejected";
+      const amount = again ? trimAllocations(tx, p.id, p.partyKind) : 0;
+      if (amount) freed.push({ number: p.number, amount });
       tx.update(payments).set({ instrumentStatus: "pending", depositId: null, paidAt: null, rejectedAt: null, rejectReason: null }).where(eq(payments.id, p.id)).run();
+      // a refund: the advances it gave back may have settled something meanwhile
+      if (again) matchRefund(tx, p.id);
     }
   }
-  return depositId;
+  return { depositId, freed };
 }
 
-/** A rejected effect settles again only if its documents still have that much left to pay. */
-function assertAllocationsStillFit(tx: Tx, paymentId: number, kind: PartyKind) {
-  const allocs = tx.select().from(paymentAllocations).where(eq(paymentAllocations.paymentId, paymentId)).all();
-  if (!allocs.length) return;
-  const docs = openDocuments(tx, kind, { ids: allocs.map((a) => a.documentId), all: true, excludePaymentId: paymentId });
-  const docsCn = openDocuments(tx, kind, { ids: allocs.map((a) => a.documentId), type: "credit_note", all: true, excludePaymentId: paymentId });
+/** A rejected effect settles again only what its documents still have left to pay. Returns what stays free, as an advance. */
+function trimAllocations(tx: Tx, paymentId: number, kind: PartyKind): number {
+  const allocs = tx.select().from(paymentAllocations).where(eq(paymentAllocations.paymentId, paymentId)).orderBy(paymentAllocations.id).all();
+  const ids = allocs.map((a) => a.documentId);
+  const docs = (["invoice", "credit_note"] as const).flatMap((type) => openDocuments(tx, kind, { ids, type, all: true, excludePaymentId: paymentId }));
+  let freed = 0;
   for (const a of allocs) {
-    const d = docs.find((x) => x.id === a.documentId) ?? docsCn.find((x) => x.id === a.documentId);
-    if (!d || d.remaining < a.amount) throw conflict("Les documents de cet effet ont été réglés autrement depuis : modifiez son lettrage avant de le représenter.");
+    const amount = Math.max(0, Math.min(a.amount, docs.find((d) => d.id === a.documentId)?.remaining ?? 0));
+    if (amount === a.amount) continue;
+    freed += a.amount - amount;
+    if (amount) tx.update(paymentAllocations).set({ amount }).where(eq(paymentAllocations.id, a.id)).run();
+    else tx.delete(paymentAllocations).where(eq(paymentAllocations.id, a.id)).run();
   }
+  return freed;
 }
 
 /* ───────────────────────────── balances ───────────────────────────── */
@@ -454,6 +463,7 @@ export interface BalanceRow {
   balance: number;
   /** Cheques and traites not cashed yet (already deducted from the balance). */
   pending: number;
+  /** Past its due date, never more than the balance. */
   overdue: number;
   aging: Record<AgingKey, number>;
   unallocated: number;
@@ -481,10 +491,12 @@ export function partyBalances(tx: Tx, kind: PartyKind, opts: { partyIds?: number
   return rows.map((r) => {
     const aging = Object.fromEntries(AGING_BUCKETS.map((b) => [b.key, 0])) as Record<AgingKey, number>;
     for (const d of open) if (d.partyId === r.id) aging[agingBucket(d.dueDate, today)] += d.remaining;
+    const balance = r.invoiced - r.credited - r.paid + r.refunded;
     return {
       ...r,
-      balance: r.invoiced - r.credited - r.paid + r.refunded,
-      overdue: aging.d30 + aging.d60 + aging.d90 + aging.older,
+      balance,
+      // nobody is late for more than they owe: an advance or a credit note may not be lettered yet
+      overdue: Math.min(aging.d30 + aging.d60 + aging.d90 + aging.older, Math.max(0, balance)),
       aging,
       unallocated: unalloc.find((u) => u.partyId === r.id)?.u ?? 0,
     };

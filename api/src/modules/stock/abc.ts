@@ -13,13 +13,17 @@ const OUT = "m.kind in ('sale', 'sale_cancel', 'return', 'return_cancel')";
 
 /**
  * Class of each article that sold, by value: from the ledger, so that a BL counts before its invoice.
- * At the cost of the day, for all the depots together: an article has one class.
+ * At the cost of the day of each sale, for all the depots together: an article has one class. A cancelled sale counts for
+ * nothing, and what came back is worth the average of the sales, whatever the cost has become since.
  */
 export function abcClasses(today: string): Map<number, { abc: AbcClass; rank: number; value: number }> {
   const rows = raw().all<{ id: number; value: number; sales: number }>(
-    `select m.variant_id as id, cast(round(-sum(m.quantity * 1.0 * coalesce(m.unit_cost, sc.avg_cost, 0)) / 1000) as integer) as value,
-       case when sum(m.quantity) < 0 then 1 else 0 end as sales
-     from stock_movements m left join stock_costs sc on sc.variant_id = m.variant_id where ${OUT} and m.date > ? group by m.variant_id`, shiftDate(today, -ABC_DAYS));
+    `select id, cast(round(sum(sold * cost) / sum(sold) * sum(net) / 1000) as integer) as value, 1 as sales from (
+       select m.variant_id as id, -sum(m.quantity) as net, case when m.kind in ('sale', 'sale_cancel') then -sum(m.quantity) else 0 end as sold,
+         coalesce(max(case when m.kind = 'sale' then m.unit_cost end), sc.avg_cost, 0) * 1.0 as cost
+       from stock_movements m left join stock_costs sc on sc.variant_id = m.variant_id where ${OUT} and m.date > ?
+       group by m.variant_id, m.kind in ('sale', 'sale_cancel'), m.source_line_id
+     ) group by id having sum(net) > 0 and sum(sold) > 0`, shiftDate(today, -ABC_DAYS));
   return new Map(classifyAbc(rows).map((r, rank) => [r.id, { abc: r.abc, rank, value: r.value }]));
 }
 

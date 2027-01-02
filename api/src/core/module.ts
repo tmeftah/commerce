@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { AUDIT_ACTIONS, AUDIT_ENTITIES, codesLike } from "@app/shared";
+import { AUDIT_ACTIONS, AUDIT_ENTITIES, codesLike, EXPLICIT_PERMISSIONS } from "@app/shared";
 import { and, asc, count, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -107,15 +107,21 @@ function userWithRoles(id: number) {
 
 const holdsAll = (me: AuthUser, perms: Iterable<string>) => [...perms].every((p) => can(me, p));
 
+function assertNotStronger(me: AuthUser, id: number) {
+  if (!me.isSuperadmin && !holdsAll(me, loadPermissions(id))) {
+    throw forbidden("Ce compte a des droits que vous n'avez pas : seul un administrateur peut changer son identifiant, son mot de passe ou ses rôles, ou le désactiver.");
+  }
+}
+
 /** Managing users or roles must not be a way to get more rights: nobody gives what they don't have. */
-function assertMayManage(me: AuthUser, target: { id: number; isSuperadmin: boolean } | null, input: { isSuperadmin: boolean; roleIds: number[]; password?: string }) {
+function assertMayManage(me: AuthUser, target: { id: number; isSuperadmin: boolean; username: string; isActive: boolean; roleIds: number[] } | null, input: z.infer<typeof userInput>) {
   if (me.isSuperadmin) return;
   if (target?.isSuperadmin) throw forbidden("Seul un administrateur peut modifier un compte administrateur.");
   if (input.isSuperadmin) throw forbidden("Seul un administrateur peut nommer un administrateur.");
-  if (target && input.password && !holdsAll(me, loadPermissions(target.id))) {
-    throw forbidden("Ce compte a des droits que vous n'avez pas : seul un administrateur peut changer son mot de passe.");
-  }
-  const before = new Set(target ? db.select({ id: userRoles.roleId }).from(userRoles).where(eq(userRoles.userId, target.id)).all().map((r) => r.id) : []);
+  // without its roles the account would be a weak one, whose password anybody could then change
+  const access = !!input.password || !input.isActive || (target && (input.username !== target.username || target.roleIds.some((r) => !input.roleIds.includes(r))));
+  if (target && target.id !== me.id && access) assertNotStronger(me, target.id);
+  const before = new Set(target?.roleIds);
   for (const roleId of input.roleIds) {
     if (before.has(roleId)) continue;
     const role = roleWithPerms(roleId);
@@ -183,6 +189,7 @@ const usersRoutes = new Hono<AppEnv>()
     if (id === c.get("user").id) throw conflict("Vous ne pouvez pas supprimer votre propre compte.");
     const { isSuperadmin, username } = userWithRoles(id);
     if (isSuperadmin && !c.get("user").isSuperadmin) throw forbidden("Seul un administrateur peut modifier un compte administrateur.");
+    assertNotStronger(c.get("user"), id);
     // Users are deactivated, never deleted, to keep the audit trail meaningful.
     db.update(users).set({ isActive: false }).where(eq(users.id, id)).run();
     db.delete(sessions).where(eq(sessions.userId, id)).run();
@@ -213,7 +220,9 @@ function cleanPerms(perms: string[]) {
 }
 
 function assertMayGrant(me: AuthUser, perms: string[], before: string[] = []) {
-  if (!holdsAll(me, perms.filter((p) => !before.includes(p) && !before.includes(`${p.split(".")[0]}.*`)))) throw forbidden("Vous ne pouvez donner que des droits que vous avez vous-même.");
+  // « module.* » already gave its rights, but not those that are ticked one by one
+  const had = (p: string) => before.includes(p) || (!EXPLICIT_PERMISSIONS.includes(p) && before.includes(`${p.split(".")[0]}.*`));
+  if (!holdsAll(me, perms.filter((p) => !had(p)))) throw forbidden("Vous ne pouvez donner que des droits que vous avez vous-même.");
 }
 
 const rolesRoutes = new Hono<AppEnv>()
@@ -361,7 +370,7 @@ export const coreModule: ApiModule = {
       }),
   search: (database, q, user) => {
     const notes = searchNotes(user, q);
-    if (!(user.isSuperadmin || user.permissions.has(P.users))) return notes;
+    if (!can(user, P.users)) return notes;
     const found = database
       .select({ id: users.id, name: users.name, username: users.username })
       .from(users)

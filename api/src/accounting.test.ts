@@ -145,7 +145,7 @@ describe("filing", () => {
   it("freezes the figures, closes the month and passes the credit on", async () => {
     // more bought than sold: a credit to carry
     await post("purchases", "invoice", `${m2}-12`, supplier.id, [line(200_000, 1900)], { supplierReference: "F-78" });
-    expect((await decl(m1)).previousCredit).toBe(0);
+    expect(await decl(m1)).toMatchObject({ previousCredit: 38_000 - 19_000, previousProvisional: true });
     const f = await file(m2);
     expect(f.status, JSON.stringify(f.data)).toBe(200);
     expect(f.data).toMatchObject({ status: "filed", reference: "Q-1", drift: [] });
@@ -433,7 +433,7 @@ describe("radar", () => {
     const last = await decl(m1);
     const signal = r.signals.find((s: any) => s.id === `accounting.declaration.${m1}`);
     if (last.status === "filed") expect(signal).toBeUndefined();
-    else expect(signal).toMatchObject({ amount: last.declaration.total, due: last.deadline });
+    else expect(signal).toMatchObject({ amount: last.earlier?.left ?? last.declaration.total, due: last.deadline });
   });
 });
 
