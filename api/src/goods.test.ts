@@ -248,6 +248,26 @@ describe("credit notes", () => {
   });
 });
 
+describe("links between purchases", () => {
+  it("leave the supplier a draft no longer belongs to, so that his order can be cancelled", async () => {
+    const v = await article("LIEN-1");
+    const o = await buy("order", [line(v, 5)]);
+    const d = ok(await admin.post("/purchases/documents/convert", { type: "receipt", sourceIds: [o.id] }));
+    const moved = ok(await admin.put(`/purchases/documents/${d.id}`, { ...d, supplierId: other, lines: d.lines.map((l: any) => ({ ...l, sourceLineId: null })) }));
+    expect(moved.sources).toEqual([]);
+    await cancel("purchases", o.id);
+  });
+
+  it("leave out an order with nothing left when several are merged", async () => {
+    const v = await article("LIEN-2");
+    const [a, b] = [await buy("order", [line(v, 5)]), await buy("order", [line(v, 5)])];
+    await next("purchases", a.id, "receipt");
+    const d = ok(await admin.post("/purchases/documents/convert", { type: "receipt", sourceIds: [a.id, b.id] }));
+    expect(d.sources.map((s: any) => s.id)).toEqual([b.id]);
+    expect(d.internalNotes).toBe(`Origine : ${b.number}`);
+  });
+});
+
 describe("radar", () => {
   it("does not claim the invoice of a receipt when its order was invoiced", async () => {
     const v = await article("RADAR-1");

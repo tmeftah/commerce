@@ -211,8 +211,16 @@ export function writePurchase(tx: Tx, input: PurchaseInput, userId: number | nul
       .values(lines.map((l, i) => ({ ...l, documentId: docId, gross: totals.lines[i].gross, discount: totals.lines[i].discount, net: totals.lines[i].net, fodecAmount: totals.lines[i].fodec, tax: totals.lines[i].tax, total: totals.lines[i].total })))
       .run();
   }
+  linkSources(tx, docId, input.supplierId);
   if (existingId && input.type === "credit_note") checkCreditNote(tx, "purchases", docId);
   return docId;
+}
+
+/** The document is linked to those its lines come from, and no longer to those of a former supplier. */
+function linkSources(tx: Tx, docId: number, supplierId: number) {
+  tx.run(sql`delete from purchase_document_links where target_id = ${docId} and source_id in (select id from purchase_documents where supplier_id <> ${supplierId})`);
+  tx.run(sql`insert or ignore into purchase_document_links (source_id, target_id)
+    select distinct s.document_id, l.document_id from purchase_document_lines l join purchase_document_lines s on s.id = l.source_line_id where l.document_id = ${docId}`);
 }
 
 /** The same supplier invoice (or credit note) entered twice would be paid twice. */
@@ -329,15 +337,15 @@ export function convertPurchases(tx: Tx, sourceIds: number[], type: PurchaseType
     return [{ sourceLineId: l.id, variantId: l.variantId, sku: l.sku, supplierSku: l.supplierSku, description: l.description, unit: l.unit, quantity: remaining, unitPrice: type === "credit_note" ? correctedPrice(tx, "purchases", l) : l.unitPrice, discountBp: l.discountBp, taxBp: l.taxBp, fodec: l.fodec }];
   });
   if (!lines.length) throw conflict(`Tout a déjà été transformé en ${PURCHASE_LABELS[type].many.toLowerCase()}.`);
-  const first = sources[0];
-  const refs = sources.map((s) => s.number).filter(Boolean).join(", ");
-  const id = writePurchase(
+  // a document with nothing left is not an origin
+  const origins = sources.filter((s) => srcLines.some((l) => l.documentId === s.id && lines.some((x) => x.sourceLineId === l.id)));
+  const first = origins[0];
+  const refs = origins.map((s) => s.number).filter(Boolean).join(", ");
+  return writePurchase(
     tx,
     { type, supplierId: first.supplierId, date, dueDate: null, receivedOn: null, supplierReference: null, notes: null, internalNotes: refs ? `Origine : ${refs}` : null, applyStamp: true, lines, ext: first.ext },
     userId,
   );
-  tx.insert(purchaseDocumentLinks).values(sources.map((s) => ({ sourceId: s.id, targetId: id }))).run();
-  return id;
 }
 
 /* ───────────────────────────── on order ───────────────────────────── */
@@ -365,7 +373,6 @@ export function linkPurchase(tx: Tx, id: number, userId: number | null, mayView:
   const own = tx.select().from(purchaseDocumentLines).where(eq(purchaseDocumentLines.documentId, id)).orderBy(asc(purchaseDocumentLines.position)).all();
   const { lines, sourceIds } = linkLines(tx, "purchases", id, doc.type, own, mayView);
   writePurchase(tx, { ...doc, ext: undefined, updatedAt: undefined, applyStamp: doc.stamp > 0, lines }, userId, id);
-  tx.insert(purchaseDocumentLinks).values(sourceIds.map((sourceId) => ({ sourceId, targetId: id }))).onConflictDoNothing().run();
   return sourceIds;
 }
 
