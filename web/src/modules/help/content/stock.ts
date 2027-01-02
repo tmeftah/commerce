@@ -94,6 +94,7 @@ export const STOCK: Article[] = [
       { t: "h", x: "Le magasin reste ouvert pendant le comptage" },
       { t: "p", x: "Pas de problème. L'écart est calculé au moment où vous comptez chaque article : les ventes faites ensuite restent comptées. La ligne indique par exemple « −5 depuis le comptage »." },
       { t: "p", x: "Cliquez sur {{Déjà compris}} seulement si la marchandise était partie **avant** votre comptage et que le bon a été saisi après." },
+      { t: "p", x: "À plusieurs, faites une fiche par rayon. Un article compté sur deux fiches n'est corrigé qu'une fois : la dernière fiche validée a le dernier mot." },
       { t: "warn", x: "{{Inventaire complet du dépôt}} met à zéro tous les articles que vous n'avez pas comptés. Ne le cochez que si vous avez vraiment tout compté." },
     ],
     related: ["stock-faux", "ajuster-transferer"],

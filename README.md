@@ -473,7 +473,8 @@ Rules:
   - inventory count: posts the difference with the stock **at the time each article was counted**, so
     it can be validated later: sales and receipts made since then stand (count 20, sell 5, validate →
     15). The line shows « −5 depuis le comptage »; « Déjà compris » says that the count already
-    includes them (BL typed in after the goods left). A *full* count also sets every uncounted
+    includes them (BL typed in after the goods left). When two sheets count the same article, the last one
+    validated has the last word, its difference is not added to the first. A *full* count also sets every uncounted
     article of the warehouse to zero, except what came in since the count started.
 - Negative stock is blocked by default: validations that would go below zero are refused, except for
   `stock.negative.override`. *Paramètres → Contrôles* can change this to a warning or allow it.

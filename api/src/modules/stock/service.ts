@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, lte, ne, sql } from "drizzle-orm";
 import { formatQty, type DocumentType } from "@app/shared";
 import { users } from "../../core/schema";
 import { can } from "../../core/auth";
@@ -193,12 +193,15 @@ function lastMovement(tx: Tx, ago = 0): number {
     .get()?.id ?? 0;
 }
 
-/** Quantity on hand right after a given movement. */
+/**
+ * Quantity the application should have had when an article was counted, after a given movement. The differences of other
+ * counts since then are kept: they say what was there all along, no goods moved.
+ */
 function levelAfter(tx: Tx, variantId: number, warehouseId: number, movementId: number): number {
   const since = tx
     .select({ q: sql<number>`coalesce(sum(${stockMovements.quantity}), 0)` })
     .from(stockMovements)
-    .where(and(eq(stockMovements.variantId, variantId), eq(stockMovements.warehouseId, warehouseId), gt(stockMovements.id, movementId)))
+    .where(and(eq(stockMovements.variantId, variantId), eq(stockMovements.warehouseId, warehouseId), gt(stockMovements.id, movementId), ne(stockMovements.kind, "count")))
     .get()!.q;
   return levelOf(tx, variantId, warehouseId) - since;
 }

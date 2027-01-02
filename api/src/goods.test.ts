@@ -83,6 +83,30 @@ describe("two requests at once", () => {
   });
 });
 
+describe("counts", () => {
+  it("correct an article once when two sheets have it", async () => {
+    const v = await article("FICHE-1");
+    await post(await operation("adjustment", main, [[v, 20]]));
+    const [a, b] = [await operation("count", main, [[v, 18]]), await operation("count", main, [[v, 18]])];
+    await post(a);
+    expect(ok(await admin.get(`/stock/operations/${b}`)).lines[0]).toMatchObject({ expectedQty: 18_000, currentQty: 18_000 });
+    await post(b);
+    expect((await level("FICHE-1")).onHand).toBe(18);
+  });
+
+  it("find the goods again that another complete sheet had set to zero", async () => {
+    const wh = await depot("FICHE");
+    const [v, w] = [await article("FICHE-2"), await article("FICHE-3")];
+    await post(await operation("adjustment", wh, [[v, 20], [w, 6]]));
+    const whole = await operation("count", wh, [[w, 6]], { fullCount: true });
+    const rest = await operation("count", wh, [[v, 19]]);
+    await post(whole);
+    expect((await level("FICHE-2", wh)).onHand).toBe(0);
+    await post(rest);
+    expect((await level("FICHE-2", wh)).onHand).toBe(19);
+  });
+});
+
 describe("costs", () => {
   const zero = (v: number, q = 10) => buy("receipt", [line(v, q, 0)]);
 
