@@ -61,6 +61,7 @@ export const CHANGELOG: Release[] = [
       { kind: "fixed", topic: "start", text: "Ouvrir un lien vers une **liste filtrée** sans être connecté : après la connexion, la liste garde son filtre." },
       { kind: "fixed", topic: "stock", text: "Sans le droit de consulter les **mouvements de stock**, l'état du stock et la fiche produit n'y mènent plus (« Accès refusé »)." },
       { kind: "better", topic: "start", text: "**Lecteurs d'écran** : les champs des lignes de documents et de la fiche produit, et les listes de choix, disent leur nom et le choix en cours." },
+      { kind: "better", topic: "start", text: "**Au clavier** : fermer une fenêtre vous ramène au champ où vous étiez." },
       { kind: "fixed", topic: "payments", text: "**Retenue à la source** : elle est aussi proposée quand vous saisissez un règlement fournisseur sans partir de la facture, ou en plusieurs fois. Vous pouvez toujours la décocher.", article: "payer-fournisseur" },
       { kind: "fixed", topic: "accounting", text: "**Certificats TEJ** : un fichier préparé puis dépassé par un règlement modifié est signalé avant l'envoi, et un certificat déjà accepté ne redevient plus {{Incomplet}} parce qu'une adresse e-mail manque.", article: "fichier-tej" },
       { kind: "fixed", topic: "accounting", text: "**Crédit de TVA** : il passe d'un mois à l'autre même si les mois précédents ne sont pas encore déposés. Le mois en cours n'affiche plus une TVA à payer trop élevée, et un crédit saisi à la main qui ne correspond pas est signalé.", article: "declaration-mensuelle" },

@@ -32,6 +32,14 @@ export function Dialog({
   question?: boolean;
 }) {
   const confirm = useConfirm();
+  const from = useRef<HTMLElement | null>(null);
+  const was = useRef(false);
+  if (open && !was.current) {
+    // now: a field of the dialog may take the focus as soon as it is there
+    const at = document.activeElement as HTMLElement | null;
+    from.current = at?.matches(":focus-visible") ? at : null;
+  }
+  was.current = open;
   const change = async (v: boolean) => {
     if (!v && dirty && (await confirm({ title: "Abandonner la saisie ?", message: "Ce que vous avez tapé sera perdu.", confirmLabel: "Abandonner" })) === false) return;
     onOpenChange(v);
@@ -47,6 +55,12 @@ export function Dialog({
             className,
           )}
           onInteractOutside={dirty ? (e) => e.preventDefault() : undefined}
+          // back to where the keyboard was, unless something else took the focus. Not to a button that was clicked:
+          // Enter must open the line of the list, not press it again
+          onCloseAutoFocus={(e) => {
+            e.preventDefault();
+            if (document.activeElement === document.body && from.current?.isConnected) from.current.focus();
+          }}
           onOpenAutoFocus={(e) => {
             // the first field rather than the × that closes
             const field = onSubmit && (e.currentTarget as HTMLElement).querySelector<HTMLElement>("input:not([type=hidden]):not(:disabled), select:not(:disabled), textarea:not(:disabled)");
