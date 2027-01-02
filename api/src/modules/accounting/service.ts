@@ -313,7 +313,7 @@ export function taxChecks(period: string, f: MonthFigures, inputs: DeclarationIn
   const before = shiftPeriod(period, -1);
   const previous = [{ label: `Ouvrir ${periodLabel(before)}`, url: `/accounting/declarations/${before}` }];
   if (inputs.openingCredit == null && carried.provisional) {
-    add("warn", `La déclaration de ${periodLabel(before)} n'est pas déposée dans l'application`, `${carried.credit ? `Le crédit de TVA repris, ${formatAmount(carried.credit)} DT, est celui calculé à ce jour : il peut encore changer.` : "Le crédit de TVA à reporter n'est pas connu : il est pris à 0."} Déposez-la d'abord, ou saisissez le crédit du mois précédent.`, previous);
+    add("warn", `La déclaration de ${periodLabel(before)} n'est pas déposée dans l'application`, `${carried.credit ? `Le crédit de TVA repris, ${formatAmount(carried.credit)} DT, est celui calculé à ce jour : il peut encore changer.` : "Aucun crédit de TVA n'est repris : à ce jour, l'application n'en calcule pas pour ce mois-là."} Déposez-la d'abord, ou saisissez le crédit du mois précédent.`, previous);
   } else if (inputs.openingCredit != null && !carried.provisional && inputs.openingCredit !== carried.credit) {
     add("warn", "Le crédit de TVA saisi n'est pas celui du mois précédent", `Vous avez saisi ${formatAmount(inputs.openingCredit)} DT ; la déclaration déposée de ${periodLabel(before)} en laisse ${formatAmount(carried.credit)}. Videz le champ pour reprendre ce montant.`, previous);
   }
