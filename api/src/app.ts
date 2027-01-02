@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { Hono } from "hono";
@@ -16,12 +17,32 @@ import type { AppEnv, SearchHit } from "./modules/types";
 
 const MB = 1024 * 1024;
 
+/**
+ * What the pages may load: only this application. `index`: its inline script (light or dark before the first paint) is
+ * recognised by its hash. Styles may be inline: the print sheets and the component library write some.
+ */
+export function contentPolicy(index: string) {
+  const inline = [...index.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${createHash("sha256").update(m[1]).digest("base64")}'`);
+  return {
+    defaultSrc: ["'self'"], scriptSrc: ["'self'", ...inline], styleSrc: ["'self'", "'unsafe-inline'"],
+    imgSrc: ["'self'", "data:", "blob:"], fontSrc: ["'self'", "data:"],
+    workerSrc: ["'self'", "blob:"], // the reader of Excel files unpacks a large one apart
+    objectSrc: ["'none'"], baseUri: ["'none'"], formAction: ["'self'"], frameAncestors: ["'self'"],
+  };
+}
+
 export function createApp() {
   const modules = resolveModules();
   const app = new Hono<AppEnv>();
 
   if (!config.isProd) app.use("/api/*", logger());
-  app.use("*", secureHeaders({ contentSecurityPolicy: undefined }));
+  const page = config.webDir && fs.existsSync(config.webDir) ? fs.readFileSync(path.join(config.webDir, "index.html"), "utf8") : "";
+  app.use("*", secureHeaders({ contentSecurityPolicy: contentPolicy(page) }));
+  // figures of the company: not in the cache of the browser, where the next person would find them
+  app.use("/api/*", async (c, next) => {
+    await next();
+    if (!c.res.headers.has("Cache-Control")) c.res.headers.set("Cache-Control", "no-store");
+  });
 
   const tooLarge = () => { throw new AppError(413, "too_large", "Données trop volumineuses."); };
   const [normal, imports] = [bodyLimit({ maxSize: 2 * MB, onError: tooLarge }), bodyLimit({ maxSize: 64 * MB, onError: tooLarge })];
@@ -32,7 +53,11 @@ export function createApp() {
   // Reject cross-site form posts: mutations must be JSON (SameSite cookie + this = CSRF-safe).
   // DELETE has no body and no Content-Type; another site can't send one without a CORS preflight.
   app.use("/api/*", async (c, next) => {
-    if (!["GET", "HEAD", "OPTIONS", "DELETE"].includes(c.req.method) && !c.req.header("content-type")?.includes("application/json")) {
+    const changes = !["GET", "HEAD", "OPTIONS"].includes(c.req.method);
+    // another application on the same domain counts as « same-site » for the cookie, not here
+    if (changes && ["cross-site", "same-site"].includes(c.req.header("sec-fetch-site") ?? "")) throw new AppError(403, "foreign_origin", "Requête envoyée par un autre site.");
+    // the type itself: « text/plain; x=application/json » needs no preflight
+    if (changes && c.req.method !== "DELETE" && c.req.header("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
       if (c.req.header("content-length") !== "0" && c.req.raw.body) {
         throw new AppError(415, "unsupported_media_type", "Content-Type application/json requis.");
       }

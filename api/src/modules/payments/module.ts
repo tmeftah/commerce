@@ -87,7 +87,7 @@ const WITHHOLDING_GROUPS = {
 
 /** Withholdings made (suppliers) or undergone (customers), one by one or summed per month, year, party or rate. */
 function listWithholdings(kind: PartyKind, qs: Record<string, string | undefined>, p: ReturnType<typeof pageQuery>) {
-  const groupBy = qs.groupBy && qs.groupBy in WITHHOLDING_GROUPS ? (qs.groupBy as keyof typeof WITHHOLDING_GROUPS) : null;
+  const groupBy = qs.groupBy && Object.hasOwn(WITHHOLDING_GROUPS, qs.groupBy) ? (qs.groupBy as keyof typeof WITHHOLDING_GROUPS) : null;
   const partyId = Number(qs.partyId) || null;
   const partyCol = kind === "customer" ? payments.customerId : payments.supplierId;
   // a cancelled payment or a bounced cheque withheld nothing

@@ -89,7 +89,7 @@ function levelsQuery(q: Record<string, string | undefined>) {
     instock: sql`t.onHand > 0`,
     empty: sql`t.onHand <= 0`,
   };
-  const where = filter[q.filter ?? ""] ?? sql`1 = 1`;
+  const where = Object.hasOwn(filter, q.filter ?? "") ? filter[q.filter!] : sql`1 = 1`;
   return { wh, base, where };
 }
 

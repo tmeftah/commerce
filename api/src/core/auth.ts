@@ -16,7 +16,7 @@ export const SESSION_COOKIE = "sid";
  * the ones before it are whatever the visitor sent.
  */
 export function clientIp(c: Context): string | null {
-  const forwarded = c.req.header("x-forwarded-for")?.split(",").at(-1)?.trim();
+  const forwarded = config.trustProxy ? c.req.header("x-forwarded-for")?.split(",").at(-1)?.trim() : null;
   return forwarded || ((c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming?.socket?.remoteAddress ?? null);
 }
 

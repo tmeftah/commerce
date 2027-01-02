@@ -363,9 +363,36 @@ describe("security", () => {
     expect((await manager.put(`/core/users/${id}`, user("magasin2", { roleIds: [strong] }))).status).toBe(403);
     ok(await manager.put(`/core/users/${id}`, user("magasin2", { name: "Autre nom", roleIds: [strong], password: "" })));
     expect((await admin.post("/core/users", user("magasin2"))).status).toBe(409);
+    // in two steps: without its roles, or under another name, the account would be a weak one
+    const same = { name: "Autre nom", password: "" };
+    for (const change of [{ roleIds: [] }, { roleIds: [plain] }, { roleIds: [strong], isActive: false }]) expect((await manager.put(`/core/users/${id}`, user("magasin2", { ...same, ...change }))).status).toBe(403);
+    expect((await manager.put(`/core/users/${id}`, user("magasin3", { ...same, roleIds: [strong] }))).status).toBe(403);
+    expect((await manager.del(`/core/users/${id}`)).status).toBe(403);
+    ok(await admin.post("/core/users", user("faible", { roleIds: [plain] })).then(({ data }) => manager.del(`/core/users/${data.id}`)));
+  });
+
+  it("does not give a right reserved to administrators through a role that has the whole module", async () => {
+    const sales = ok(await admin.post("/core/roles", { name: "Toutes les ventes", permissions: ["sales.*"] }));
+    const keep = { name: sales.name, description: null };
+    expect((await manager.put(`/core/roles/${sales.id}`, { ...keep, permissions: ["sales.*", "sales.invoice.correct"] })).status).toBe(403);
+    ok(await manager.put(`/core/roles/${sales.id}`, { ...keep, permissions: ["sales.*", "sales.quote.view"] }));
+  });
+
+  it("archives an article only with the right to", async () => {
+    const editor = ok(await admin.post("/core/roles", { name: "Fiches", permissions: ["products.items.view", "products.items.edit"] }));
+    ok(await admin.post("/core/users", user("fiches", { roleIds: [editor.id] })));
+    const clerk = await session("fiches", "un-bon-secret");
+    const item = await newProduct("SEC-ARCHIVE");
+    const card = (isActive: boolean) => ({ sku: "SEC-ARCHIVE", name: "Article", variants: [{ sku: "SEC-ARCHIVE" }], isActive });
+    expect((await clerk.post(`/products/items/${item.id}/archive`, { active: false })).status).toBe(403);
+    expect(ok(await clerk.put(`/products/items/${item.id}`, card(false))).isActive).toBe(true);
+    expect(ok(await admin.put(`/products/items/${item.id}`, card(false))).isActive).toBe(false);
+    expect(ok(await clerk.put(`/products/items/${item.id}`, card(true))).isActive).toBe(false);
   });
 
   it("limits wrong passwords whatever address is claimed", async () => {
+    const { config } = await import("./config");
+    config.trustProxy = true;
     ok(await admin.post("/core/users", user("cible")));
     // the visitor changes the first address, the proxy adds the real one at the end; all sent at once
     const first = await Promise.all(Array.from({ length: 12 }, (_, i) => login("cible", "faux", `10.0.0.${i}, 41.1.1.1`)));
@@ -376,6 +403,29 @@ describe("security", () => {
     const many = await Promise.all(Array.from({ length: 35 }, (_, i) => login("cible", "faux", `41.2.2.${i}`)));
     expect(many.filter((s) => s === 401)).toHaveLength(30);
     expect(await login("cible", "un-bon-secret", "41.3.3.3")).toBe(429);
+    // the owner is connected from there: a stranger can't keep them out
+    expect(await login("cible", "un-bon-secret", "41.1.1.2")).toBe(200);
+    const said = (await admin.get("/core/audit?q=cible")).data.items.map((a: any) => a.action);
+    expect(said.filter((a: string) => a === "login_blocked").length).toBeGreaterThanOrEqual(2);
+    expect(said.filter((a: string) => a === "login_failed").length).toBeLessThanOrEqual(2); // not one line for each
+    // without a proxy, the header is only what the visitor wrote
+    config.trustProxy = false;
+    ok(await admin.post("/core/users", user("directe")));
+    const direct = await Promise.all(Array.from({ length: 12 }, (_, i) => login("directe", "faux", `41.4.4.${i}`)));
+    expect(direct.filter((s) => s === 429)).toHaveLength(4);
+  });
+
+  it("refuses changes sent by another site, and keeps answers out of the cache", async () => {
+    const send = (headers: Record<string, string>) => app.request("http://test/api/auth/logout", { method: "POST", headers, body: "{}" });
+    const json = { "content-type": "application/json; charset=utf-8" };
+    expect((await send(json)).status).toBe(200);
+    expect((await send({ ...json, "sec-fetch-site": "same-origin" })).status).toBe(200);
+    for (const site of ["same-site", "cross-site"]) expect((await send({ ...json, "sec-fetch-site": site })).status).toBe(403);
+    for (const type of ["text/plain; x=application/json", "text/plain", ""]) expect((await send({ "content-type": type })).status, type).toBe(415);
+    const r = await app.request("http://test/api/health");
+    expect(r.headers.get("cache-control")).toBe("no-store");
+    expect(r.headers.get("content-security-policy")).toMatch(/default-src 'self'; script-src 'self';.*worker-src 'self' blob:;.*object-src 'none'/); // blob: large Excel files are unpacked in a worker
+    expect((await app.request("http://test/api/theme/style.css")).headers.get("cache-control")).toBe("no-cache");
   });
 
   it("disconnects the other devices when the password changes", async () => {
