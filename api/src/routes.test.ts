@@ -545,6 +545,11 @@ describe("damaged requests", () => {
     return failures(route, c, damaged(c.body, process.env.FUZZ ? ODD : [null, "x", -1, 1.5, 1e21, {}]));
   }), 600_000);
 
+  it("nor to an account that is not a text", async () => {
+    const r = await admin.post("/ledger/operations/expense", { date: today, piece: null, label: "Essai", treasury: 0, kind: "rent", amount: 1_000, vat: 0 });
+    expect(r.status).toBe(422);
+  });
+
   it("nor to a wrong address", each(async (route, c) => {
     if (SKIP.includes(route) || c !== calls[route][0] || route === "GET /core/backup") return null;
     const base = address(route, c);

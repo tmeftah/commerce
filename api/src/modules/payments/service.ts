@@ -293,8 +293,9 @@ export function writePayment(tx: Tx, input: PaymentInput, userId: number | null)
     })
     .returning({ id: payments.id })
     .get();
-  if (input.allocations.length) {
-    tx.insert(paymentAllocations).values(input.allocations.filter((a) => a.amount > 0).map((a) => ({ module: MODULE_OF[kind], documentId: a.documentId, paymentId: row.id, amount: a.amount }))).run();
+  const settled = input.allocations.filter((a) => a.amount > 0);
+  if (settled.length) {
+    tx.insert(paymentAllocations).values(settled.map((a) => ({ module: MODULE_OF[kind], documentId: a.documentId, paymentId: row.id, amount: a.amount }))).run();
   }
   matchRefund(tx, row.id);
   return row.id;
