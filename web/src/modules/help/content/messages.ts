@@ -600,6 +600,22 @@ export const MESSAGES: MessageHelp[] = [
     article: "journal-activite",
   },
   {
+    id: "disque-plein",
+    title: "Rien n'a été enregistré : le disque du serveur est plein",
+    match: /disque du serveur est plein|ne peut plus se servir de sa base/i,
+    why: "L'ordinateur qui fait tourner l'application ne peut plus rien écrire. Ce qui était déjà enregistré est toujours là.",
+    fix: ["**Arrêtez la saisie** sur tous les postes, et notez la suite sur papier.", "Prévenez la personne qui gère le serveur : elle doit libérer de la place, ou vérifier le disque.", "Ensuite, enregistrez de nouveau ce qui est resté à l'écran."],
+    article: "sauvegardes",
+  },
+  {
+    id: "erreur-interne",
+    title: "Erreur interne du serveur",
+    match: /erreur interne du serveur|base de données est occupée/i,
+    why: "L'application n'a pas pu finir ce que vous avez demandé. Rien n'a été enregistré à moitié.",
+    fix: ["Réessayez une fois.", "Le message revient ? Notez l'heure et ce que vous faisiez, puis contactez le support : le serveur en a gardé la trace."],
+    article: "obtenir-de-l-aide",
+  },
+  {
     id: "reseau",
     title: "Erreur réseau — vérifiez la connexion au serveur",
     match: /erreur réseau|serveur (ne répond pas|injoignable)|chargement impossible/i,

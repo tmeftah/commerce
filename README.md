@@ -89,6 +89,7 @@ One container serves the API and the built web app. A second container runs a ba
 `BACKUP_KEEP` files. Data lives on
 the host in `./data` (the SQLite DB) and `./backups`. Migrations run automatically on start.
 
+- `BACKUP_INTERVAL_HOURS` is a number from 1 to 720. Any other value counts as 24.
 - `BACKUP_KEEP` must be a whole number of at least 1. Any other value counts as 30.
 - Each backup is checked before it gets its name. If it fails, or if the database is damaged, no old backup is deleted.
 - The second copy catches up by itself: each run copies every backup that is missing there.
@@ -96,11 +97,17 @@ the host in `./data` (the SQLite DB) and `./backups`. Migrations run automatical
   a copy on the same disk, to those who may download backups. It reads this in `backups/etat.json`.
 - Migrations run with foreign keys off, so rebuilding a table can't delete the rows that point to it. If a
   migration leaves broken links, all of it is undone and the app stops at startup, saying which.
+- On `make prod`, `make prod-restart` or a reboot, the requests under way get their answer before the app stops (8 s at most).
+- **What runs:** `curl -s http://localhost:8080/api/health` answers the version (first release of the change log) and the commit
+  the image was built from, as does the first line of `make prod-logs`. It answers an error when the database can't be read.
+- The logs of each container are kept up to 50 MB. An unexpected error is written there with the request that caused it.
+- When the disk has less than 1 GB left, the dashboard says so to those who may download backups.
 - **Before a migration, the database is backed up** to `backups/avant-mise-a-jour-*.db` (the newest 5 are kept, apart
   from the periodic ones). If that backup fails, a full disk for example, nothing is migrated and the app doesn't start.
 - **Going back after a bad update:** check out the previous version, `make prod`, then
   `make restore FILE=avant-mise-a-jour-….db`. In that order: the newer version would migrate the restored database
-  again. What was entered since the update is lost.
+  again. What was entered since the update is lost. From 0.9 on, the previous version refuses to open a database of a
+  newer one, so `make prod` ends with « unhealthy »: this is expected, the restore that follows starts the app.
 
 | `.env` | Default | |
 |---|---|---|
@@ -126,7 +133,7 @@ the host in `./data` (the SQLite DB) and `./backups`. Migrations run automatical
 | `dev-backup`, `dev-reset` | Back up / delete the dev DB |
 | `prod`, `prod-down`, `prod-logs`, `prod-restart`, `prod-shell` | Production stack |
 | `backup`, `backups` | Back up production now / list backups |
-| `restore FILE=…` | Restore a backup. A damaged file, or one that isn't from this app, is refused and nothing changes. The current DB, latest entries included, is kept as `data/commerce.db.before-restore-*` |
+| `restore FILE=…` | Restore a backup. A damaged file, one that isn't from this app or one from a newer version is refused and nothing changes. The current DB, latest entries included, is kept as `data/commerce.db.before-restore-*` |
 | `reset-password LOGIN=… PASS=…` | Reset a user's password |
 | `install`, `test`, `typecheck`, `build`, `clean` | Local tooling |
 

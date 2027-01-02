@@ -76,6 +76,15 @@ export function backupsToKeep(value: string | undefined, fallback = 30): number 
   return fallback;
 }
 
+/** Hours between two backups. Anything but a number from 1 to 720 (empty, "12h", 0) means the default: the service would stop, or never rest. */
+export function backupHours(value: string | undefined, fallback = 24): number {
+  if (value === undefined) return fallback;
+  const n = value.trim() ? Number(value.trim().replace(",", ".")) : Number.NaN;
+  if (n >= 1 && n <= 720) return n;
+  console.warn(`BACKUP_INTERVAL_HOURS="${value}" is not a number of hours from 1 to 720: every ${fallback} hours.`);
+  return fallback;
+}
+
 /** Deletes the oldest backups, keeping `keep` files. */
 export function pruneBackups(keep: number, dir = config.backupDir): string[] {
   if (!Number.isInteger(keep) || keep < 1) throw new Error(`Refusing to prune backups down to ${keep}.`);

@@ -5,7 +5,8 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { type Client, session, startApp, stopApp } from "./test-app";
 
 const api = path.resolve(import.meta.dirname, "..");
 const dirs: string[] = [];
@@ -70,6 +71,76 @@ describe("downloading a backup", () => {
       db.close();
     }
     expect(fs.existsSync(path.join(dir, "backups"))).toBe(false);
+  }, 30_000);
+});
+
+describe("when something is wrong with the server", () => {
+  let admin: Client;
+  beforeAll(async () => {
+    await startApp();
+    admin = await session("admin", "admin-test-pass");
+  }, 60_000);
+  afterAll(stopApp);
+
+  it("says that the disk is full, and saves nothing", async () => {
+    const { sqlite } = await import("./db/client");
+    let saved = 0;
+    const limit = sqlite.pragma("max_page_count", { simple: true }) as number;
+    sqlite.pragma(`max_page_count = ${sqlite.pragma("page_count", { simple: true })}`);
+    const silent = vi.spyOn(console, "error").mockImplementation(() => {});
+    let refused: { status: number; data: { error: { message: string } } } | undefined;
+    for (let i = 0; i < 500 && !refused; i++) {
+      const r = await admin.post("/sales/customers", { code: `PLEIN${i}`, name: `Client ${i}`, kind: "individual", notes: "x".repeat(1900) });
+      if (r.status === 201) saved++;
+      else refused = r;
+    }
+    sqlite.pragma(`max_page_count = ${limit}`);
+    silent.mockRestore();
+    expect(refused?.status).toBe(503);
+    expect(refused!.data.error.message).toContain("le disque du serveur est plein");
+    expect(saved).toBe(sqlite.prepare("select count(*) from customers where code like 'PLEIN%'").pluck().get());
+    expect(sqlite.pragma("integrity_check", { simple: true })).toBe("ok");
+    expect((await admin.post("/sales/customers", { code: "APRES", name: "Après", kind: "individual" })).status).toBe(201);
+  }, 30_000);
+
+  it("warns on the dashboard before the disk is full", async () => {
+    const signal = async () => (await admin.get("/core/radar")).data.signals.find((s: { id: string }) => s.id === "core.disk");
+    const disk = vi.spyOn(fs, "statfsSync").mockReturnValue({ bavail: 100_000_000, bsize: 4096 } as ReturnType<typeof fs.statfsSync>);
+    expect(await signal()).toBeUndefined();
+    disk.mockReturnValue({ bavail: 51_200, bsize: 4096 } as ReturnType<typeof fs.statfsSync>);
+    expect((await signal())?.detail).toContain("200 Mo");
+    disk.mockRestore();
+  });
+
+  it("refuses a backup made by a newer version", async () => {
+    const { sqlite } = await import("./db/client");
+    const { restoreDatabase } = await import("./lib/restore");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "commerce-newer-"));
+    dirs.push(dir);
+    const file = path.join(dir, "newer.db");
+    await sqlite.backup(file);
+    await restoreDatabase(file, path.join(dir, "ok.db"));
+    const db = new Database(file);
+    db.prepare("insert into __drizzle_migrations (hash, created_at) values ('later', 4102444800000)").run();
+    db.close();
+    await expect(restoreDatabase(file, path.join(dir, "target.db"))).rejects.toThrow("newer version");
+    expect(fs.existsSync(path.join(dir, "target.db"))).toBe(false);
+  });
+});
+
+describe("starting the server", () => {
+  it("says which version runs, and refuses a database of a newer one", async () => {
+    const first = await start();
+    expect(await (await fetch(`http://127.0.0.1:${first.port}/api/health`)).json()).toMatchObject({ ok: true, version: expect.any(String) });
+    first.child.kill("SIGTERM");
+    await first.ended;
+    const db = new Database(path.join(first.dir, "test.db"));
+    db.prepare("insert into __drizzle_migrations (hash, created_at) values ('later', 4102444800000)").run();
+    db.close();
+    const second = await start({}, first.dir);
+    expect(second.ready).toBe(false);
+    expect(await second.ended).not.toBe(0);
+    expect(second.log()).toContain("newer version");
   }, 30_000);
 });
 
