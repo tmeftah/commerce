@@ -12,7 +12,7 @@ import { nextFreeNumber } from "../../lib/numbering";
 import { conflict, notFound, validationError } from "../../lib/errors";
 import { assertTotal, frDate, localToday } from "../../lib/http";
 import { listSome, raise, type ControlMode, type Issue } from "../issues";
-import { products, taxRates, units, variants } from "../products/schema";
+import { priceLists, products, taxRates, units, variants } from "../products/schema";
 import { defaultPriceListId, resolvePrice, unitCosts } from "../products/service";
 import type { AuthUser } from "../types";
 import { customers, salesDocumentLines, salesDocumentLinks, salesDocuments, type CustomerSnapshot } from "./schema";
@@ -89,6 +89,9 @@ export function writeDocument(tx: Tx, input: DocumentInput, userId: number, opts
   const customer = tx.select().from(customers).where(eq(customers.id, input.customerId)).get();
   if (!customer) throw validationError({ customerId: "Client introuvable." });
   const priceListId = input.priceListId ?? customer.priceListId ?? defaultPriceListId(tx);
+  if (priceListId && !tx.select({ id: priceLists.id }).from(priceLists).where(eq(priceLists.id, priceListId)).get()) {
+    throw validationError({ priceListId: "Liste de prix introuvable." }, "Liste de prix introuvable : elle a été supprimée. Choisissez-en une autre.");
+  }
 
   const lines = input.lines.map((l, i) => {
     let { description, sku, unit, taxBp, fodec, unitPrice, discountBp } = l;

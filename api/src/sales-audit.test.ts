@@ -170,3 +170,17 @@ it("cancels once, even when asked twice at the same moment", async () => {
   expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
   expect(await sql("select count(*) as n from audit_log where entity = 'sales.document' and action = 'cancel' and entity_id = ?", bl.id)).toEqual([{ n: 1 }]);
 });
+
+describe("drafts on things deleted by someone else", () => {
+  it("say that the price list is gone instead of « Erreur interne »", async () => {
+    const [c, a] = [await customer(), await article()];
+    const list = await ok(admin.post("/products/price-lists", { name: "Essai", code: "ESSAI", pricesIncludeTax: false, basis: "manual", baseListId: null, adjustmentBp: 0, floorAtCost: false, floorMarginBp: 0, isDefault: false, isActive: true, position: 9 }));
+    const d = await create("order", c.id, [line(a.id, 1, 10)], { priceListId: list.id });
+    await ok(admin.del(`/products/price-lists/${list.id}`));
+    const saved = await admin.put(`/sales/documents/${d.id}`, { ...d, priceListId: list.id });
+    expect([saved.status, saved.data.error.message]).toEqual([422, expect.stringContaining("elle a été supprimée")]);
+    await ok(admin.put(`/sales/documents/${d.id}`, { ...(await ok(admin.get(`/sales/documents/${d.id}`))) }));
+    // the same for a customer: an answer, not a breakdown
+    expect((await admin.post("/sales/customers", { code: `INT${++n}`, name: "Client", priceListId: list.id })).status).toBe(409);
+  });
+});
