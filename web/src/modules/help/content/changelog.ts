@@ -7,7 +7,7 @@ import type { Release } from "../types";
 export const CHANGELOG: Release[] = [
   {
     version: "0.9.0",
-    date: "2026-12-29",
+    date: "2027-01-02",
     title: "Modèles d'impression, filtres, tri et totaux",
     summary: "Vos documents s'impriment avec votre mise en page. Les listes se filtrent en quelques mots, se trient d'un clic, additionnent leurs montants, et chacun choisit ses colonnes.",
     changes: [
