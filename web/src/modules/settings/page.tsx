@@ -8,6 +8,7 @@ import { useAuth } from "@/lib/auth";
 import { useHotkey } from "@/lib/hotkeys";
 import { cn } from "@/lib/utils";
 import { SettingsForm, useSettingsForm } from "./form";
+import { AppearancePreview } from "../core/appearance-preview";
 import { useSettingsMenu, type SettingsEntry } from "./menu";
 import { pageDef, type SettingsPageId } from "./pages";
 import { DocumentPreview } from "./preview";
@@ -36,10 +37,10 @@ function Page({ page }: { page: SettingsPageId }) {
   const guided = at >= 0;
   const def = pageDef(page);
 
-  // in the guided setup, the keyboard starts on the first field
+  // in the guided setup, the keyboard starts on the first field (a choice not made must not look made)
   useEffect(() => {
     if (!guided || hash) return;
-    const t = setTimeout(() => scroll.current?.querySelector<HTMLElement>("[data-setting] input, [data-setting] textarea")?.focus({ preventScroll: true }), 150);
+    const t = setTimeout(() => scroll.current?.querySelector<HTMLElement>("[data-setting] :is(input:checked, input:not([type=radio], [type=file]), textarea)")?.focus({ preventScroll: true }), 150);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [guided]);
@@ -58,7 +59,7 @@ function Page({ page }: { page: SettingsPageId }) {
     return <EmptyState icon={<ShieldOff size={18} />} title="Accès refusé">Votre rôle ne donne pas accès à cette page. Contactez un administrateur.</EmptyState>;
   }
   const changes = form.count === 1 ? "1 modification" : `${form.count} modifications`;
-  const preview = (page === "company" || page === "texts") && (hasModule("sales") || hasModule("purchases"));
+  const preview = page === "appearance" ? <AppearancePreview /> : (page === "company" || page === "texts") && (hasModule("sales") || hasModule("purchases")) && <DocumentPreview key={page} switchable={page === "texts"} />;
 
   return (
     <div className="flex h-full flex-col">
@@ -80,7 +81,7 @@ function Page({ page }: { page: SettingsPageId }) {
             {steps.map((s, i) => (
               <li key={s.to} className="min-w-0 flex-1">
                 <button type="button" aria-current={i === at ? "step" : undefined} onClick={() => i !== at && void go(i)} className="group w-full text-left">
-                  <span className={cn("block h-1 rounded-full transition-colors", i <= at ? "bg-accent" : "bg-muted group-hover:bg-border-strong")} />
+                  <span className={cn("block h-1 rounded-full transition-colors", i <= at ? "bg-mark" : "bg-muted group-hover:bg-border-strong")} />
                   <span className={cn("mt-1.5 block truncate text-[11.5px]", i === at ? "font-medium" : "text-fg-muted group-hover:text-fg")}>{s.label}</span>
                 </button>
               </li>
@@ -100,7 +101,7 @@ function Page({ page }: { page: SettingsPageId }) {
             {entry.sections.map((s) => <SectionCard key={s.id} title={s.title} hint={s.hint} items={s.items}><s.Component /></SectionCard>)}
           </div>
         </div>
-        {preview && <DocumentPreview key={page} switchable={page === "texts"} />}
+        {preview}
       </div>
       {guided && (
         <div className="flex items-center justify-between border-t border-border bg-panel px-6 py-3">

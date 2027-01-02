@@ -17,6 +17,7 @@ import { isInSettings, SETTINGS_KEYS, useSettingsMenu } from "@/modules/settings
 import { SETTINGS_GROUPS } from "@/modules/settings/pages";
 import type { CommandDef, NavItem } from "@/modules/types";
 import { useConfirm } from "./ui/dialog";
+import { CompanyMark } from "./company-mark";
 import { CommandPalette, openCommandPalette } from "./command-palette";
 import { ShortcutsHelp } from "./shortcuts-help";
 import { Kbd } from "./ui/kbd";
@@ -116,9 +117,9 @@ function FullLayout() {
 
   return (
     <div className="flex h-full">
-      <aside className={cn("no-print w-[248px] shrink-0 flex-col border-r border-border bg-bg", focus ? "hidden" : "flex")}>
+      <aside className={cn("app-menu no-print w-[248px] shrink-0 flex-col border-r border-border bg-bg text-fg", focus ? "hidden" : "flex")}>
         <div className="flex h-[56px] items-center gap-2.5 pl-4 pr-3">
-          <div className="flex size-7 items-center justify-center rounded-md bg-accent text-[12px] font-bold text-accent-fg">{(me?.company.name ?? "G")[0]}</div>
+          <CompanyMark logo={me?.appearance.logo} name={me?.company.name} />
           <div className="min-w-0">
             <div className="truncate text-[13px] font-semibold tracking-[-0.01em]">{me?.company.name}</div>
             <div className="text-[11px] text-fg-subtle">Gestion commerciale</div>

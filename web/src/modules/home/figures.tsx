@@ -44,8 +44,8 @@ function Progress({ progress: p }: { progress: NonNullable<RadarFigure["progress
   const width = (bp: number) => `${Math.max(0, Math.min(100, bp / 100))}%`;
   return (
     <div className="relative h-2 overflow-hidden rounded-full bg-subtle" role="img" aria-label={`${formatRate(p.done)} atteints, ${formatRate(p.expected)} prévus`}>
-      <div className="absolute inset-y-0 left-0 rounded-full bg-fg/25" style={{ width: width(p.expected) }} />
-      <div className="absolute inset-y-0 left-0 rounded-full bg-fg/85" style={{ width: width(p.done) }} />
+      <div className="absolute inset-y-0 left-0 rounded-full bg-mark/25 dark:bg-mark/40" style={{ width: width(p.expected) }} />
+      <div className="absolute inset-y-0 left-0 rounded-full bg-mark/85" style={{ width: width(p.done) }} />
     </div>
   );
 }
@@ -61,7 +61,7 @@ function Trend({ trend, height }: { trend: NonNullable<RadarFigure["trend"]>; he
         const h = m.value > 0 ? Math.max(3, (m.value / max) * room) : 0;
         return (
           <div key={m.month} className="relative flex flex-1 flex-col justify-end" onMouseEnter={() => setHover(i)}>
-            <div className="flex justify-center border-b border-border"><div className={cn("w-[70%] max-w-[26px] rounded-t-[4px] transition-colors", i === hover ? "bg-fg/60" : i === trend.length - 1 ? "bg-fg/85" : "bg-fg/25")} style={{ height: h }} /></div>
+            <div className="flex justify-center border-b border-border"><div className={cn("w-[70%] max-w-[26px] rounded-t-[4px] transition-colors", i === hover ? "bg-mark/60" : i === trend.length - 1 ? "bg-mark/85" : "bg-mark/25 dark:bg-mark/40")} style={{ height: h }} /></div>
             <div className="h-[17px] pt-0.5 text-center text-[10px] leading-[15px] text-fg-subtle">{monthOf(m.month, "short")}</div>
             {hover === i && (
               <div className={cn("pointer-events-none absolute z-10 whitespace-nowrap rounded-md border border-border bg-panel px-2 py-1 text-left text-[11.5px] shadow-pop", i < 2 ? "left-0" : i > 9 ? "right-0" : "left-1/2 -translate-x-1/2")} style={{ bottom: Math.min(h + 22, height - 20) }}>
@@ -124,7 +124,7 @@ function AbcLarge({ figure: f, onOpen }: { figure: RadarFigure; onOpen?: () => v
   );
 }
 const abcUrl = (key: AbcFilter) => `/stock?abc=${key}`;
-const Bar = ({ bp, light }: { bp: number; light?: boolean }) => <span className="mb-1 block h-1.5 rounded-full bg-subtle"><span className={cn("block h-1.5 rounded-full", light ? "bg-fg/30" : "bg-fg/80")} style={{ width: `${bp ? Math.max(2, bp / 100) : 0}%` }} /></span>;
+const Bar = ({ bp, light }: { bp: number; light?: boolean }) => <span className="mb-1 block h-1.5 rounded-full bg-subtle"><span className={cn("block h-1.5 rounded-full", light ? "bg-mark/30 dark:bg-mark/45" : "bg-mark/80")} style={{ width: `${bp ? Math.max(2, bp / 100) : 0}%` }} /></span>;
 
 /** The same with the money in stock beside the sales, and what the two say together. */
 function AbcDetail({ groups }: { groups: AbcGroup[] }) {

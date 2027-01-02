@@ -131,7 +131,7 @@ function SettingSearch({ entries, q, onQ }: { entries: SettingsEntry[]; q: strin
   };
   return (
     <div>
-      <div className="flex h-11 items-center gap-2.5 rounded-lg border border-border bg-panel px-3.5 shadow-soft focus-within:border-fg/60 focus-within:ring-2 focus-within:ring-fg/10">
+      <div className="flex h-11 items-center gap-2.5 rounded-lg border border-border bg-panel px-3.5 shadow-soft focus-within:border-mark/60 focus-within:ring-2 focus-within:ring-mark/10">
         <Search size={16} className="shrink-0 text-fg-subtle" />
         <input
           ref={input} autoFocus role="combobox" aria-label="Chercher un réglage" aria-expanded={hits.length > 0} aria-controls="setting-hits" aria-activedescendant={hits.length ? `setting-hit-${active}` : undefined}

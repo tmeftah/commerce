@@ -3,8 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/api/theme/icon" vite-ignore />
     <title>Gestion commerciale</title>
+    <!-- colours of the company (api/src/core/theme.ts): a sheet the browser waits for, so that the page never shows others first -->
+    <link rel="stylesheet" href="/api/theme/style.css" vite-ignore />
     <script>
       // apply theme before paint to avoid a flash
       try { if (localStorage.theme === "dark" || (!localStorage.theme && matchMedia("(prefers-color-scheme: dark)").matches)) document.documentElement.classList.add("dark"); } catch {}

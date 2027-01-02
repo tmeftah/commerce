@@ -393,7 +393,7 @@ function DropZone({ onFile, reading, error }: { onFile: (f: File | undefined) =>
         onDragLeave={() => setOver(false)}
         onDrop={(e) => { e.preventDefault(); setOver(false); onFile(e.dataTransfer.files[0]); }}
         className={cn(
-          "flex w-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed bg-panel px-6 py-10 text-center outline-none transition-colors focus-visible:border-fg/50 focus-visible:ring-2 focus-visible:ring-fg/10",
+          "flex w-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed bg-panel px-6 py-10 text-center outline-none transition-colors focus-visible:border-mark/50 focus-visible:ring-2 focus-visible:ring-mark/10",
           over ? "border-fg/60 bg-subtle" : "border-border-strong hover:border-fg/40",
         )}
       >
@@ -438,7 +438,7 @@ function Progress({ job, dryRun }: { job: ImportJob; dryRun?: boolean }) {
         <span className="tnum text-fg-muted">{fmt(job.done)} / {fmt(job.total)} lignes · {pct} %</span>
       </div>
       <div className="mt-2.5 h-1 overflow-hidden rounded-full bg-hover">
-        <div className="h-full rounded-full bg-fg transition-[width] duration-300" style={{ width: `${pct}%` }} />
+        <div className="h-full rounded-full bg-mark transition-[width] duration-300" style={{ width: `${pct}%` }} />
       </div>
     </div>
   );

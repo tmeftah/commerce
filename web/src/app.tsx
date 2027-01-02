@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router";
 import { ShieldOff } from "lucide-react";
 import { Layout } from "@/components/layout";
 import { Spinner } from "@/components/ui/button";
 import { UnsavedGuard } from "@/components/unsaved-guard";
 import { EmptyState } from "@/components/ui/misc";
+import { showLook, showTabIcon } from "@/components/theme";
 import { useAuth } from "@/lib/auth";
 import { ChoosePasswordPage } from "@/modules/core/choose-password";
 import { SessionExpired } from "@/modules/core/session-expired";
@@ -29,6 +30,13 @@ export function App() {
   const location = useLocation();
   // bumped when changes are given up: the page starts afresh, even when the next one uses the same screen
   const [epoch, setEpoch] = useState(0);
+
+  const look = me?.appearance;
+  useEffect(() => {
+    if (!look) return;
+    showLook(look);
+    showTabIcon(look);
+  }, [look]);
 
   if (loading) {
     return (

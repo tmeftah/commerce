@@ -14,6 +14,7 @@ export const settingsModule: WebModule = {
   routes: [
     { path: "/settings", element: <SettingsHome /> },
     { path: "/settings/company", element: <SettingsPage page="company" /> },
+    { path: "/settings/appearance", element: <SettingsPage page="appearance" /> },
     { path: "/settings/texts", element: <SettingsPage page="texts" /> },
     { path: "/settings/taxes", element: <SettingsPage page="taxes" /> },
     { path: "/settings/controls", element: <SettingsPage page="controls" /> },

@@ -42,7 +42,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
     >
       {loading ? <Spinner /> : icon}
       {children}
-      {shortcut && <Kbd className={cn("ml-1", variant === "primary" && "border-white/20 bg-white/10 text-current dark:border-black/20 dark:bg-black/10")}>{shortcut}</Kbd>}
+      {shortcut && <Kbd className={cn("ml-1", variant === "primary" && "[&_kbd]:border-current/20 [&_kbd]:bg-current/10 [&_kbd]:text-current")}>{shortcut}</Kbd>}
     </button>
   ),
 );

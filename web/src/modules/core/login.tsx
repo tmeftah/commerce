@@ -1,11 +1,14 @@
 import { useState } from "react";
-import { ApiError } from "@/lib/api";
-import { useAuth } from "@/lib/auth";
+import { useQuery } from "@tanstack/react-query";
+import { api, ApiError } from "@/lib/api";
+import { useAuth, type Appearance } from "@/lib/auth";
+import { CompanyMark } from "@/components/company-mark";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
 
 export function LoginPage() {
   const { login } = useAuth();
+  const logo = useQuery({ queryKey: ["theme"], queryFn: () => api.get<Appearance>("/theme") });
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -28,7 +31,7 @@ export function LoginPage() {
     <div className="flex h-full items-center justify-center bg-bg px-4">
       <div className="w-full max-w-[360px]">
         <div className="mb-8 flex flex-col items-center gap-3 text-center">
-          <div className="flex size-10 items-center justify-center rounded-lg bg-accent text-[15px] font-bold text-accent-fg shadow-soft">G</div>
+          <CompanyMark logo={logo.data?.logo} large />
           <div>
             <h1 className="text-[17px] font-semibold tracking-[-0.02em]">Connexion</h1>
             <p className="mt-1 text-[12.5px] text-fg-muted">Gestion commerciale</p>

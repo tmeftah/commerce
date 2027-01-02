@@ -22,3 +22,4 @@ export * from "./ledger/taxresult";
 export * from "./ledger/files";
 export * from "./ledger/vat";
 export * from "./ask";
+export * from "./theme";

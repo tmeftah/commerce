@@ -242,7 +242,7 @@ export function DemoPlayer({ demo, compactEnd, onLeave }: { demo: Demo; compactE
       </div>
 
       <div className="border-t border-border">
-        <div className="flex h-[3px] bg-muted" aria-hidden><div className="bg-accent transition-[width] duration-300" style={{ width: `${(Math.min(n, demo.steps.length) / demo.steps.length) * 100}%` }} /></div>
+        <div className="flex h-[3px] bg-muted" aria-hidden><div className="bg-mark transition-[width] duration-300" style={{ width: `${(Math.min(n, demo.steps.length) / demo.steps.length) * 100}%` }} /></div>
         <div className="flex min-h-[60px] items-center gap-3 px-4 py-2.5">
           <div className="min-w-0 flex-1 text-[13.5px] leading-snug" aria-live="polite">
             {mode === "idle" ? <span className="text-fg-muted">{demo.summary}</span> : over ? <span className="text-fg-muted">Terminé.</span> : step && (

@@ -4,8 +4,9 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /*
- * Design tokens — a near-monochrome palette. Color is reserved for meaning
- * (status, destructive actions), never for decoration.
+ * Design tokens — a near-monochrome palette. Status colours carry a meaning and never change. The others are those of
+ * the theme « Encre »: a company's own theme (shared/src/theme.ts, served by /api/theme/style.css) replaces them.
+ * `accent` fills buttons, with `accent-fg` on it; `mark` is for shapes without letters: bars, switches, outlines.
  */
 @theme {
   --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
@@ -23,6 +24,7 @@
   --color-fg-subtle: var(--fg-subtle);
   --color-accent: var(--accent);
   --color-accent-fg: var(--accent-fg);
+  --color-mark: var(--mark);
   --color-ring: var(--ring);
   --color-ok: var(--ok);
   --color-warn: var(--warn);
@@ -60,6 +62,7 @@
   --fg-subtle: #6b6b75;
   --accent: #18181b;
   --accent-fg: #ffffff;
+  --mark: #18181b;
   --ring: #18181b;
   --ok: #2f8a5b;
   --warn: #b7791f;
@@ -81,6 +84,7 @@
   --fg-subtle: #8b8b95;
   --accent: #ededf0;
   --accent-fg: #0c0c0e;
+  --mark: #ededf0;
   --ring: #ededf0;
   --ok: #4ade80;
   --warn: #fbbf24;

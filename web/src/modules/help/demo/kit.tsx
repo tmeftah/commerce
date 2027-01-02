@@ -22,7 +22,7 @@ export function Screen({ nav, title, number, status, back, actions, children, ov
 }) {
   return (
     <div className="flex h-full w-full overflow-hidden text-[12px]">
-      <aside className="flex w-[146px] shrink-0 flex-col gap-2 border-r border-border bg-bg px-2 py-3">
+      <aside className="app-menu flex w-[146px] shrink-0 flex-col gap-2 border-r border-border bg-bg px-2 py-3 text-fg">
         <div className="flex items-center gap-2 px-1.5 pb-1">
           <span className="flex size-5 items-center justify-center rounded bg-accent text-[10px] font-bold text-accent-fg">E</span>
           <span className="truncate text-[11px] font-semibold">Entreprise Exemple</span>
@@ -54,7 +54,7 @@ export function Btn({ children, primary, keys, icon }: { children: ReactNode; pr
     <span className={cn("inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[12px] font-medium shadow-soft", primary ? "bg-accent text-accent-fg" : "border border-border bg-panel")}>
       {icon}
       {children}
-      {keys && <Kbd className={cn(primary && "[&_kbd]:border-white/20 [&_kbd]:bg-white/10 [&_kbd]:text-current dark:[&_kbd]:border-black/20 dark:[&_kbd]:bg-black/10")}>{keys}</Kbd>}
+      {keys && <Kbd className={cn(primary && "[&_kbd]:border-current/20 [&_kbd]:bg-current/10 [&_kbd]:text-current")}>{keys}</Kbd>}
     </span>
   );
 }
@@ -72,7 +72,7 @@ export function Box({ label, value, placeholder, caret, className, right, picker
   return (
     <div className={cn("flex min-w-0 flex-col gap-1", className)}>
       {label && <span className="text-[11px] font-medium text-fg-muted">{label}</span>}
-      <span className={cn("flex h-7 w-full items-center overflow-hidden whitespace-nowrap rounded-md border bg-panel px-2 text-[12px] shadow-soft", caret ? "border-fg/60 ring-2 ring-fg/10" : "border-border", right && "justify-end tnum")}>
+      <span className={cn("flex h-7 w-full items-center overflow-hidden whitespace-nowrap rounded-md border bg-panel px-2 text-[12px] shadow-soft", caret ? "border-mark/60 ring-2 ring-mark/10" : "border-border", right && "justify-end tnum")}>
         {value || (!caret && <span className="text-fg-subtle">{placeholder}</span>)}
         {caret && <span className="ml-px h-3.5 w-px animate-pulse bg-fg" />}
         {picker && <ChevronsUpDown size={12} className="ml-auto shrink-0 text-fg-subtle" />}

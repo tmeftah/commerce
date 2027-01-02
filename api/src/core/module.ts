@@ -17,6 +17,7 @@ import { can, loadPermissions, requirePerm } from "./auth";
 import { noteRoutes, NOTES, questionRoutes, searchNotes } from "./notes";
 import { RADAR, radarRoutes } from "./radar";
 import { audit, closingSettings, DEFAULT_COMPANY, getSetting, setSetting, userListFilters } from "./services";
+import { appearanceSettings } from "./theme";
 import { auditLog, listFilters, rolePermissions, roles, sessions, tableLayouts, userRoles, users } from "./schema";
 
 const P = {
@@ -273,6 +274,7 @@ const companyInput = z.object(
 );
 
 const settingsRoutes = new Hono<AppEnv>()
+  .route("/appearance", appearanceSettings)
   .get("/company", (c) => c.json(getSetting("company", DEFAULT_COMPANY)))
   .put("/company", requirePerm(P.settings), async (c) => {
     const input = await body(c, companyInput);

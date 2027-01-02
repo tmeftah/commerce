@@ -250,7 +250,7 @@ export function DataTable<T>({
                 c.className,
               )}
             >
-              {ci === 0 && <span className="absolute inset-y-1 left-0 w-[2px] rounded-r bg-fg opacity-0 group-data-[active]:opacity-100" />}
+              {ci === 0 && <span className="absolute inset-y-1 left-0 w-[2px] rounded-r bg-mark opacity-0 group-data-[active]:opacity-100" />}
               {c.cell(row)}
               {menu && ci === cols.length - 1 && (
                 // in the margin of the row: takes no room from the columns

@@ -188,6 +188,7 @@ export const BOOK: Chapter[] = [
     flow: [{ label: "Changer un réglage", article: "regler-l-application" }, { label: "Ses imprimés", article: "modeles-impression" }, { label: "Sauvegarder", article: "sauvegardes" }, { label: "Savoir qui a fait quoi", article: "journal-activite" }],
     sections: [
       { article: "regler-l-application" },
+      { article: "apparence" },
       { article: "automatismes" },
       { article: "modeles-impression" },
       { article: "formules-modele", shot: null },

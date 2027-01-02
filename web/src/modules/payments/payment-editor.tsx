@@ -360,7 +360,7 @@ function MethodPicker({ value, onChange }: { value: PaymentMethod; onChange: (m:
               else if (/^[1-6]$/.test(e.key)) { e.preventDefault(); onChange(PAYMENT_METHODS[Number(e.key) - 1]); }
             }}
             className={cn(
-              "flex h-7 items-center justify-center gap-1 rounded text-[12px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-fg/20",
+              "flex h-7 items-center justify-center gap-1 rounded text-[12px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-mark/20",
               value === m ? "bg-panel font-medium text-fg shadow-soft" : "text-fg-muted hover:text-fg",
             )}
             title={`${i + 1}`}
