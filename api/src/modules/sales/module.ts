@@ -262,9 +262,10 @@ const documentsRoutes = new Hono<AppEnv>()
   })
   .post("/:id/cancel", requirePerm(SP.cancel), async (c) => {
     const user = c.get("user");
-    const d = getDoc(idParam(c));
-    assertDoc(user, d.type, "view");
+    const id = idParam(c);
+    assertDoc(user, getDoc(id).type, "view");
     const { reason, received } = await body(c, z.object({ reason: zStr(500), received: z.boolean().optional() }));
+    const d = getDoc(id); // read after the body: a second click may have cancelled it meanwhile
     if (d.type === "invoice" && received) throw conflict("Le client a déjà cette facture : faites un avoir au lieu de l'annuler.");
     if (d.status !== "validated") throw conflict("Seul un document validé peut être annulé (supprimez un brouillon).");
     const active = db
@@ -383,7 +384,7 @@ const customersRoutes = new Hono<AppEnv>()
     const p = pageQuery(c);
     const where = and(searchWords(customers.search, p.q), c.req.query("active") === "all" ? undefined : eq(customers.isActive, true));
     // written out: in a select on one table, `${customers.id}` becomes a bare "id", which the subquery takes for its own
-    const invoiced = sql<number>`(select coalesce(sum(total), 0) from sales_documents d where d.customer_id = customers.id and d.type = 'invoice' and d.status = 'validated')`;
+    const invoiced = sql<number>`(select coalesce(sum(case when d.type = 'credit_note' then -d.total else d.total end), 0) from sales_documents d where d.customer_id = customers.id and d.type in ('invoice', 'credit_note') and d.status = 'validated')`;
     const order = sorting(c.req.query("sort"), {
       code: byText(customers.code), name: byText(customers.name), city: byText(customers.city), phone: byText(customers.phone), mf: byText(customers.matriculeFiscal), disc: customers.discountBp, ca: invoiced,
     }, [asc(customers.name), asc(customers.id)]);
@@ -397,9 +398,9 @@ const customersRoutes = new Hono<AppEnv>()
       .from(customers).where(where).orderBy(...order.orderBy).limit(p.pageSize).offset(p.offset).all();
     const total = db.select({ n: count() }).from(customers).where(where).get()!.n;
     const sum = db
-      .select({ sum: sql<number>`coalesce(sum(${salesDocuments.total}), 0)` })
+      .select({ sum: sql<number>`coalesce(sum(case when ${salesDocuments.type} = 'credit_note' then -${salesDocuments.total} else ${salesDocuments.total} end), 0)` })
       .from(salesDocuments).innerJoin(customers, eq(customers.id, salesDocuments.customerId))
-      .where(and(where, eq(salesDocuments.type, "invoice"), eq(salesDocuments.status, "validated"))).get()!.sum;
+      .where(and(where, inArray(salesDocuments.type, ["invoice", "credit_note"]), eq(salesDocuments.status, "validated"))).get()!.sum;
     return c.json(paged(items, total, p, { ca: sum }, order.sorts));
   })
   .get("/next-code", requirePerm(SP.customersManage), (c) =>
