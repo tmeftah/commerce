@@ -1,4 +1,4 @@
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq, gt, lt } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { buildTejXml, FILERS, formatAmount, periodEnd, periodLabel, tejFileName, type Filer } from "@app/shared";
@@ -13,7 +13,7 @@ import { suppliers } from "../products/schema";
 import type { ApiModule, AppEnv } from "../types";
 import { buildDossier, dossierLabel, dossierName, dossierPreview, periodsBetween } from "./dossier";
 import { accountingFacts, accountingStory } from "./ask";
-import { accountingRadar } from "./radar";
+import { accountingRadar, monthsToFollow } from "./radar";
 import { taxDeclarations, tejFiles } from "./schema";
 import { blockers, declarationMonths, declarationRow, declarationView, journal, loadDeclaration, taxSettings, withholdings, yearOverview } from "./service";
 import { tejFile, tejFilesOf, tejMonth } from "./tej";
@@ -72,7 +72,9 @@ const declarations = new Hono<AppEnv>()
   .get("/", requirePerm(AC.view), (c) => {
     const year = c.req.query("year") ?? localToday().slice(0, 4);
     if (!/^20\d{2}$/.test(year)) throw notFound("Année introuvable.");
-    return c.json({ year, items: yearOverview(year) });
+    const today = localToday();
+    const before = year === today.slice(0, 4) ? monthsToFollow(today).filter((p) => p < `${year}-01` && declarationRow(p)?.status !== "filed") : [];
+    return c.json({ year, items: yearOverview(year, before) });
   })
   .get("/:period", requirePerm(AC.view), (c) => c.json(declarationView(periodParam(c.req.param("period")))))
   .put("/:period", requirePerm(AC.edit), async (c) => {
@@ -142,10 +144,15 @@ const declarations = new Hono<AppEnv>()
       if (row?.status !== "filed") throw conflict("Cette déclaration n'est pas déposée.");
       const later = tx.select({ period: taxDeclarations.period }).from(taxDeclarations).where(and(eq(taxDeclarations.status, "filed"), gt(taxDeclarations.period, period))).orderBy(taxDeclarations.period).all().at(-1);
       if (later) throw conflict(`La déclaration de ${periodLabel(later.period)} est déposée et reprend ce mois : rouvrez-la d'abord.`);
-      // closed further by hand since: that decision stands
-      if (closingSettings(tx).closedUntil === periodEnd(period)) setSetting("closing", { closedUntil: row.previousClosedUntil }, tx);
+      // closed further by hand since: that decision stands. Months filed in another order stay closed
+      if (closingSettings(tx).closedUntil === periodEnd(period)) {
+        const filed = tx.select({ period: taxDeclarations.period }).from(taxDeclarations).where(and(eq(taxDeclarations.status, "filed"), lt(taxDeclarations.period, period))).orderBy(taxDeclarations.period).all().at(-1);
+        const closedUntil = [row.previousClosedUntil, filed && periodEnd(filed.period)].filter((d) => !!d).sort().at(-1) ?? null;
+        setSetting("closing", { closedUntil }, tx);
+      }
+      // what was filed stays on the row: the next one is a rectification of it
       tx.update(taxDeclarations)
-        .set({ status: "draft", snapshot: null, filedOn: null, reference: null, filedBy: null, previousClosedUntil: null, reopened: row.reopened + 1, updatedAt: nextVersion(row.updatedAt) })
+        .set({ status: "draft", previousClosedUntil: null, reopened: row.reopened + 1, updatedAt: nextVersion(row.updatedAt) })
         .where(eq(taxDeclarations.id, row.id)).run();
       audit(c.get("user"), "reopen", ENTITY, row.id, `Déclaration ${periodLabel(period)} rouverte : ${reason}`, { reason, filedOn: row.filedOn, reference: row.reference, snapshot: row.snapshot }, tx);
     });

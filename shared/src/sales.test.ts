@@ -21,6 +21,10 @@ describe("money", () => {
     expect(parseAmount("1 234,5")).toBe(1234500);
     expect(parseAmount("0,001")).toBe(1);
     expect(parseAmount("abc")).toBeNull();
+    // pasted from elsewhere, with thousands
+    expect(parseAmount("1.234,500")).toBe(1234500);
+    expect(parseAmount("1,234,567.5 DT")).toBe(1234567500);
+    expect(parseAmount("1.23,5")).toBeNull();
     expect(parseQty("2,5")).toBe(2500);
     expect(parseRate("19 %")).toBe(1900);
   });
@@ -66,10 +70,14 @@ describe("words", () => {
     expect(numberToWords(200)).toBe("deux cents");
     expect(numberToWords(1534)).toBe("mille cinq cent trente-quatre");
     expect(numberToWords(200000)).toBe("deux cent mille");
+    expect(numberToWords(80000)).toBe("quatre-vingt mille");
+    expect(numberToWords(80_000_000)).toBe("quatre-vingts millions");
   });
   it("spells amounts", () => {
     expect(amountToWords(1534779)).toBe("mille cinq cent trente-quatre dinars et sept cent soixante-dix-neuf millimes");
     expect(amountToWords(1000)).toBe("un dinar");
+    expect(amountToWords(2_000_000_000)).toBe("deux millions de dinars");
+    expect(amountToWords(1_500_000_000)).toBe("un million cinq cent mille dinars");
   });
 });
 
@@ -131,6 +139,16 @@ describe("prices of TTC lists", () => {
       expect(d.tax).toBe(sum(d.taxGroups.map((g) => g.amount)));
       for (const l of d.lines) expect(Math.min(l.gross, l.discount, l.net, l.fodec, l.tax)).toBeGreaterThanOrEqual(0);
       for (const g of d.taxGroups) expect(Math.abs(g.amount - (g.base * g.rateBp) / 10_000)).toBeLessThan(3); // two running totals: with and without FODEC
+    }
+  });
+
+  it("never make a TVA at 0 %, with FODEC either", () => {
+    // 2 916 × 1,223 TTC, FODEC only: the rounding went into a TVA of −0,001
+    for (const [ttc, qty] of [[1_223, 2916], [999, 7], [10_010, 3]]) {
+      const d = computeDocument([line(ttc, qty, { taxBp: 0, fodec: true, discountBp: 500 })]);
+      expect(d.tax).toBe(0);
+      expect(d.lines[0].tax).toBe(0);
+      expect(d.total).toBe(d.net + d.fodec);
     }
   });
 

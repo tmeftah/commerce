@@ -123,7 +123,7 @@ export const SALES: Article[] = [
         "Cliquez sur {{Transformer en…}} ([[t]]), puis {{Avoir}}.",
         "Gardez seulement les articles et les quantités concernés.",
         "{{Retour en stock}} : laissez coché si la marchandise revient, décochez si c'est une simple baisse de prix.",
-        "Validez. L'avoir vient en déduction de la facture.",
+        "Validez. L'avoir vient en déduction de la facture, dont il porte le numéro et la date une fois imprimé.",
       ] },
       { t: "h", x: "La facture était déjà payée" },
       { t: "p", x: "L'avoir reste disponible sur le compte du client. Utilisez-le sur une autre facture ouverte avec {{Utiliser l'avoir}} ([[i]]), ou remboursez-le depuis l'avoir avec {{Rembourser}}." },

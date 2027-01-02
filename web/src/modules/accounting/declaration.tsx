@@ -113,11 +113,11 @@ function Editor({ period }: { period: string }) {
           <span className="flex items-center gap-2.5">
             <button onClick={back} className="rounded p-0.5 text-fg-subtle hover:bg-hover hover:text-fg" title="Retour (Esc)"><ArrowLeft size={16} /></button>
             {capital(periodLabel(period))}
-            <Badge tone={filed ? "ok" : late ? "danger" : "neutral"}>{filed ? "Déposée" : blocked ? "En cours" : late ? "Non déposée" : "À déposer"}</Badge>
+            {!d.earlier && <Badge tone={filed ? "ok" : late ? "danger" : "neutral"}>{filed ? "Déposée" : blocked ? "En cours" : late ? "Non déposée" : "À déposer"}</Badge>}
             {d.reopened > 0 && !filed && <Badge tone="warn">Rectificative</Badge>}
           </span>
         }
-        subtitle={filed ? `Déposée le ${formatDate(d.filedOn)}${d.filedByName ? ` par ${d.filedByName}` : ""}${d.reference ? ` · n° ${d.reference}` : ""}` : `À déposer avant le ${formatDate(d.deadline)}`}
+        subtitle={filed ? `Déposée le ${formatDate(d.filedOn)}${d.filedByName ? ` par ${d.filedByName}` : ""}${d.reference ? ` · n° ${d.reference}` : ""}` : d.earlier ? `Déposée le ${formatDate(d.earlier.filedOn)}, puis rouverte : à déposer de nouveau` : `À déposer avant le ${formatDate(d.deadline)}`}
         actions={
           <>
             <Button size="icon" variant="ghost" onClick={() => go(-1)} title="Mois précédent (PgUp)" aria-label="Mois précédent"><ChevronLeft size={15} /></Button>
@@ -146,6 +146,8 @@ function Editor({ period }: { period: string }) {
             <Card title="À payer">
               <div className="text-[24px] font-semibold tracking-[-0.03em] tnum">{formatAmount(shown.total)} <span className="text-[13px] font-normal text-fg-muted">DT</span></div>
               <DescList className="mt-3" items={[
+                { label: "Déjà déclaré", value: <span className="tnum">{formatAmount(d.earlier?.total)}</span>, hidden: !d.earlier },
+                { label: "Reste à payer", value: <span className="font-medium tnum">{formatAmount(Math.max(0, shown.total - (d.earlier?.total ?? 0)))}</span>, hidden: !d.earlier },
                 { label: "TVA à payer", value: <span className="tnum">{formatAmount(shown.vat.due)}</span> },
                 { label: "Crédit de TVA", value: <span className="tnum">{formatAmount(shown.vat.credit)}</span>, hidden: !shown.vat.credit },
                 { label: "Pénalité estimée", value: <span className="tnum text-danger">{formatAmount(d.penalty)}</span>, hidden: !d.penalty },
@@ -154,7 +156,7 @@ function Editor({ period }: { period: string }) {
               {d.books && <Slot name="declaration.payment" period={period} books={d.books} />}
             </Card>
             {!filed && <Checks checks={d.checks} />}
-            <Inputs v={v} previousCredit={d.previousCredit} typed={filed ? null : d.typedInBooks} editable={editable} errors={form.errors} set={set} />
+            <Inputs v={v} previousCredit={d.previousCredit} provisional={d.previousProvisional} typed={filed ? null : d.typedInBooks} editable={editable} errors={form.errors} set={set} />
           </div>
         </div>
       </div>
@@ -200,7 +202,7 @@ function Drift({ d }: { d: DeclarationView }) {
 
 type SetInput = <K extends keyof DeclarationInputs>(k: K, x: DeclarationInputs[K]) => void;
 
-function Inputs({ v, previousCredit, typed, editable, errors, set }: { v: DeclarationInputs; previousCredit: number; typed: TypedInBooks | null; editable: boolean; errors: Record<string, string>; set: SetInput }) {
+function Inputs({ v, previousCredit, provisional, typed, editable, errors, set }: { v: DeclarationInputs; previousCredit: number; provisional: boolean; typed: TypedInBooks | null; editable: boolean; errors: Record<string, string>; set: SetInput }) {
   const amount = (k: "exports" | "vatWithheld" | "vatDeductionOther" | "vatRepayOther" | "payrollGross" | "salaryTax" | "salaryCss", label: string, hint?: string) => (
     <Field label={label} hint={hint} error={errors[`inputs.${k}`]}><AmountInput value={v[k]} onValue={(n) => set(k, n ?? 0)} /></Field>
   );
@@ -249,7 +251,7 @@ function Inputs({ v, previousCredit, typed, editable, errors, set }: { v: Declar
       </Card>
       <Card title="Autres éléments">
         <div className="flex flex-col gap-3">
-          <Field label="Crédit de TVA du mois précédent" hint={v.openingCredit == null ? `Repris de la déclaration précédente : ${formatAmount(previousCredit)}` : <>Saisi à la main. Videz le champ pour reprendre la déclaration précédente.</>}>
+          <Field label="Crédit de TVA du mois précédent" hint={v.openingCredit == null ? `${provisional ? "Calculé d'après le mois précédent, pas encore déposé" : "Repris de la déclaration précédente"} : ${formatAmount(previousCredit)}` : <>Saisi à la main. Videz le champ pour reprendre la déclaration précédente.</>}>
             <AmountInput value={v.openingCredit} placeholder={formatAmount(previousCredit)} onValue={(n) => set("openingCredit", n)} />
           </Field>
           {amount("vatWithheld", "TVA retenue par des clients publics", "25 % de la TVA, avec leur certificat.")}

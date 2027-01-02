@@ -293,7 +293,7 @@ function payment(kind: PrintKind): PrintTemplate {
     add(5.5, [["A", 1, "{Ligne.Date}", cell], ["B", 2, "{Ligne.Libelle}", cell], ["D", 2, "{Ligne.Numero}", cell], ["F", 1, "{Ligne.Debit}", { ...cellR, noZero: true }], ["G", 2, "{Ligne.Credit}", { ...cellR, noZero: true }], ["I", 1, "{Ligne.Solde}", cellR]], { band: "line" });
     add(7, [["A", 5, "Solde au {Releve.Au}", last], ["F", 1, "{Totaux.Debit}", { ...last, ...right }], ["G", 2, "{Totaux.Credit}", { ...last, ...right }], ["I", 1, "{Releve.Solde}", { ...last, ...right }]], { keep: true });
     add(9, [["A", 9, "{Releve.SoldeSens} : {Releve.SoldeSansSigne} DT", { size: 9, b: true }]], { keep: true });
-    add(5, [["A", 9, "Dont effets remis non encore encaissés : {Releve.EffetsEnCours} DT.", { size: 7.5, color: GREY }]], { if: "Releve.EffetsEnCours>0" });
+    add(5, [["A", 9, "Effets non encore encaissés, déjà déduits du solde : {Releve.EffetsEnCours} DT.", { size: 7.5, color: GREY }]], { if: "Releve.EffetsEnCours>0" });
   } else {
     side([[], [], []], third);
     add(6);

@@ -72,8 +72,8 @@ describe("demo data", () => {
   it("counts per row in the lists, not over the whole table", async () => {
     const list = async (url: string) => (await gerant.get(url)).data.items as any[];
     for (const c of (await list("/sales/customers?active=all")).slice(0, 5)) {
-      const mine = await list(`/sales/documents?type=invoice&status=validated&pageSize=200&customerId=${c.id}`);
-      expect(c.invoiced, c.name).toBe(mine.reduce((sum, d) => sum + d.total, 0));
+      const total = async (type: string) => (await list(`/sales/documents?type=${type}&status=validated&pageSize=200&customerId=${c.id}`)).reduce((sum, d) => sum + d.total, 0);
+      expect(c.invoiced, c.name).toBe(await total("invoice") - await total("credit_note"));
     }
     for (const s of await list("/products/suppliers?active=all")) {
       expect(s.productCount, s.name).toBe((await list(`/products/items?active=all&pageSize=200&supplierId=${s.id}`)).length);

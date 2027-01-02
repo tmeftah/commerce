@@ -87,7 +87,7 @@ const WITHHOLDING_GROUPS = {
 
 /** Withholdings made (suppliers) or undergone (customers), one by one or summed per month, year, party or rate. */
 function listWithholdings(kind: PartyKind, qs: Record<string, string | undefined>, p: ReturnType<typeof pageQuery>) {
-  const groupBy = qs.groupBy && qs.groupBy in WITHHOLDING_GROUPS ? (qs.groupBy as keyof typeof WITHHOLDING_GROUPS) : null;
+  const groupBy = qs.groupBy && Object.hasOwn(WITHHOLDING_GROUPS, qs.groupBy) ? (qs.groupBy as keyof typeof WITHHOLDING_GROUPS) : null;
   const partyId = Number(qs.partyId) || null;
   const partyCol = kind === "customer" ? payments.customerId : payments.supplierId;
   // a cancelled payment or a bounced cheque withheld nothing
@@ -236,10 +236,11 @@ const paymentRoutes = new Hono<AppEnv>()
   })
   .put("/:id/certificate", async (c) => {
     const user = c.get("user");
-    const p = loadPayment(idParam(c));
+    const id = idParam(c);
+    const { withholdingRef, withholdingCode } = await body(c, certificateInput);
+    const p = loadPayment(id);
     if (!p) throw notFound("Règlement introuvable.");
     assertKind(user, p.partyKind, "edit");
-    const { withholdingRef, withholdingCode } = await body(c, certificateInput);
     if (p.status !== "validated") throw conflict("Ce règlement est annulé.");
     if (!p.withholding) throw conflict("Ce règlement n'a pas de retenue à la source.");
     db.transaction((tx) => {
@@ -251,10 +252,11 @@ const paymentRoutes = new Hono<AppEnv>()
   })
   .post("/:id/cancel", requirePerm(PAY.cancel), async (c) => {
     const user = c.get("user");
-    const p = loadPayment(idParam(c));
+    const id = idParam(c);
+    const { reason } = await body(c, z.object({ reason: zStr(500) }));
+    const p = loadPayment(id); // read after the body: it may have been cancelled or deposited meanwhile
     if (!p) throw notFound("Règlement introuvable.");
     assertKind(user, p.partyKind, "view");
-    const { reason } = await body(c, z.object({ reason: zStr(500) }));
     if (p.status !== "validated") throw conflict("Ce règlement est déjà annulé.");
     if (p.instrumentStatus === "deposited") throw conflict("Cet effet est sur un bordereau de remise : retirez-le du bordereau d'abord.");
     db.transaction((tx) => {
@@ -404,9 +406,9 @@ export const paymentsModule: ApiModule = {
         const res = db.transaction((tx) => {
           const kinds = tx.selectDistinct({ k: payments.partyKind }).from(payments).where(inArray(payments.id, input.ids)).all();
           for (const k of kinds) assertKind(user, k.k, "view");
-          const depositId = instrumentAction(tx, input.ids, input.action, input, user.id);
-          audit(user, `instrument.${input.action}`, "payments.payment", input.ids.length === 1 ? input.ids[0] : null, `${input.ids.length} effet(s)`, { ids: input.ids, reason: input.reason, depositId }, tx);
-          return { depositId };
+          const { depositId, freed } = instrumentAction(tx, input.ids, input.action, input, user.id);
+          audit(user, `instrument.${input.action}`, "payments.payment", input.ids.length === 1 ? input.ids[0] : null, `${input.ids.length} effet(s)`, { ids: input.ids, date: input.date, reason: input.reason, depositId, ...(freed.length ? { freed } : {}) }, tx);
+          return { depositId, freed };
         });
         return c.json(res);
       })
