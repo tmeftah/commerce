@@ -66,7 +66,7 @@ export const PAYMENTS: Article[] = [
     blocks: [
       { t: "steps", items: [
         "Sur la facture fournisseur, cliquez sur {{Régler}} ([[e]]).",
-        "Vérifiez la [retenue à la source](retenue-source) proposée : elle est déduite de ce que vous versez.",
+        "Vérifiez la [retenue à la source](retenue-source) proposée dès que le règlement, ou une facture qu'il paie, atteint le seuil : elle est déduite de ce que vous versez.",
         "Choisissez le mode de paiement et enregistrez.",
         "Imprimez le certificat de retenue et remettez-le au fournisseur.",
       ] },

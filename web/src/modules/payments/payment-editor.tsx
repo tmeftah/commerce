@@ -41,7 +41,8 @@ interface FormState {
   dueDate: string;
   reference: string;
   notes: string;
-  withholding: boolean;
+  /** null = as proposed from the amount, the invoices paid and the supplier's card. */
+  withholding: boolean | null;
   /** Position in the offered rates; null = the one proposed for this party. */
   withholdingRate: number | null;
   withholdingRef: string;
@@ -70,7 +71,7 @@ function NewPayment() {
   const form = useForm<FormState>({
     partyId: Number(params.get("partyId")) || null, partyName: "", direction: kind ? (params.get("refund") ? (NORMAL_DIRECTION[kind] === "in" ? "out" : "in") : NORMAL_DIRECTION[kind]) : "in",
     date: todayISO(), method: "cash", value: 0, instrumentNumber: "", bank: "", drawer: "", dueDate: "", reference: "", notes: "",
-    withholding: false, withholdingRate: null, withholdingRef: "", withholdingBase: null,
+    withholding: null, withholdingRate: null, withholdingRef: "", withholdingBase: null,
   });
   const { values: v, set, errors } = form;
   const [alloc, setAlloc] = useState<Record<number, number>>({});
@@ -96,21 +97,21 @@ function NewPayment() {
   const offered = useMemo(() => offeredRates(settings.data?.withholdingRates.length ? settings.data.withholdingRates : [{ label: "Achats", bp: 100 }], usual), [settings.data, usual]);
   const rateIndex = v.withholdingRate ?? offered.proposed;
   const rate = offered.rates[rateIndex];
-  const withholding = normal && v.withholding ? roundHalfUp((base * rate.bp) / BP) : 0;
+  const noStamp = (amount: number, stamp: number) => amount - (withStamp ? 0 : stamp);
+  // the threshold is reached by the payment, or by an invoice it pays even in part
+  const reached = Math.max(proposedBase, ...docs.filter((d) => (alloc[d.id] ?? 0) > 0).map((d) => noStamp(d.total, d.stamp)));
+  const withhold = v.withholding ?? (kind === "supplier" && normal && !!settings.data && v.value > 0 && reached >= settings.data.withholdingThreshold && usual !== NO_WITHHOLDING && (settings.data.withholdingRates.length > 0 || !!usual));
+  const withholding = normal && withhold ? roundHalfUp((base * rate.bp) / BP) : 0;
   const amount = v.value - withholding;
 
-  // coming from an invoice: settle what is left on it, with the retenue when it applies
+  // coming from an invoice: settle what is left on it
   useEffect(() => {
     // the supplier's card says what is withheld: wait for it
     if (preset.current || !docs.length || !settings.data || !kind || party.isPending) return;
     preset.current = true;
     const doc = documentId ? docs.find((d) => d.id === documentId) : null;
     if (!doc) return;
-    form.setValues((f) => {
-      const rs = kind === "supplier" && normal && doc.remaining - (settings.data!.withholdingOnStamp ? 0 : doc.stamp) >= settings.data!.withholdingThreshold
-        && usual !== NO_WITHHOLDING && (settings.data!.withholdingRates.length > 0 || !!usual);
-      return { ...f, value: doc.remaining, withholding: rs };
-    });
+    form.setValues((f) => ({ ...f, value: doc.remaining }));
     form.setDirty(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [docs, settings.data, party.isPending]);
@@ -125,7 +126,7 @@ function NewPayment() {
         throw new FormError({ partyId: kind === "customer" ? "Choisissez un client." : "Choisissez un fournisseur." });
       }
       const allocations = docs.filter((d) => (alloc[d.id] ?? 0) > 0).map((d) => ({ documentId: d.id, amount: alloc[d.id] }));
-      const typedBase = normal && v.withholding && v.withholdingBase != null; // sent even when 0, to be refused
+      const typedBase = normal && withhold && v.withholdingBase != null; // sent even when 0, to be refused
       const body = {
         partyKind: kind, direction: v.direction, partyId: v.partyId, date: v.date, method: v.method, amount,
         withholdingBase: withholding ? base : 0, withholdingBp: withholding || typedBase ? rate.bp : 0, withholdingRef: v.withholdingRef || null, withholdingCode: withholding && kind === "supplier" ? rate.code ?? null : null,
@@ -196,7 +197,7 @@ function NewPayment() {
                 label={v.partyName || party.data?.name}
                 invalid={!!errors.partyId}
                 autoFocus={!v.partyId}
-                onChange={(p) => { form.setValues((f) => ({ ...f, partyId: p.id, partyName: p.name, withholdingBase: null, withholdingRate: null })); setManual(false); }}
+                onChange={(p) => { form.setValues((f) => ({ ...f, partyId: p.id, partyName: p.name, withholding: null, withholdingBase: null, withholdingRate: null })); setManual(false); }}
                 onPicked={() => setTimeout(() => document.getElementById("pay-value")?.focus(), 30)}
               />
               {errors.partyId && <div className="mt-1 text-[11.5px] text-danger">{errors.partyId}</div>}
@@ -210,7 +211,7 @@ function NewPayment() {
             </Card>
             <Card title="Règlement">
               <div className="grid grid-cols-2 gap-3">
-                <Field label={normal && v.withholding ? "Montant réglé (TTC)" : "Montant"} error={errors.amount}>
+                <Field label={normal && withhold ? "Montant réglé (TTC)" : "Montant"} error={errors.amount}>
                   <AmountInput id="pay-value" className="h-9 text-[15px] font-medium" value={v.value || null} onValue={(n) => set("value", n ?? 0)} suffix="DT" autoFocus={!!v.partyId} />
                 </Field>
                 <Field label="Date" error={errors.date}>
@@ -259,14 +260,14 @@ function NewPayment() {
               {normal ? (
                 <div className="flex flex-col gap-3">
                   <Checkbox
-                    checked={v.withholding}
+                    checked={withhold}
                     onChange={(b) => form.setValues((f) => ({ ...f, withholding: b, withholdingBase: null }))}
                     label={kind === "supplier" ? "Retenir à la source" : "Retenue subie (client)"}
                     hint={kind === "supplier"
                       ? usual === NO_WITHHOLDING ? "Aucune retenue d'habitude pour ce fournisseur, d'après sa fiche." : `Proposée à partir de ${formatAmount(settings.data.withholdingThreshold)} DT TTC${withStamp ? "" : ", hors timbre"}.`
                       : "Le client a retenu une part du montant et vous remet un certificat."}
                   />
-                  {v.withholding && (
+                  {withhold && (
                     <div className="grid grid-cols-2 gap-3">
                       <Field label="Taux" error={errors.withholdingCode} hint={kind === "supplier" && party.data && !usual ? "Régime du fournisseur non précisé : 1,5 % est le cas général, 1 % vaut pour une société imposée à 20 %. À fixer dans sa fiche." : undefined}>
                         <Select value={rateIndex} onChange={(e) => set("withholdingRate", Number(e.target.value))}>
