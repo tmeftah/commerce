@@ -128,6 +128,7 @@ the host in `./data` (the SQLite DB) and `./backups`. Migrations run automatical
 | `backup`, `backups` | Back up production now / list backups |
 | `restore FILE=…` | Restore a backup. A damaged file, or one that isn't from this app, is refused and nothing changes. The current DB, latest entries included, is kept as `data/commerce.db.before-restore-*` |
 | `reset-password LOGIN=… PASS=…` | Reset a user's password |
+| `screens URL=…` | Open every screen of a running instance (see *Tests*) |
 | `install`, `test`, `typecheck`, `build`, `clean` | Local tooling |
 
 Admins can also download a backup from *Paramètres → Clôture et sauvegarde*.
@@ -799,6 +800,8 @@ A guided operation of the books opens filled in from an address: `/ledger?operat
    `api/src/db/schema.ts`. Then run `make db-generate NAME=<id>_init`.
 3. **Web.** Create `web/src/modules/<id>/index.tsx` exporting a `WebModule` with the
    same id: nav items (with `g` shortcuts: a letter opens one screen only, a test checks it), routes, ⌘K commands and settings (see *Settings*).
+   Give each screen with `page(() => import("./file"), "Name")` (`web/src/lib/pages.ts`): it is loaded when opened, and a
+   screen that fails leaves the menu usable. What another module needs at once (slots, settings) is imported directly.
    Register it in `web/src/modules/registry.ts`.
 4. **Handbook.** Add its topic to `TOPICS` and its articles in `web/src/modules/help/` (see above).
 
@@ -861,7 +864,7 @@ Press `?` in the app for the full list.
 | `↑ ↓` or `j k`, `Enter` | Move in lists, open |
 | `PgUp PgDn` | Previous / next page |
 | `x` or `Space` | Select rows. Several selected quotes/orders can be merged into one document; selected drafts can be deleted |
-| `Ctrl S` / `Ctrl Enter` | Save |
+| `Ctrl S` / `Ctrl Enter` | Save, in a window too |
 | `Esc` | Leave the field, then the page (back to where you came from) |
 | `Alt 1…5` | Jump to a section of the product form |
 | `Ctrl Enter` / `Esc` | Product import: next step / previous step |
@@ -888,7 +891,14 @@ last run. The analysis, the checks made on screen and how to add a situation are
 
 ```sh
 make test   # shared maths (vitest) + API integration tests on a throwaway SQLite DB
+APP_PASSWORD=… make screens URL=http://localhost:8080   # before a release: every screen, in a real Chrome
 ```
+
+`web/scripts/screens.mjs` opens every route of the modules, with the first records found for those of a document or a client
+and a few pages of the handbook (about 130 screens, 3 minutes). It fails on an error in the console (content policy included), a 5xx, a missing file, a
+blank screen or one that does not load, and names the screen. It changes nothing: a request that would write is stopped
+in the browser. `APP_USER` (default `admin`) picks the user, `CHROME` the browser; a second argument of the script keeps the
+routes that match it. A route with a new kind of parameter goes in `FILL`; those left out are listed at the end.
 
 `api/src/controls.test.ts` covers the business controls: double billing, sales at a loss or free,
 late stock counts, credit notes (limits, dates, rounding, stock, TVA), turnover, closing, concurrent edits, credit notes used on other invoices, credit
