@@ -83,6 +83,55 @@ describe("two requests at once", () => {
   });
 });
 
+describe("costs", () => {
+  const zero = (v: number, q = 10) => buy("receipt", [line(v, q, 0)]);
+
+  it("of a receipt without price are not those of a mistake cancelled since", async () => {
+    const v = await article("CMP-A");
+    await buy("receipt", [line(v, 10, 10_000)]);
+    const wrong = await buy("receipt", [line(v, 10, 90_000)]);
+    await zero(v);
+    expect((await level("CMP-A")).cost).toBe(50_000);
+    await cancel("purchases", wrong.id);
+    expect((await level("CMP-A")).cost).toBe(10_000);
+  });
+
+  it("do not move when goods received without price are invoiced without price", async () => {
+    const v = await article("CMP-B");
+    await buy("receipt", [line(v, 10, 10_000)]);
+    const free = await zero(v);
+    await buy("receipt", [line(v, 10, 70_000)]);
+    expect((await level("CMP-B")).cost).toBe(30_000);
+    await next("purchases", free.id, "invoice");
+    expect((await level("CMP-B")).cost).toBe(30_000);
+  });
+
+  it("forget a wrong first receipt when nothing else is known", async () => {
+    const v = await article("CMP-C");
+    await post(await operation("adjustment", main, [[v, 10]]));
+    const wrong = await buy("receipt", [line(v, 10, 130_000)]);
+    await sale("delivery", [line(v, 1)]);
+    await cancel("purchases", wrong.id);
+    expect((await level("CMP-C")).cost).toBeNull();
+    await buy("receipt", [line(v, 10, 13_000)]);
+    expect((await level("CMP-C")).cost).toBe(13_000);
+  });
+
+  it("stay the same after an unrelated receipt is entered and cancelled", async () => {
+    const offer = (purchasePrice: number) => ({ suppliers: [{ supplierId: supplier, purchasePrice, isPreferred: true }] });
+    const sku = "CMP-D";
+    const p = ok(await admin.post("/products/items", { sku, name: sku, type: "stock", variants: [{ sku }], ...offer(10_000) }));
+    const v = p.variants[0].id;
+    await post(await operation("adjustment", main, [[v, 10]]));
+    ok(await admin.put(`/products/items/${p.id}`, { ...p, ...offer(20_000) }));
+    await sale("delivery", [line(v, 2)]);
+    await buy("receipt", [line(v, 8, 30_000)]);
+    expect((await level(sku)).cost).toBe(25_000);
+    await cancel("purchases", (await buy("receipt", [line(v, 8, 99_000)])).id);
+    expect((await level(sku)).cost).toBe(25_000);
+  });
+});
+
 describe("services", () => {
   it("never enter the stock when the invoice of a BL or a receipt is cancelled", async () => {
     const v = await article("SERV-1");

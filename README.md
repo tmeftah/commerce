@@ -495,6 +495,7 @@ Rules:
   - The supplier's invoice has the last word: goods received at 20 and invoiced at 25 are valued at 25.
     Validation warns about the difference, and cancelling the invoice brings the receipt price back.
   - A receipt at price 0 leaves the CMP unchanged, and validation warns about it.
+  - There is one computation, a replay of the ledger (`recomputeAverageCost`), so that what is cancelled leaves no trace in the cost.
 - Only products of type "Article stocké" are tracked; services and consumables are not.
 
 ### ABC analysis

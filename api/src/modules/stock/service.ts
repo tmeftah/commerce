@@ -73,7 +73,7 @@ export interface MovementInput {
   sourceLineId?: number | null;
   reference?: string | null;
   userId?: number | null;
-  /** Actual unit cost (receipts); defaults to the article's current cost. */
+  /** Actual unit cost (receipts), null when the price isn't known; left out: the article's current cost. */
   unitCost?: number | null;
 }
 
@@ -83,15 +83,6 @@ export function currentCost(tx: Tx, variantId: number, productId?: number): numb
   if (avg != null) return avg;
   const pid = productId ?? tx.select({ p: variants.productId }).from(variants).where(eq(variants.id, variantId)).get()?.p;
   return pid ? bestCost(variantId, pid, tx) : null;
-}
-
-/** Average cost before a receipt, when none is stored yet: what the stock on hand was entered at. */
-function costOnHand(tx: Tx, variantId: number): number | null {
-  const stored = tx.select({ c: stockCosts.avgCost }).from(stockCosts).where(eq(stockCosts.variantId, variantId)).get()?.c;
-  if (stored != null) return stored;
-  // not the supplier price: validating the receipt may just have changed it
-  const last = tx.select({ c: stockMovements.unitCost }).from(stockMovements).where(eq(stockMovements.variantId, variantId)).orderBy(desc(stockMovements.id)).limit(1).get()?.c;
-  return last ?? currentCost(tx, variantId);
 }
 
 const storeCost = (tx: Tx, variantId: number, avgCost: number) =>
@@ -144,19 +135,23 @@ const isReturn = (m: { kind: MovementKind; sourceType: string | null; sourceLine
 /**
  * Rebuilds the CMP from the movements, as if the cancelled receipts and the goods sent back to the
  * supplier had never come in: taking one receipt out of an average can't be done on the average alone.
+ * Until the first receipt the goods are worth their reference cost; a receipt without price changes nothing.
  */
 function recomputeAverageCost(tx: Tx, variantId: number) {
-  const moves = tx.all<{ id: number; quantity: number; kind: MovementKind; unitCost: number | null; sourceType: string | null; sourceLineId: number | null; cancelled: number }>(sql`
-    select m.id, m.quantity, m.kind, m.unit_cost as unitCost, m.source_type as sourceType, m.source_line_id as sourceLineId,
+  const moves = tx.all<{ id: number; quantity: number; kind: MovementKind; unitCost: number | null; sourceType: string | null; sourceId: number; sourceLineId: number | null; cancelled: number }>(sql`
+    select m.id, m.quantity, m.kind, m.unit_cost as unitCost, m.source_type as sourceType, m.source_id as sourceId, m.source_line_id as sourceLineId,
       (m.source_type = 'purchases' and exists (select 1 from purchase_documents d where d.id = m.source_id and d.status = 'cancelled')) as cancelled
     from stock_movements m where m.variant_id = ${variantId} order by m.id`);
   const { taken, rest } = returnedReceipts(tx, moves);
   let onHand = 0;
   let avg: number | null = null;
-  let removed = false;
+  let bought = false;
+  // receipts that count for nothing in the end: until they went, the other movements carried their cost
+  const removed = new Set<number>();
   for (const m of moves) {
     if (m.cancelled) {
-      removed = true;
+      if (m.kind === "receipt") removed.add(m.sourceId);
+      else removed.delete(m.sourceId);
       continue;
     }
     if (isReturn(m)) {
@@ -167,25 +162,20 @@ function recomputeAverageCost(tx: Tx, variantId: number) {
     }
     const back = taken.get(m.id) ?? 0;
     const quantity = m.quantity - back;
-    if (back) removed = true;
+    if (back) removed.add(m.sourceId);
     if (back && !quantity) continue;
-    if (m.kind === "receipt" && m.unitCost) {
+    if (m.kind === "receipt") {
       const held = Math.max(0, onHand);
-      avg = avg == null ? m.unitCost : Math.round((held * avg + quantity * m.unitCost) / (held + quantity));
-    } else if (!removed || quantity > 0) avg ??= m.unitCost || null; // later outputs carry the cost of what was removed
+      if (m.unitCost) {
+        avg = avg == null ? m.unitCost : Math.round((held * avg + quantity * m.unitCost) / (held + quantity));
+        bought = true;
+      }
+    } else if (!bought && !removed.size) avg = m.unitCost ?? avg;
     onHand += quantity;
   }
-  if (avg != null) storeCost(tx, variantId, avg);
+  // nothing was ever bought: the reference cost goes on, and follows the supplier's price
+  if (avg != null && (bought || taken.size)) storeCost(tx, variantId, avg);
   else tx.delete(stockCosts).where(eq(stockCosts.variantId, variantId)).run();
-}
-
-/** CMP after receiving `qty` at `unitCost`: (stock × CMP + qty × cost) / (stock + qty). */
-function updateAverageCost(tx: Tx, variantId: number, qty: number, unitCost: number) {
-  if (qty <= 0) return;
-  const onHand = Math.max(0, tx.select({ q: sql<number>`coalesce(sum(${stockLevels.quantity}), 0)` }).from(stockLevels).where(eq(stockLevels.variantId, variantId)).get()!.q);
-  const prev = costOnHand(tx, variantId) ?? unitCost;
-  const avg = onHand + qty > 0 ? Math.round((onHand * prev + qty * unitCost) / (onHand + qty)) : unitCost;
-  storeCost(tx, variantId, avg);
 }
 
 export function levelOf(tx: Tx, variantId: number, warehouseId: number): number {
@@ -229,7 +219,7 @@ export function postMovements(tx: Tx, moves: MovementInput[], opts: { check?: { 
     if (!m.quantity) continue;
     const productId = tx.select({ p: variants.productId }).from(variants).where(eq(variants.id, m.variantId)).get()?.p;
     if (!productId) throw notFound("Article introuvable.");
-    tx.insert(stockMovements).values({ ...m, unitCost: m.unitCost ?? currentCost(tx, m.variantId, productId) }).run();
+    tx.insert(stockMovements).values({ ...m, unitCost: m.unitCost === undefined ? currentCost(tx, m.variantId, productId) : m.unitCost }).run();
     tx.insert(stockLevels)
       .values({ variantId: m.variantId, warehouseId: m.warehouseId, quantity: m.quantity })
       .onConflictDoUpdate({ target: [stockLevels.variantId, stockLevels.warehouseId], set: { quantity: sql`${stockLevels.quantity} + ${m.quantity}` } })
@@ -490,14 +480,15 @@ export function onPurchaseDocumentValidated(tx: Tx, doc: PurchaseDocumentEvent, 
     for (const v of sent) recomputeAverageCost(tx, v);
     return;
   }
+  const received = new Set<number>();
   for (const l of lines) {
     const qty = quantityToMove(tx, "purchases", l);
     if (qty <= 0) continue;
     const unitCost = l.quantity ? Math.round(((l.net + l.fodecAmount) * 1000) / l.quantity) : 0;
-    // no price on the receipt: the goods come in at the current average, which stays as it is
-    if (unitCost > 0) updateAverageCost(tx, l.variantId!, qty, unitCost);
-    postMovements(tx, [{ ...base, variantId: l.variantId!, quantity: qty, kind: "receipt", sourceLineId: l.id, unitCost: unitCost || costOnHand(tx, l.variantId!) }]);
+    postMovements(tx, [{ ...base, variantId: l.variantId!, quantity: qty, kind: "receipt", sourceLineId: l.id, unitCost: unitCost || null }]);
+    received.add(l.variantId!);
   }
+  for (const v of received) recomputeAverageCost(tx, v);
 }
 
 /**
@@ -538,9 +529,9 @@ export function repriceReceipts(tx: Tx, documentId: number) {
         inv.left -= n;
         left -= n;
       }
-      const own = r.cost || currentCost(tx, r.variantId) || 0;
-      const unitCost = Math.round((value + left * own) / r.moved);
-      if (!unitCost) continue;
+      // received without a price: what is not invoiced yet is worth what was invoiced, or nothing is known
+      const priced = r.cost ? r.moved : r.moved - left;
+      const unitCost = priced ? Math.round((value + (r.cost ? left * r.cost : 0)) / priced) || null : null;
       const changed = tx.run(sql`update stock_movements set unit_cost = ${unitCost} where source_type = 'purchases' and source_line_id = ${r.id} and kind = 'receipt' and unit_cost is not ${unitCost}`).changes;
       if (changed) touched.add(r.variantId);
     }
