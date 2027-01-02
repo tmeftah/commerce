@@ -142,6 +142,15 @@ function recomputeAverageCost(tx: Tx, variantId: number) {
     select m.id, m.quantity, m.kind, m.unit_cost as unitCost, m.source_type as sourceType, m.source_id as sourceId, m.source_line_id as sourceLineId,
       (m.source_type = 'purchases' and exists (select 1 from purchase_documents d where d.id = m.source_id and d.status = 'cancelled')) as cancelled
     from stock_movements m where m.variant_id = ${variantId} order by m.id`);
+  // of a cancelled receipt, what a credit note had sent back stays in: the credit note takes it off
+  const gone = new Map<number, number>();
+  for (const m of moves) if (m.cancelled && m.kind === "receipt_cancel") gone.set(m.sourceLineId!, (gone.get(m.sourceLineId!) ?? 0) - m.quantity);
+  for (const m of moves) {
+    if (!m.cancelled || m.kind !== "receipt" || m.quantity <= (gone.get(m.sourceLineId!) ?? 0)) continue;
+    m.quantity -= gone.get(m.sourceLineId!) ?? 0;
+    m.cancelled = 0;
+    gone.delete(m.sourceLineId!);
+  }
   const { taken, rest } = returnedReceipts(tx, moves);
   let onHand = 0;
   let avg: number | null = null;
@@ -419,10 +428,20 @@ export function onSalesDocumentCancelled(tx: Tx, doc: SalesDocumentEvent, user: 
     .having(sql`sum(${stockMovements.quantity}) <> 0`)
     .all();
   const base = { date: doc.date, sourceType: "sales" as const, userId: user?.id ?? null };
+  // goods that a credit note already brought back (invoice made from the order, beside this BL) don't come back twice
+  const out = new Map<number, number>(); // by chain: two lines of a BL may share one
+  const back = (m: (typeof moved)[number]) => {
+    if (m.quantity > 0 || !m.sourceLineId) return -m.quantity;
+    const root = chainRoot(tx, "sales", m.sourceLineId).id;
+    const left = out.get(root) ?? stillOut(tx, "sales", m.sourceLineId);
+    const quantity = Math.max(0, Math.min(-m.quantity, left));
+    out.set(root, left - quantity);
+    return quantity;
+  };
   postMovements(
     tx,
     moved.map((m) => ({
-      ...base, variantId: m.variantId, warehouseId: m.warehouseId, quantity: -m.quantity,
+      ...base, variantId: m.variantId, warehouseId: m.warehouseId, quantity: back(m),
       kind: kinds[1],
       sourceId: doc.id, sourceLineId: m.sourceLineId, reference: doc.number,
     })),
@@ -550,8 +569,18 @@ export function onPurchaseDocumentCancelled(tx: Tx, doc: PurchaseDocumentEvent, 
     .where(and(eq(stockMovements.sourceType, "purchases"), eq(stockMovements.sourceId, doc.id), inArray(stockMovements.kind, ["receipt", "purchase_return"])))
     .all();
   const base = { date: doc.date, sourceType: "purchases" as const, userId: user?.id ?? null };
+  // what a credit note already sent back (invoice made from the order, beside this receipt) doesn't leave twice
+  const held = new Map<number, number>();
+  const leaving = (m: (typeof moved)[number]) => {
+    if (m.kind !== "receipt" || !m.sourceLineId) return m.quantity;
+    const root = chainRoot(tx, "purchases", m.sourceLineId).id;
+    const left = held.get(root) ?? stillOut(tx, "purchases", m.sourceLineId);
+    const quantity = Math.max(0, Math.min(m.quantity, left));
+    held.set(root, left - quantity);
+    return quantity;
+  };
   const back = moved.map((m) => ({
-    ...base, variantId: m.variantId, warehouseId: m.warehouseId, quantity: -m.quantity,
+    ...base, variantId: m.variantId, warehouseId: m.warehouseId, quantity: -leaving(m),
     kind: m.kind === "receipt" ? ("receipt_cancel" as const) : ("purchase_return_cancel" as const),
     sourceId: doc.id, sourceLineId: m.sourceLineId, reference: doc.number, unitCost: m.unitCost,
   }));

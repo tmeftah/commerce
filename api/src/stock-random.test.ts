@@ -177,8 +177,10 @@ class World {
     if (chain.docs.some((d) => d.alive && d.from === doc.id)) return expect(r.status).toBe(409);
     ok(r);
     const sign = chain.module === "sales" ? -1 : 1;
-    this.move(this.key(chain, doc), -sign * doc.moved);
-    doc.moved = 0;
+    // a credit note may already have given back what this document moved
+    const undone = doc.type === "credit_note" ? doc.moved : Math.min(doc.moved, this.total(chain));
+    this.move(this.key(chain, doc), -sign * undone);
+    doc.moved -= undone;
     doc.alive = false;
     if (doc.type === "credit_note" || doc.type === "order") return;
     for (const d of chain.docs.filter((x) => x.alive && (x.type === "delivery" || x.type === "receipt")).sort((a, b) => a.id - b.id)) {

@@ -167,3 +167,17 @@ describe("services", () => {
     expect(run("select * from stock_costs where variant_id = ?", service)).toEqual([]);
   });
 });
+
+describe("credit notes", () => {
+  it("don't send goods back twice when their receipt is cancelled afterwards", async () => {
+    const v = await article("RETOUR-1");
+    await buy("receipt", [line(v, 10, 20_000)]);
+    const o = await buy("order", [line(v, 10, 60_000)]);
+    const r = await next("purchases", o.id, "receipt");
+    const inv = await next("purchases", o.id, "invoice");
+    await next("purchases", inv.id, "credit_note", (d) => ({ ...d, lines: d.lines.map((l: any) => ({ ...l, quantity: 6_000 })) }));
+    expect(await level("RETOUR-1")).toMatchObject({ onHand: 14 });
+    await cancel("purchases", r.id);
+    expect(await level("RETOUR-1")).toMatchObject({ onHand: 10, cost: 20_000 });
+  });
+});
