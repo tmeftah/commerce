@@ -47,6 +47,11 @@ const column = (head: FileCell[], ...tests: RegExp[]) => {
   return -1;
 };
 
+/** A balance or a total of the statement, not an operation. « TOTAL ENERGIES » and « REPORT ECHEANCE » are operations. */
+const BALANCE = /^(ancien |nouveau )?solde( (au|du|de|a|en|initial|final|precedent|anterieur|reporte|crediteur|debiteur|comptable|ouverture|cloture)\b.*)?$|^(sous.?)?total( (au|du|de|des|general|debits?|credits?|mouvements?|operations?|page|periode|mois)\b.*)?$|^(a )?report(er)?( (a nouveau|solde|de la page|page|du|au)\b.*)?$/;
+/** Nothing there (empty, a dash), or an amount. */
+const readable = (c: FileCell | undefined) => !/\d/.test(String(c ?? "")) || readMoney(c) !== null;
+
 export interface StatementLine { date: string; label: string; amount: number }
 /** `skipped`: rows with an amount that could not be read. An error is what to tell the user. */
 export function readBankStatement(rows: FileCell[][]): { lines: StatementLine[]; skipped: number; error?: string } {
@@ -58,21 +63,27 @@ export function readBankStatement(rows: FileCell[][]): { lines: StatementLine[];
   const [debit, credit] = [column(head, /debit/), column(head, /credit/)];
   const amount = column(head, /montant|amount/);
   const side = column(head, /^sens$|^d ?\/ ?c$/);
+  const body = rows.slice(at + 1);
+  const two = debit >= 0 && credit >= 0;
+  // most banks write a debit without sign, some with a minus: a sign the others don't have is a correction
+  const turned = (i: number) => { const all = body.map((r) => readMoney(r[i])).filter((n) => n); return all.filter((n) => n! < 0).length * 2 > all.length ? -1 : 1; };
+  const signs = two ? [turned(debit), turned(credit)] : [1, 1];
   const lines: StatementLine[] = [];
   let skipped = 0;
-  for (const r of rows.slice(at + 1)) {
+  for (const r of body) {
     const text = String(r[label >= 0 && label !== date ? label : -1] ?? "").replace(/\s+/g, " ").trim();
     const day = readDay(r[date]);
     let value: number | null;
-    if (debit >= 0 && credit >= 0) {
-      const [d, c] = [readMoney(r[debit]), readMoney(r[credit])];
-      value = d || c ? Math.abs(c ?? 0) - Math.abs(d ?? 0) : null;
-    } else {
+    if (two) value = signs[1]! * (readMoney(r[credit]) ?? 0) - signs[0]! * (readMoney(r[debit]) ?? 0);
+    else {
       value = readMoney(r[amount]);
       if (value && side >= 0 && /^d/.test(plain(r[side]))) value = -Math.abs(value);
     }
     // totals and balances are not operations
-    if (!value || /^(ancien |nouveau )?solde|^total|report/.test(plain(text))) continue;
+    const said = plain(text);
+    if (BALANCE.test(said) || (!day && /solde|total|report/.test(said))) continue;
+    if (!(two ? [r[debit], r[credit]] : [r[amount]]).every(readable)) { if (day) skipped++; continue; }
+    if (!value) continue;
     if (!day) { skipped++; continue; }
     lines.push({ date: day, label: (text || "Opération bancaire").slice(0, 400), amount: value });
   }

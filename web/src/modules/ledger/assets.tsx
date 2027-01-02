@@ -86,6 +86,7 @@ function AssetDialog({ asset: a, from, tabs, start, manage, onClose }: { asset?:
   const done = { form: f, invalidate: REFRESH, onSuccess: onClose };
   const save = useSave(() => { const body = { ...v, rateBp: v.rateBp ?? 0, notes: v.notes || null }; return a ? api.put(`${LEDGER}/assets/${a.id}`, body) : api.post(`${LEDGER}/assets`, body); }, { ...done, success: "Immobilisation enregistrée" });
   const remove = useSave(() => api.del(`${LEDGER}/assets/${a!.id}`), { ...done, success: "Immobilisation supprimée" });
+  const back = useSave(() => api.del(`${LEDGER}/assets/${a!.id}/dispose`), { ...done, success: "Cession annulée : le bien est de nouveau dans les livres" });
   const submit = () => {
     if (!manage) return;
     const missing = { ...(!v.account && { account: "Requis." }), ...(!v.cost && { cost: "Montant requis." }) };
@@ -100,6 +101,7 @@ function AssetDialog({ asset: a, from, tabs, start, manage, onClose }: { asset?:
       footer={
         <>
           {a && !locked && <span className="mr-auto flex gap-2"><Button icon={<HandCoins size={14} />} onClick={() => setDisposing(true)}>Vendu ou mis au rebut</Button><Button variant="danger" size="icon" aria-label="Supprimer" title="Supprimer" onClick={async () => { if (await confirm({ title: `Supprimer « ${a.label} » ?`, message: `À faire seulement pour une erreur de saisie. ${a.invoice ? "Son prix redevient un achat ordinaire. " : ""}Un bien vendu ou cassé reste dans la liste : choisissez « Vendu ou mis au rebut ».`, danger: true, confirmLabel: "Supprimer" })) remove.mutate(undefined); }}><Trash2 size={14} /></Button></span>}
+          {a?.disposedOn && manage && <Button className="mr-auto" loading={back.isPending} onClick={async () => { if (await confirm({ title: `Annuler la cession de « ${a.label} » ?`, message: "Pour une erreur de bien, de date ou de prix. Le bien revient dans la liste et l'écriture de sa sortie disparaît.", confirmLabel: "Annuler la cession" })) back.mutate(undefined); }}>Annuler la cession</Button>}
           <Button variant="ghost" onClick={onClose} shortcut="escape">{locked ? "Fermer" : "Annuler"}</Button>
           {!locked && <Button variant="primary" type="submit" loading={save.isPending} shortcut="mod+enter">Enregistrer</Button>}
         </>

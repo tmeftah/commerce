@@ -20,6 +20,26 @@ describe("files of banks and of other programs", () => {
     ]);
     expect(r).toEqual({ lines: [{ date: "2026-03-02", label: "COMMISSION", amount: -11_900 }, { date: "2026-03-04", label: "VIR RECU", amount: 500_000 }], skipped: 1 });
   });
+  it("keeps the operations that look like a total, and says what it could not read", () => {
+    const r = readBankStatement([
+      ["Date", "Libellé", "Débit", "Crédit"],
+      ["31/01/2026", "SOLDE AU 31/01/2026", "", "1 000,000"],
+      ["02/02/2026", "TOTAL ENERGIES TUNISIE", "80,000", "-"],
+      ["03/02/2026", "REPORT ECHEANCE PRET", "12,000", null],
+      ["04/02/2026", "SOLDE FACTURE 12", null, "250,000"],
+      ["05/02/2026", "ILLISIBLE", "1O,500", null],
+      ["28/02/2026", "TOTAL DES MOUVEMENTS", "92,000", "250,000"],
+      ["28/02/2026", "NOUVEAU SOLDE", null, "1 158,000"],
+      [null, "Total général", "92,000", "250,000"],
+    ]);
+    expect(r.lines.map((l) => [l.label, l.amount])).toEqual([["TOTAL ENERGIES TUNISIE", -80_000], ["REPORT ECHEANCE PRET", -12_000], ["SOLDE FACTURE 12", 250_000]]);
+    expect(r.skipped).toBe(1);
+  });
+  it("takes a minus in the debits as the habit of the bank, or as a correction when it stands alone", () => {
+    const of = (...debits: string[]) => readBankStatement([["Date", "Libellé", "Débit", "Crédit"], ...debits.map((d, i) => [`0${i + 1}/03/2026`, "FRAIS", d, null])]).lines.map((l) => l.amount);
+    expect(of("-5,000", "-7,000", "-1,000")).toEqual([-5_000, -7_000, -1_000]);
+    expect(of("5,000", "7,000", "-5,000")).toEqual([-5_000, -7_000, 5_000]);
+  });
   it("reads one signed column, or an amount with its side", () => {
     expect(readBankStatement([["Date", "Description", "Montant"], ["2026-03-02", "A", "-5,5"]]).lines[0].amount).toBe(-5_500);
     expect(readBankStatement([["Date", "Description", "Montant", "Sens"], ["2026-03-02", "A", "5,5", "D"], ["2026-03-02", "B", 5.5, "C"]]).lines.map((l) => l.amount)).toEqual([-5_500, 5_500]);

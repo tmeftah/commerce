@@ -59,8 +59,10 @@ export function saveOpening(lines: DraftLine[], user: AuthUser, tx: Tx = db) {
   if (clean.some((l) => /^[67]/.test(l.account))) throw validationError({ lines: "Les soldes de départ n'ont que des comptes de bilan (classes 1 à 5) : les charges et produits repartent à zéro." });
   const gap = clean.reduce((n, l) => n + l.debit - l.credit, 0);
   if (gap) throw validationError({ lines: `Il manque ${formatAmount(Math.abs(gap))} DT au ${gap > 0 ? "crédit" : "débit"} pour que les soldes soient équilibrés.` });
-  tx.delete(ledgerEntries).where(eq(ledgerEntries.sourceKey, "opening")).run();
-  if (clean.length) insertEntry({ journal: "AN", date: start, label: `Soldes au ${frDate(start)}`, sourceKey: "opening", createdBy: user.id, facts: JSON.stringify(balancesBefore(start, tx)) }, clean);
+  keepingStock("", user, tx, () => {
+    tx.delete(ledgerEntries).where(eq(ledgerEntries.sourceKey, "opening")).run();
+    if (clean.length) insertEntry({ journal: "AN", date: start, label: `Soldes au ${frDate(start)}`, sourceKey: "opening", createdBy: user.id, facts: JSON.stringify(balancesBefore(start, tx)) }, clean);
+  });
   // saved empty: a new company, nothing to take over
   saveLedgerSettings({ noOpening: !clean.length }, tx);
   forgetSync();
@@ -165,7 +167,7 @@ export function reopenFrom(period: string, tx: Tx = db) {
   for (const r of raw().all<{ key: string }>("select key from sequences where key like 'ledger.%'")) {
     const [, journal, y] = r.key.split(".");
     if (y < year) continue;
-    const last = raw().get<{ n: string | null }>("select max(number) as n from ledger_entries where journal = ? and number like ?", journal, `${journal}${y.slice(2)}-%`)!.n;
+    const last = raw().get<{ n: string }>("select number as n from ledger_entries where journal = ? and number like ? order by length(number) desc, number desc limit 1", journal, `${journal}${y.slice(2)}-%`)?.n;
     raw().run("update sequences set value = ? where key = ?", last ? Number(last.split("-")[1]) : 0, r.key);
   }
   const start = s.startedOn!.slice(0, 7);
@@ -225,6 +227,9 @@ export function yearChecks(year: string, user: AuthUser, tx: Tx = db): YearCheck
   if (suspense) out.push({ id: "suspense", text: `Compte d'attente : ${formatAmount(suspense)} DT à classer.`, url: accountUrl(A.suspense) });
   const assets = assetsToCreate().filter((a) => a.date <= end).length;
   if (assets) out.push({ id: "assets", text: `${assets} immobilisation${assets > 1 ? "s" : ""} à inscrire : sans elles, l'amortissement est trop petit.`, url: "/ledger/assets" });
+  const due = listAssets(year, tx).reduce((n, a) => n + (a.disposedOn?.slice(0, 4) === year ? 0 : a.amount), 0);
+  const booked = movedBy(`depreciation:${year}`, A.depreciation);
+  if (keyed(`depreciation:${year}`) && booked !== due) out.push({ id: "depreciation", text: `Amortissements : ${formatAmount(booked)} DT enregistrés, ${formatAmount(due)} DT d'après la liste des biens, qui a changé depuis.`, url: "/ledger/assets" });
   const periods = monthStates(year, tx).map((m) => m.period).filter((p) => p >= s.startedOn!.slice(0, 7) && p < localToday().slice(0, 7));
   const missing = runHook("declaration.months", tx, periods, user).flat().filter((d) => d.state === "late" || d.state === "due");
   if (missing.length) out.push({ id: "declarations", text: `${missing.length > 1 ? `${missing.length} déclarations ne sont pas déposées` : "Une déclaration n'est pas déposée"} : ${missing.map((d) => periodLabel(d.period).split(" ")[0]).join(", ")}. Leurs taxes ne sont pas dans les charges.`, url: `/accounting/declarations?year=${year}` });
@@ -271,7 +276,11 @@ export function cutoffLines(year: string, tx: Tx = db) {
   const open = (module: "sales" | "purchases", type: string) => {
     const t = module === "sales" ? "sales_document" : "purchase_document";
     const quota = new ChainQuota(tx, module, "invoice", { validatedOnly: true, until: end });
-    return raw().all<{ id: number; quantity: number; net: number }>(`select l.id, l.quantity, l.net from ${t}_lines l join ${t}s d on d.id = l.document_id where d.type = ? and d.status = 'validated' and d.date between ? and ? and l.quantity > 0 and l.net > 0 order by d.date, d.id, l.position`, type, startedOn(tx), end)
+    // most lines went whole into an invoice nothing came back on: nothing is left of them, without following each chain
+    const invoiced = `select sum(i.quantity) from ${t}_lines i join ${t}s v on v.id = i.document_id where i.source_line_id = l.id and +v.type = 'invoice' and +v.status = 'validated' and v.date <= ?
+      and not exists (select 1 from ${t}_lines c where c.source_line_id = i.id)`;
+    return raw().all<{ id: number; quantity: number; net: number }>(`select l.id, l.quantity, l.net from ${t}_lines l join ${t}s d on d.id = l.document_id where d.type = ? and d.status = 'validated' and d.date between ? and ? and l.quantity > 0 and l.net > 0
+      and l.quantity > coalesce((${invoiced}), 0) order by d.date, d.id, l.position`, type, startedOn(tx), end, end)
       .reduce((n, l) => n + Math.round((l.net * quota.takeUpTo(l.id, l.quantity)) / l.quantity), 0);
   };
   const received = open("purchases", "receipt");
@@ -289,7 +298,7 @@ export function bookCutoff(year: string, user: AuthUser, tx: Tx = db) {
   const { set } = cutoffLines(year, tx);
   const back = new LineSet();
   for (const l of set.lines) back.add(l.account, l.credit - l.debit);
-  removeYearEntry(year, "cutoff", tx);
+  removeYearEntry(year, "cutoff", user, tx);
   yearEntry(`cutoff:${year}`, year, `Livré ou reçu en ${year}, pas encore facturé`, set, user, tx);
   const next = String(Number(year) + 1);
   if (back.lines.length) insertEntry({ journal: "OD", date: `${next}-01-01`, label: `Reprise : livré ou reçu en ${year}, pas encore facturé`, sourceKey: `uncutoff:${year}`, createdBy: user.id }, back.lines);
@@ -300,7 +309,15 @@ function yearEntry(key: string, year: string, label: string, set: LineSet, user:
   tx.delete(ledgerEntries).where(eq(ledgerEntries.sourceKey, key)).run();
   if (set.lines.length) insertEntry({ journal: "OD", date: yearEnd(year), label, sourceKey: key, createdBy: user.id }, set.lines);
 }
-export function bookStock(year: string, value: number, user: AuthUser, tx: Tx = db) {
+/** The stock counted at the end of the years after stays what was counted, when what comes before it changes. */
+function keepingStock(year: string, user: AuthUser, tx: Tx, change: () => void) {
+  const { stock } = ledgerSettings(tx).accounts;
+  const later = raw().all<{ year: string }>("select substr(source_key, 7) as year from ledger_entries where source_key like 'stock:%' and substr(source_key, 7) > ? order by 1", year).map((y) => ({ ...y, value: balanceOf(stock, yearEnd(y.year), tx) }));
+  change();
+  for (const y of later) writeStock(y.year, y.value, user, tx);
+}
+export const bookStock = (year: string, value: number, user: AuthUser, tx: Tx = db) => keepingStock(year, user, tx, () => writeStock(year, value, user, tx));
+function writeStock(year: string, value: number, user: AuthUser, tx: Tx) {
   const A = ledgerSettings(tx).accounts;
   const change = value - (balanceOf(A.stock, yearEnd(year), tx) - movedBy(`stock:${year}`, A.stock));
   yearEntry(`stock:${year}`, year, `Variation du stock ${year}`, new LineSet().add(A.stock, change).add(A.stockChange, -change), user, tx);
@@ -318,7 +335,7 @@ export function bookDepreciation(year: string, user: AuthUser, tx: Tx = db) {
 /** The tax of the year, less what was already paid: withheld by customers, then the instalments. The rest is due. */
 export function bookIncomeTax(year: string, amount: number, user: AuthUser, tx: Tx = db) {
   const A = ledgerSettings(tx).accounts;
-  removeYearEntry(year, "tax", tx);
+  removeYearEntry(year, "tax", user, tx);
   const set = new LineSet().add(A.incomeTax, amount);
   let left = amount;
   for (const account of [A.withheldFromUs, A.instalments]) {
@@ -330,10 +347,12 @@ export function bookIncomeTax(year: string, amount: number, user: AuthUser, tx: 
   yearEntry(`tax:${year}`, year, `Impôt sur les bénéfices ${year}`, set, user, tx);
 }
 /** Takes back a step of the year end. */
-export function removeYearEntry(year: string, step: "cutoff" | "stock" | "depreciation" | "tax", tx: Tx = db) {
+export function removeYearEntry(year: string, step: "cutoff" | "stock" | "depreciation" | "tax", user: AuthUser, tx: Tx = db) {
   assertOpenEntryDate(yearEnd(year), tx);
   if (step === "cutoff") tx.delete(ledgerEntries).where(eq(ledgerEntries.sourceKey, `uncutoff:${year}`)).run();
-  tx.delete(ledgerEntries).where(eq(ledgerEntries.sourceKey, `${step}:${year}`)).run();
+  const remove = () => void tx.delete(ledgerEntries).where(eq(ledgerEntries.sourceKey, `${step}:${year}`)).run();
+  if (step === "stock") keepingStock(year, user, tx, remove);
+  else remove();
 }
 
 export function closeYear(year: string, user: AuthUser, tx: Tx = db) {

@@ -373,6 +373,7 @@ function routes(w: Awaited<ReturnType<typeof world>>): Record<string, Call[]> {
   on("PUT /ledger/assets/:id", ASSETS, { ids: [w.asset], body: w.assetBody });
   on("DELETE /ledger/assets/:id", ASSETS, { ids: [w.asset] });
   on("POST /ledger/assets/:id/dispose", ASSETS, { ids: [w.asset], body: { date: today, price: 1_000, treasury: "541" } });
+  on("DELETE /ledger/assets/:id/dispose", ASSETS, { ids: [w.asset] });
   on("POST /ledger/closing/months/:period/validate", CLOSE, { ids: [`${Y}-01`] });
   on("POST /ledger/closing/months/:period/reopen", ["ledger.books.reopen"], { ids: [`${Y}-01`], body: { reason: "Essai" } });
   on("PUT /ledger/closing/opening", CLOSE, { body: { lines: [{ account: "541", label: null, debit: 1_000, credit: 0 }, { account: "101", label: null, debit: 0, credit: 1_000 }] } });
