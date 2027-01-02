@@ -442,6 +442,7 @@ function BarcodesInput({ value, onChange }: { value: { code: string; kind: strin
   };
   return (
     <Input
+      aria-label="Codes-barres"
       className="font-mono"
       value={text}
       onFocus={() => setFocused(true)}
@@ -557,10 +558,10 @@ function VariantsEditor({ form, options, setForm, errors }: { form: ProductForm;
             <tbody>
               {form.variants.map((x, i) => (
                 <tr key={x.id ?? `n${i}`} className="border-t border-border">
-                  <td className="p-1.5 pl-2"><Input className="h-7 font-mono text-[12px]" value={x.sku} onChange={(e) => patch(i, { sku: e.target.value.toUpperCase() })} /></td>
-                  <td className="p-1.5"><Input className="h-7" value={x.name ?? ""} onChange={(e) => patch(i, { name: e.target.value || null })} /></td>
+                  <td className="p-1.5 pl-2"><Input aria-label="Référence" className="h-7 font-mono text-[12px]" value={x.sku} onChange={(e) => patch(i, { sku: e.target.value.toUpperCase() })} /></td>
+                  <td className="p-1.5"><Input aria-label="Libellé" className="h-7" value={x.name ?? ""} onChange={(e) => patch(i, { name: e.target.value || null })} /></td>
                   <td className="p-1.5"><BarcodesInput value={x.barcodes} onChange={(b) => patch(i, { barcodes: b })} /></td>
-                  <td className="p-1.5 text-center"><input type="checkbox" className="size-4 accent-[var(--accent)]" checked={x.isActive} onChange={(e) => patch(i, { isActive: e.target.checked })} /></td>
+                  <td className="p-1.5 text-center"><input type="checkbox" aria-label="Actif" className="size-4 accent-[var(--accent)]" checked={x.isActive} onChange={(e) => patch(i, { isActive: e.target.checked })} /></td>
                   <td className="p-1.5 pr-2">
                     <Button size="icon" variant="ghost" className="size-7" title="Supprimer" onClick={() => setForm((f) => ({ ...f, variants: f.variants.filter((_, k) => k !== i) }))}><Trash2 size={13} /></Button>
                   </td>
@@ -645,14 +646,14 @@ function PriceListBlock({
               <tr key={i} className="border-t border-border/70">
                 {variants.length > 0 && (
                   <td className="p-1.5 pl-2">
-                    <Select className="h-7 min-w-[96px]" value={p.variantSku ?? ""} onChange={(e) => onChange(i, { variantSku: e.target.value || null })}>
+                    <Select aria-label="Variante" className="h-7 min-w-[96px]" value={p.variantSku ?? ""} onChange={(e) => onChange(i, { variantSku: e.target.value || null })}>
                       <option value="">Toutes</option>
                       {variants.map((x) => <option key={x.sku} value={x.sku}>{x.name ?? x.sku}</option>)}
                     </Select>
                   </td>
                 )}
-                <td className="p-1.5"><QtyInput className="h-7 min-w-[64px]" value={p.minQty} onValue={(n) => onChange(i, { minQty: n })} suffix={unit} /></td>
-                <td className="p-1.5"><AmountInput autoFocus={p.price == null} className="h-7 min-w-[86px] font-medium" value={p.price} onValue={(n) => onChange(i, { price: n })} /></td>
+                <td className="p-1.5"><QtyInput aria-label="À partir de la quantité" className="h-7 min-w-[64px]" value={p.minQty} onValue={(n) => onChange(i, { minQty: n })} suffix={unit} /></td>
+                <td className="p-1.5"><AmountInput aria-label="Prix" autoFocus={p.price == null} className="h-7 min-w-[86px] font-medium" value={p.price} onValue={(n) => onChange(i, { price: n })} /></td>
                 {showCost && (
                   <td className="p-1.5">
                     <MarkupInput price={p.price} cost={costFor(p.variantSku)} effectiveBp={effectiveBp} includesTax={pl.pricesIncludeTax} onPrice={(price) => onChange(i, { price })} />
@@ -669,8 +670,8 @@ function PriceListBlock({
                     </span>
                   )}
                 </td>
-                <td className="p-1.5"><DateInput dense value={p.validFrom} onValue={(d) => onChange(i, { validFrom: d || null })} clearable /></td>
-                <td className="p-1.5"><DateInput dense after={p.validFrom} value={p.validTo} onValue={(d) => onChange(i, { validTo: d || null })} clearable /></td>
+                <td className="p-1.5"><DateInput dense aria-label="Du" value={p.validFrom} onValue={(d) => onChange(i, { validFrom: d || null })} clearable /></td>
+                <td className="p-1.5"><DateInput dense aria-label="Au" after={p.validFrom} value={p.validTo} onValue={(d) => onChange(i, { validTo: d || null })} clearable /></td>
                 <td className="p-1.5 pr-2"><Button size="icon" variant="ghost" className="size-7" onClick={() => onRemove(i)} title="Supprimer"><X size={13} /></Button></td>
               </tr>
             ))}
@@ -767,17 +768,17 @@ function SuppliersEditor({ rows, options, variants, onChange }: { rows: Supplier
                   </td>
                   {variants.length > 0 && (
                     <td className="p-1.5">
-                      <Select className="h-7" value={r.variantSku ?? ""} onChange={(e) => patch(i, { variantSku: e.target.value || null })}>
+                      <Select aria-label="Variante" className="h-7" value={r.variantSku ?? ""} onChange={(e) => patch(i, { variantSku: e.target.value || null })}>
                         <option value="">Toutes</option>
                         {variants.map((x) => <option key={x.sku} value={x.sku}>{x.name ?? x.sku}</option>)}
                       </Select>
                     </td>
                   )}
-                  <td className="p-1.5"><Input className="h-7 font-mono text-[12px]" value={r.supplierSku ?? ""} onChange={(e) => patch(i, { supplierSku: e.target.value || null })} /></td>
-                  <td className="p-1.5"><AmountInput className="h-7" value={r.purchasePrice} onValue={(n) => patch(i, { purchasePrice: n })} /></td>
-                  <td className="p-1.5"><RateInput className="h-7" value={r.discountBp} onValue={(n) => patch(i, { discountBp: n })} suffix="%" /></td>
-                  <td className="p-1.5"><QtyInput className="h-7" value={r.minQty} onValue={(n) => patch(i, { minQty: n })} /></td>
-                  <td className="p-1.5"><IntInput className="h-7" value={r.leadTimeDays} onValue={(n) => patch(i, { leadTimeDays: n })} /></td>
+                  <td className="p-1.5"><Input aria-label="Réf. fournisseur" className="h-7 font-mono text-[12px]" value={r.supplierSku ?? ""} onChange={(e) => patch(i, { supplierSku: e.target.value || null })} /></td>
+                  <td className="p-1.5"><AmountInput aria-label="Prix achat HT" className="h-7" value={r.purchasePrice} onValue={(n) => patch(i, { purchasePrice: n })} /></td>
+                  <td className="p-1.5"><RateInput aria-label="Remise" className="h-7" value={r.discountBp} onValue={(n) => patch(i, { discountBp: n })} suffix="%" /></td>
+                  <td className="p-1.5"><QtyInput aria-label="Qté min" className="h-7" value={r.minQty} onValue={(n) => patch(i, { minQty: n })} /></td>
+                  <td className="p-1.5"><IntInput aria-label="Délai j" className="h-7" value={r.leadTimeDays} onValue={(n) => patch(i, { leadTimeDays: n })} /></td>
                   <td className="p-1.5 pr-2"><Button size="icon" variant="ghost" className="size-7" onClick={() => onChange(rows.filter((_, k) => k !== i))} title="Retirer"><X size={13} /></Button></td>
                 </tr>
               ))}

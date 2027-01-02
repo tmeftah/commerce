@@ -1,5 +1,5 @@
 import { Popover } from "radix-ui";
-import { forwardRef, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { forwardRef, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronsUpDown, Plus } from "lucide-react";
 import { normalizeSearch } from "@app/shared";
 import { cn } from "@/lib/utils";
@@ -49,6 +49,7 @@ export const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
     const [open, setOpen] = useState(false);
     const [editing, setEditing] = useState(false);
     const [active, setActive] = useState(0);
+    const id = useId();
     const listRef = useRef<HTMLDivElement>(null);
     const anchorRef = useRef<HTMLDivElement>(null);
     const showCreate = !!onCreate && query.trim().length > 0 && !items.some((i) => normalizeSearch(i.label) === normalizeSearch(query));
@@ -78,6 +79,9 @@ export const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
               role="combobox"
               aria-label={ariaLabel}
               aria-expanded={open}
+              aria-controls={open ? id : undefined}
+              aria-activedescendant={open && count > 0 ? `${id}-${active}` : undefined}
+              aria-autocomplete="list"
               aria-invalid={invalid || undefined}
               autoComplete="off"
               spellCheck={false}
@@ -139,13 +143,14 @@ export const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
             onMouseDown={(e) => e.preventDefault()} // keep focus in the input
             className={cn("z-50 w-[var(--radix-popover-trigger-width)] min-w-[240px] overflow-hidden rounded-lg border border-border bg-panel shadow-pop animate-pop", listClassName)}
           >
-            <div ref={listRef} role="listbox" className="max-h-[280px] overflow-y-auto p-1">
+            <div ref={listRef} id={id} role="listbox" tabIndex={-1} aria-label={ariaLabel ?? placeholder} className="max-h-[280px] overflow-y-auto p-1">
               {loading && !items.length && <div className="px-3 py-4 text-center text-[12.5px] text-fg-subtle">Recherche…</div>}
               {!loading && !count && <div className="px-3 py-4 text-center text-[12.5px] text-fg-subtle">{emptyLabel}</div>}
               {items.map((o, i) => (
                 <div
                   key={o.value}
                   role="option"
+                  id={`${id}-${i}`}
                   data-index={i}
                   aria-selected={i === active}
                   onMouseMove={() => setActive(i)}
@@ -162,7 +167,7 @@ export const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
                 </div>
               ))}
               {showCreate && (
-                <div role="option" data-index={items.length} aria-selected={active === items.length} onMouseMove={() => setActive(items.length)} onClick={() => pick(items.length)} className={itemClass}>
+                <div role="option" id={`${id}-${items.length}`} data-index={items.length} aria-selected={active === items.length} onMouseMove={() => setActive(items.length)} onClick={() => pick(items.length)} className={itemClass}>
                   <Plus size={13} className="shrink-0" />
                   <span className="truncate">{createLabel} « {query.trim()} »</span>
                 </div>
