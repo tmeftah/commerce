@@ -292,7 +292,12 @@ function valuesOf(n: Node, env: Env): Value[] {
 
 const AGGREGATES = new Set(["SOMME", "SUM", "NB", "COUNT", "NBVAL", "MIN", "MAX", "MOYENNE", "AVERAGE", "JOINDRE", "TEXTJOIN"]);
 const num = (v: number, k: ValueKind = "number"): Value => ({ v, k });
-const txt = (v: string): Value => ({ v, k: "text" });
+/** A text that doubles from cell to cell would fill the memory of the browser. */
+export const MAX_TEXT = 50_000;
+const txt = (v: string): Value => {
+  if (v.length > MAX_TEXT) throw new FormulaError("#VALEUR!");
+  return { v, k: "text" };
+};
 const bool = (v: boolean): Value => ({ v, k: "bool" });
 const str = (x: Value | undefined) => (x ? formatValue(x) : "");
 /** Amounts and zeros typed by hand make an amount. */

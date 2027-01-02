@@ -267,3 +267,17 @@ describe("the counter in the number of a document", () => {
     for (const kind of PRINT_KIND_IDS) expect(new Sheet(kind, presetTemplate(kind), samplePrintData(kind)).example("Document.NumeroSeul"), kind).toMatch(kind === "payments.statement" ? /^$/ : /^\d{5}$/);
   });
 });
+
+describe("a template that would fill the memory", () => {
+  it("stops at a text no page could hold", () => {
+    const t = presetTemplate("sales.invoice", "blank");
+    const [row] = t.rows;
+    t.cols = [50];
+    t.rows = Array.from({ length: 40 }, (_, r) => ({ ...row, band: "body" as const, cells: [{ t: r ? `=A${r}&A${r}` : "x".repeat(1_000) }] }));
+    const sheet = new Sheet("sales.invoice", t, samplePrintData("sales.invoice"));
+    expect(sheet.text(5, 0, null).text).toHaveLength(32_000);
+    expect(sheet.text(39, 0, null)).toMatchObject({ error: "#VALEUR!" });
+    t.rows[1].cells = [{ t: "{A1}".repeat(60) }];
+    expect(new Sheet("sales.invoice", t, samplePrintData("sales.invoice")).text(1, 0, null)).toMatchObject({ error: "#VALEUR!" });
+  });
+});
