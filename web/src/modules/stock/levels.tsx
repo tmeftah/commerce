@@ -88,7 +88,7 @@ export function StockPage() {
       subtitle={warehouseId ? warehouses.data?.find((w) => w.id === warehouseId)?.name : "Tous les dépôts"}
       list={list}
       rowKey={(r) => r.variantId}
-      onOpen={(r) => navigate(movements(r, warehouseId))}
+      onOpen={can("stock.movements.view") ? (r) => navigate(movements(r, warehouseId)) : undefined}
       menu={menu}
       selection={canOrder ? selection : undefined}
       clickSelects
