@@ -46,7 +46,7 @@ export class ChainQuota {
 
   constructor(private tx: Tx, private module: ChainModule, private type: string, private opts: ChainOptions = {}) {}
 
-  /** The line and its ancestors, with what is left on each. */
+  /** The line and its ancestors, with what is left on each. `cross join`: otherwise SQLite reads every document. */
   private chain(lineId: number): number[] {
     const known = this.chains.get(lineId);
     if (known) return known;
@@ -57,7 +57,7 @@ export class ChainQuota {
         union all
         select l.id, l.quantity, l.source_line_id, l.document_id, up.depth + 1 from ${lines} l join up on l.id = up.source_line_id where up.depth < 20
       )
-      select up.id, up.quantity, d.type, ${keptSql(this.module, "up.id")} as kept from up join ${docs} d on d.id = up.document_id order by up.depth`);
+      select up.id, up.quantity, d.type, ${keptSql(this.module, "up.id")} as kept from up cross join ${docs} d on d.id = up.document_id order by up.depth`);
     // a line that is, or comes from, a document of the target type is already there (facture → BL → facture),
     // except what a credit note took back while the goods stayed: that is to be invoiced again
     for (const [depth, r] of rows.entries()) {
@@ -70,6 +70,43 @@ export class ChainQuota {
     const ids = rows.map((r) => r.id);
     this.chains.set(lineId, ids);
     return ids;
+  }
+
+  /**
+   * What is left to invoice on many lines, read at once: the same figures as line by line (see chain.test.ts),
+   * in two queries instead of several per line. Optional, for invoices only.
+   */
+  preload(lineIds: number[]) {
+    if (this.type !== "invoice") throw new Error("ChainQuota.preload: for invoices only.");
+    const { lines, docs } = TABLES[this.module];
+    for (const id of lineIds) this.chains.set(id, []);
+    const rows = this.tx.all<{ start: number; id: number; quantity: number; type: string; kept: number }>(sql`
+      with recursive up(start, id, quantity, source_line_id, document_id, depth) as (
+        select id, id, quantity, source_line_id, document_id, 0 from ${lines} where id in (select value from json_each(${JSON.stringify(lineIds)}))
+        union all
+        select up.start, l.id, l.quantity, l.source_line_id, l.document_id, up.depth + 1 from up cross join ${lines} l on l.id = up.source_line_id where up.depth < 20
+      )
+      select up.start, up.id, up.quantity, d.type, ${keptSql(this.module, "up.id")} as kept from up cross join ${docs} d on d.id = up.document_id order by up.depth`);
+    const carried = new Map(this.tx.all<{ root: number; q: number }>(sql`
+      with recursive tree(root, id) as (
+        select source_line_id, id from ${lines} where source_line_id in (select value from json_each(${JSON.stringify([...new Set(rows.map((r) => r.id))])}))
+        union all
+        select t.root, l.id from tree t cross join ${lines} l on l.source_line_id = t.id
+      )
+      select t.root, sum(l.quantity - ${keptSql(this.module, "l.id")}) as q
+      from tree t cross join ${lines} l on l.id = t.id cross join ${docs} d on d.id = l.document_id
+      where d.type = 'invoice' ${this.conditions()} group by t.root`).map((r) => [r.root, r.q]));
+    for (const r of rows) {
+      this.chains.get(r.start)!.push(r.id);
+      if (!this.left.has(r.id)) this.left.set(r.id, (r.type === "invoice" ? r.kept : r.quantity) - (carried.get(r.id) ?? 0));
+    }
+  }
+
+  /** Which documents `d` count. */
+  private conditions() {
+    return sql`${this.opts.until ? sql`and d.date <= ${this.opts.until}` : sql``}
+        and ${this.opts.validatedOnly ? sql`d.status = 'validated'` : sql`d.status <> 'cancelled'`}
+        ${this.opts.excludeId ? sql`and d.id <> ${this.opts.excludeId}` : sql``}`;
   }
 
   /** Quantity carried into documents of the target type anywhere below a line. */
@@ -87,9 +124,7 @@ export class ChainQuota {
         ${this.type === "credit_note" ? sql`and not ${isCorrectionSql(this.module)}` : sql``}
         ${/* on the invoice itself, its own credit notes; above it, not the goods that were invoiced again */
           this.type !== "credit_note" ? sql`` : own ? sql`and l.source_line_id = ${lineId}` : sql`and not ${isKeptSql}`}
-        ${this.opts.until ? sql`and d.date <= ${this.opts.until}` : sql``}
-        and ${this.opts.validatedOnly ? sql`d.status = 'validated'` : sql`d.status <> 'cancelled'`}
-        ${this.opts.excludeId ? sql`and d.id <> ${this.opts.excludeId}` : sql``}`)!.q;
+        ${this.conditions()}`)!.q;
   }
 
   /** Quantity that validated credit notes brought back from the invoices below a line, without a BL in between. */

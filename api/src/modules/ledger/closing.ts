@@ -271,8 +271,9 @@ export function cutoffLines(year: string, tx: Tx = db) {
   const open = (module: "sales" | "purchases", type: string) => {
     const t = module === "sales" ? "sales_document" : "purchase_document";
     const quota = new ChainQuota(tx, module, "invoice", { validatedOnly: true, until: end });
-    return raw().all<{ id: number; quantity: number; net: number }>(`select l.id, l.quantity, l.net from ${t}_lines l join ${t}s d on d.id = l.document_id where d.type = ? and d.status = 'validated' and d.date between ? and ? and l.quantity > 0 and l.net > 0 order by d.date, d.id, l.position`, type, startedOn(tx), end)
-      .reduce((n, l) => n + Math.round((l.net * quota.takeUpTo(l.id, l.quantity)) / l.quantity), 0);
+    const lines = raw().all<{ id: number; quantity: number; net: number }>(`select l.id, l.quantity, l.net from ${t}_lines l join ${t}s d on d.id = l.document_id where d.type = ? and d.status = 'validated' and d.date between ? and ? and l.quantity > 0 and l.net > 0 order by d.date, d.id, l.position`, type, startedOn(tx), end);
+    quota.preload(lines.map((l) => l.id));
+    return lines.reduce((n, l) => n + Math.round((l.net * quota.takeUpTo(l.id, l.quantity)) / l.quantity), 0);
   };
   const received = open("purchases", "receipt");
   const delivered = open("sales", "delivery");
