@@ -26,6 +26,7 @@ export const CHANGELOG: Release[] = [
       { kind: "better", topic: "start", text: "**Alertes du tableau de bord** : {{Que faire ?}} ouvre la situation qui correspond.", article: "situations" },
       { kind: "fixed", topic: "start", text: "**Recherche du menu** : le champ {{Rechercher…}} répond de nouveau au clic, et ouvre la même fenêtre que [[mod+k]].", article: "premiers-pas" },
       { kind: "fixed", topic: "start", text: "**Premier résultat** : dans la recherche, [[enter]] ouvre la première ligne affichée, par exemple le client trouvé, et non plus un réglage placé plus bas.", article: "premiers-pas" },
+      { kind: "fixed", topic: "sales", text: "**Total en lettres** : « quatre-vingt mille dinars » et « un million de dinars » s'écrivent maintenant sans faute sur vos factures." },
       { kind: "new", topic: "ledger", text: "**Comptabilité** : journal, grand livre, balance, bilan et état de résultat, selon le plan comptable tunisien. Vos factures et règlements deviennent des écritures tout seuls.", article: "comptabilite-demarrer" },
       { kind: "new", topic: "ledger", text: "**Accueil comptable** : une liste de ce qu'il y a à faire, avec un bouton pour chaque point. Loyer, salaires, crédit, apport : dites ce qui s'est passé, l'application choisit les comptes.", article: "saisir-operation" },
       { kind: "new", topic: "ledger", text: "**Banque** : importez le relevé en Excel ou CSV. L'application relie ce qui correspond, propose une réponse pour le reste et retient vos choix.", article: "rapprocher-banque" },

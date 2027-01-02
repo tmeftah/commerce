@@ -30,7 +30,8 @@ export function numberToWords(n: number): string {
   for (const [value, one, many] of scales) {
     const q = Math.floor(n / value);
     if (q) {
-      if (value === 1e3) parts.push(q === 1 ? "mille" : `${below1000(q).replace(/cents$/, "cent")} mille`);
+      // "mille" is not a noun: quatre-vingt mille, deux cent mille, but quatre-vingts millions
+      if (value === 1e3) parts.push(q === 1 ? "mille" : `${below1000(q).replace(/(cent|vingt)s$/, "$1")} mille`);
       else parts.push(`${below1000(q)} ${q > 1 ? many : one}`);
       n %= value;
     }
@@ -42,6 +43,6 @@ export function numberToWords(n: number): string {
 /** 1534779 millimes → "mille cinq cent trente-quatre dinars et sept cent soixante-dix-neuf millimes" */
 export function amountToWords(millimes: number): string {
   const d = Math.floor(Math.abs(millimes) / 1000), m = Math.abs(millimes) % 1000;
-  const dinars = `${numberToWords(d)} dinar${d > 1 ? "s" : ""}`;
+  const dinars = `${numberToWords(d)} ${d >= 1e6 && d % 1e6 === 0 ? "de " : ""}dinar${d > 1 ? "s" : ""}`;
   return m ? `${dinars} et ${numberToWords(m)} millime${m > 1 ? "s" : ""}` : dinars;
 }

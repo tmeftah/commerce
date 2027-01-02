@@ -66,10 +66,14 @@ describe("words", () => {
     expect(numberToWords(200)).toBe("deux cents");
     expect(numberToWords(1534)).toBe("mille cinq cent trente-quatre");
     expect(numberToWords(200000)).toBe("deux cent mille");
+    expect(numberToWords(80000)).toBe("quatre-vingt mille");
+    expect(numberToWords(80_000_000)).toBe("quatre-vingts millions");
   });
   it("spells amounts", () => {
     expect(amountToWords(1534779)).toBe("mille cinq cent trente-quatre dinars et sept cent soixante-dix-neuf millimes");
     expect(amountToWords(1000)).toBe("un dinar");
+    expect(amountToWords(2_000_000_000)).toBe("deux millions de dinars");
+    expect(amountToWords(1_500_000_000)).toBe("un million cinq cent mille dinars");
   });
 });
 
