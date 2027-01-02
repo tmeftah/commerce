@@ -2,6 +2,7 @@ import { asc, eq } from "drizzle-orm";
 import { formatAmount, periodEnd, periodLabel, shiftDate, shiftPeriod, upcomingObligations, type RadarFlow, type RadarPart, type RadarSettings, type RadarSignal } from "@app/shared";
 import { db } from "../../db/client";
 import { raw } from "../../db/raw";
+import { frDate } from "../../lib/http";
 import { taxDeclarations } from "./schema";
 import { DEDUCTED_ON } from "../purchases/service";
 import { loadDeclaration, taxSettings } from "./service";
@@ -38,15 +39,17 @@ export function accountingRadar(today: string, s: RadarSettings): RadarPart {
   const declarations = months.map((p) => loadDeclaration(p, db, { checks: false }));
 
   const open = declarations.filter((d) => d.status !== "filed");
-  for (const d of open) flows.push({ date: d.deadline, direction: "out", amount: d.declaration.total });
+  /** Reopened after it was paid: only the difference is left. */
+  const toPay = (d: (typeof open)[number]) => d.earlier?.left ?? d.declaration.total;
+  for (const d of open) flows.push({ date: d.deadline, direction: "out", amount: toPay(d) });
   // several late months are one and the same job: one line, the oldest first
   const overdue = open.filter((d) => d.deadline < today).reverse();
   if (overdue.length > 1) {
     const penalty = overdue.reduce((n, d) => n + d.penalty, 0);
     signals.push({
-      id: "accounting.declaration.late", area: "tax", level: "act", amount: overdue.reduce((n, d) => n + d.declaration.total, 0), due: overdue[0].deadline, url: `/accounting/declarations/${overdue[0].period}`,
+      id: "accounting.declaration.late", area: "tax", level: "act", amount: overdue.reduce((n, d) => n + toPay(d), 0), due: overdue[0].deadline, url: `/accounting/declarations/${overdue[0].period}`,
       title: `${overdue.length} déclarations mensuelles en retard`, detail: `${penalty > 0 ? `Pénalités estimées à ce jour : ${formatAmount(penalty)} DT. ` : ""}Commencez par la plus ancienne : le crédit de TVA passe d'un mois à l'autre.`,
-      items: overdue.map((d) => ({ label: periodLabel(d.period), amount: d.declaration.total, url: `/accounting/declarations/${d.period}` })),
+      items: overdue.map((d) => ({ label: periodLabel(d.period), amount: toPay(d), url: `/accounting/declarations/${d.period}` })),
     });
   }
   for (const d of open) {
@@ -54,9 +57,9 @@ export function accountingRadar(today: string, s: RadarSettings): RadarPart {
     if (late && overdue.length > 1) continue;
     const checks = loadDeclaration(d.period).checks.filter((c) => c.level !== "info").length;
     signals.push({
-      id: `accounting.declaration.${d.period}`, area: "tax", level: late || d.deadline <= soon ? "act" : "watch", amount: d.declaration.total, due: d.deadline, url: `/accounting/declarations/${d.period}`,
-      title: late ? `Déclaration de ${periodLabel(d.period)} en retard` : `Déclaration de ${periodLabel(d.period)} à déposer`,
-      detail: [late && d.penalty > 0 && `Pénalité estimée à ce jour : ${formatAmount(d.penalty)} DT.`, checks ? `${checks} ${checks > 1 ? "points" : "point"} à vérifier avant le dépôt.` : "Aucun point à vérifier."].filter(Boolean).join(" "),
+      id: `accounting.declaration.${d.period}`, area: "tax", level: late || d.deadline <= soon ? "act" : "watch", amount: toPay(d), due: d.deadline, url: `/accounting/declarations/${d.period}`,
+      title: d.earlier ? `Déclaration de ${periodLabel(d.period)} rouverte, à déposer de nouveau` : late ? `Déclaration de ${periodLabel(d.period)} en retard` : `Déclaration de ${periodLabel(d.period)} à déposer`,
+      detail: [d.earlier && `Déjà déposée le ${frDate(d.earlier.filedOn)} pour ${formatAmount(d.earlier.total)} DT.`, late && d.penalty > 0 && `Pénalité estimée à ce jour : ${formatAmount(d.penalty)} DT.`, checks ? `${checks} ${checks > 1 ? "points" : "point"} à vérifier avant le dépôt.` : "Aucun point à vérifier."].filter(Boolean).join(" "),
     });
   }
   if (!open.length) signals.push({ id: "accounting.declaration", area: "tax", level: "ok", title: `Déclarations déposées jusqu'à ${periodLabel(months[0])}`, url: "/accounting/declarations" });

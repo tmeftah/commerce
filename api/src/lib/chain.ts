@@ -22,6 +22,8 @@ export interface ChainOptions {
   validatedOnly?: boolean;
   /** Ignore documents dated after this day. */
   until?: string;
+  /** What is really on documents of the target type, whether or not the goods came back (to show it). */
+  withReturns?: boolean;
 }
 
 /**
@@ -61,7 +63,9 @@ export class ChainQuota {
     for (const [depth, r] of rows.entries()) {
       if (this.left.has(r.id)) continue;
       const start = r.type !== this.type ? r.quantity : this.type === "invoice" ? r.kept : 0;
-      this.left.set(r.id, start - this.carried(r.id, depth === 0));
+      const carried = this.carried(r.id, depth === 0);
+      // goods given back before any BL are not delivered any more
+      this.left.set(r.id, start - (this.type === TABLES[this.module].mover && !this.opts.withReturns ? Math.max(carried, this.returned(r.id)) : carried));
     }
     const ids = rows.map((r) => r.id);
     this.chains.set(lineId, ids);
@@ -86,6 +90,19 @@ export class ChainQuota {
         ${this.opts.until ? sql`and d.date <= ${this.opts.until}` : sql``}
         and ${this.opts.validatedOnly ? sql`d.status = 'validated'` : sql`d.status <> 'cancelled'`}
         ${this.opts.excludeId ? sql`and d.id <> ${this.opts.excludeId}` : sql``}`)!.q;
+  }
+
+  /** Quantity that validated credit notes brought back from the invoices below a line, without a BL in between. */
+  private returned(lineId: number): number {
+    const { lines, docs, mover } = TABLES[this.module];
+    return this.tx.get<{ q: number }>(sql`
+      with recursive tree(id, type) as (
+        select l.id, d.type from ${lines} l join ${docs} d on d.id = l.document_id where l.source_line_id = ${lineId}
+        union all
+        select l.id, d.type from ${lines} l join tree t on l.source_line_id = t.id join ${docs} d on d.id = l.document_id where t.type <> ${mover}
+      )
+      select coalesce(sum(l.quantity), 0) as q from ${lines} l join ${docs} d on d.id = l.document_id
+      where l.id in (select id from tree) and +d.type = 'credit_note' and d.status = 'validated' and coalesce(json_extract(d.ext, '$.stock.restock'), 1) <> 0`)!.q;
   }
 
   remaining(lineId: number): number {
@@ -127,6 +144,8 @@ const netPrice = (l: Priced) => l.unitPrice * (10_000 - l.discountBp);
  */
 export const isPriceCorrection = (type: string, ext: Record<string, unknown> | null | undefined, line: Priced, src: Priced) =>
   type === "credit_note" && isPlainRefund(ext?.stock) && netPrice(line) < netPrice(src);
+/** Credit note whose goods come back ("retour en stock", ticked unless said otherwise). */
+export const isReturn = (ext: Record<string, unknown> | null | undefined) => (ext?.stock as { restock?: boolean } | undefined)?.restock !== false;
 const isPlainRefund = (stock: unknown) => (stock as { restock?: boolean } | undefined)?.restock === false && !(stock as { kept?: boolean }).kept;
 
 /** The same rule in SQL, on a line `l` and its document `d`. */
@@ -140,14 +159,22 @@ export const priceCorrections = (tx: Tx, module: ChainModule, lineId: number): n
     select coalesce(sum(l.net + l.fodec_amount), 0) as n from ${TABLES[module].lines} l join ${TABLES[module].docs} d on d.id = l.document_id
     where l.source_line_id = ${lineId} and d.type = 'credit_note' and d.status = 'validated' and ${isCorrectionSql(module)}`)!.n;
 
-/** Unit price of an invoiced line once its price corrections are taken off: what a return is worth. */
-export function correctedPrice(tx: Tx, module: ChainModule, line: Priced & { id: number; quantity: number }): number {
+/**
+ * Unit price of an invoiced line once its price corrections are taken off: what a return is worth.
+ * It spreads what is left to credit over the quantity left, as a correction may cover a part of the goods only.
+ */
+export function correctedPrice(tx: Tx, module: ChainModule, line: Priced & { id: number; quantity: number; net: number }, excludeId = 0): number {
   const { lines, docs } = TABLES[module];
   if (line.discountBp >= 10_000 || !line.quantity) return line.unitPrice;
-  const net = tx.get<{ n: number }>(sql`
-    select coalesce(sum(l.net), 0) as n from ${lines} l join ${docs} d on d.id = l.document_id
-    where l.source_line_id = ${line.id} and d.type = 'credit_note' and d.status <> 'cancelled' and ${isCorrectionSql(module)}`)!.n;
-  return Math.max(0, line.unitPrice - Math.round((net * 1000 * 10_000) / line.quantity / (10_000 - line.discountBp)));
+  const credited = tx.get<{ corrections: number; net: number; returned: number }>(sql`
+    select coalesce(sum(c.fix), 0) as corrections, coalesce(sum(c.net), 0) as net, coalesce(sum(case when c.fix then 0 else c.quantity end), 0) as returned
+    from (select l.net, l.quantity, ${isCorrectionSql(module)} as fix from ${lines} l join ${docs} d on d.id = l.document_id
+      where l.source_line_id = ${line.id} and d.type = 'credit_note' and d.status <> 'cancelled' and d.id <> ${excludeId}) c`)!;
+  const quantity = line.quantity - credited.returned;
+  if (!credited.corrections || quantity <= 0) return line.unitPrice;
+  // rounded down: together the credit notes must not exceed the invoice
+  const price = (BigInt(Math.max(0, line.net - credited.net)) * 10_000_000n) / (BigInt(quantity) * BigInt(10_000 - line.discountBp));
+  return Math.min(line.unitPrice, Number(price));
 }
 
 /* ───────────────────────────── orders: what is left ───────────────────────────── */

@@ -290,7 +290,7 @@ export function loadPurchase(id: number) {
   const sources = db.select(linkCols).from(purchaseDocumentLinks).innerJoin(purchaseDocuments, eq(purchaseDocuments.id, purchaseDocumentLinks.sourceId)).where(eq(purchaseDocumentLinks.targetId, id)).all();
   const derived = db.select(linkCols).from(purchaseDocumentLinks).innerJoin(purchaseDocuments, eq(purchaseDocuments.id, purchaseDocumentLinks.targetId)).where(eq(purchaseDocumentLinks.sourceId, id)).all();
   const targets = doc.status === "validated" && !doc.closedAt ? PURCHASE_FLOW[doc.type].targets : [];
-  const quotas = targets.map((t) => ({ type: t, quota: new ChainQuota(db, "purchases", t) }));
+  const quotas = targets.map((t) => ({ type: t, quota: new ChainQuota(db, "purchases", t, { withReturns: true }) }));
   const nameOf = (uid: number | null) => (uid ? db.select({ name: users.name }).from(users).where(eq(users.id, uid)).get()?.name ?? null : null);
   const supplier = db.select().from(suppliers).where(eq(suppliers.id, doc.supplierId)).get();
   return {

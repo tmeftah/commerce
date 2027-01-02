@@ -1,4 +1,4 @@
-import { evaluate, EMPTY, formatValue, FormulaError, fromRaw, isEmpty, parseFormula, plainNumber, splitText, type Env, type ErrorCode, type Node, type Value } from "./formula";
+import { evaluate, EMPTY, formatValue, FormulaError, fromRaw, isEmpty, MAX_TEXT, parseFormula, plainNumber, splitText, type Env, type ErrorCode, type Node, type Value } from "./formula";
 import { readyFields } from "./data";
 import { fieldOf } from "./fields";
 import type { Cell, PrintData, PrintKind, PrintTemplate, RawValue } from "./types";
@@ -127,6 +127,7 @@ export class Sheet {
         const s = written(evaluate(parseFormula(p.expr), env), cell);
         const line = lines[lines.length - 1];
         line.text += s;
+        if (line.text.length > MAX_TEXT) throw new FormulaError("#VALEUR!");
         line.fields++;
         if (s !== "") line.filled++;
       } else p.text!.split("\n").forEach((s, i) => {

@@ -147,7 +147,9 @@ export function TejPage() {
               <div className="flex items-center gap-4">
                 <div className="min-w-0 flex-1 text-[12.5px]">
                   <div className="font-medium">Fichier prêt : <span className="font-mono">{pendingFile.name}</span> <span className="font-normal text-fg-muted">({summary(pendingFile.counts)})</span></div>
-                  <div className="mt-0.5 text-fg-muted">Envoyez-le sur la plateforme TEJ, puis indiquez ici s'il a été accepté.</div>
+                  {d!.outdated
+                    ? <div className="mt-0.5 text-warn">Des règlements ou des fiches ont changé depuis. Pas encore envoyé ? Cliquez sur « Refusé ou non envoyé » et préparez-le de nouveau. Déjà envoyé ? Indiquez-le : un rectificatif suivra.</div>
+                    : <div className="mt-0.5 text-fg-muted">Envoyez-le sur la plateforme TEJ, puis indiquez ici s'il a été accepté.</div>}
                 </div>
                 <Button icon={<Download size={14} />} loading={get.isPending} onClick={() => get.mutate(pendingFile.id)}>Télécharger</Button>
                 {editable && <Button variant="ghost" onClick={() => void askDiscard(pendingFile)}>Refusé ou non envoyé</Button>}

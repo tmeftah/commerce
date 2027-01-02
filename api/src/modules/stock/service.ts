@@ -423,10 +423,20 @@ export function onSalesDocumentCancelled(tx: Tx, doc: SalesDocumentEvent, user: 
     .having(sql`sum(${stockMovements.quantity}) <> 0`)
     .all();
   const base = { date: doc.date, sourceType: "sales" as const, userId: user?.id ?? null };
+  // goods that a credit note already brought back (invoice made from the order, beside this BL) don't come back twice
+  const out = new Map<number, number>(); // by chain: two lines of a BL may share one
+  const back = (m: (typeof moved)[number]) => {
+    if (m.quantity > 0 || !m.sourceLineId) return -m.quantity;
+    const root = chainRoot(tx, "sales", m.sourceLineId).id;
+    const left = out.get(root) ?? stillOut(tx, "sales", m.sourceLineId);
+    const quantity = Math.max(0, Math.min(-m.quantity, left));
+    out.set(root, left - quantity);
+    return quantity;
+  };
   postMovements(
     tx,
     moved.map((m) => ({
-      ...base, variantId: m.variantId, warehouseId: m.warehouseId, quantity: -m.quantity,
+      ...base, variantId: m.variantId, warehouseId: m.warehouseId, quantity: back(m),
       kind: kinds[1],
       sourceId: doc.id, sourceLineId: m.sourceLineId, reference: doc.number,
     })),

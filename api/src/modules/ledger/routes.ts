@@ -6,7 +6,7 @@ import { audit } from "../../core/services";
 import { db } from "../../db/client";
 import { raw } from "../../db/raw";
 import { notFound, validationError } from "../../lib/errors";
-import { body, frDate, idParam, localToday, pageQuery, paged, zDate, zId, zInt, zOptId, zOptStr, zStr } from "../../lib/http";
+import { body, frDate, idParam, localToday, pageQuery, paged, pathParam, zDate, zId, zInt, zOptId, zOptStr, zStr } from "../../lib/http";
 import { buildXlsx } from "../../lib/xlsx";
 import { runHook } from "../hooks";
 import type { AppEnv } from "../types";
@@ -197,7 +197,7 @@ const bank = new Hono<AppEnv>()
     });
     return c.json(loadEntry(id), 201);
   })
-  .get("/lines/:id/party/:party", requirePerm(LG.bank), (c) => c.json(partyInvoices(idParam(c), zId.parse(Number(c.req.param("party"))))))
+  .get("/lines/:id/party/:party", requirePerm(LG.bank), (c) => c.json(partyInvoices(idParam(c), idParam(c, "party"))))
   // a payment of the module « Règlements »: the right to enter one is needed too
   .post("/lines/:id/payment", requirePerm(LG.bank), async (c) => {
     const user = c.get("user");
@@ -314,7 +314,7 @@ const closing = new Hono<AppEnv>()
     return c.json({ year, openingDone: openingDone(), startedOn: s.startedOn, lockedUntil: s.lockedUntil, months, declarations: declarations.length ? declarations : null });
   })
   .post("/months/:period/validate", requirePerm(LG.close), (c) => {
-    const period = zMonth.parse(c.req.param("period"));
+    const period = pathParam(c, "period", zMonth);
     const n = db.transaction((tx) => {
       syncLedger(tx);
       const n = validateUntil(period, tx);
@@ -324,7 +324,7 @@ const closing = new Hono<AppEnv>()
     return c.json({ validated: n });
   })
   .post("/months/:period/reopen", requirePerm(LG.reopen), async (c) => {
-    const period = zMonth.parse(c.req.param("period"));
+    const period = pathParam(c, "period", zMonth);
     const { reason } = await body(c, z.object({ reason: zStr(500) }));
     db.transaction((tx) => {
       reopenFrom(period, tx);
@@ -343,14 +343,14 @@ const closing = new Hono<AppEnv>()
   })
   .get("/years/:year", requirePerm(LG.view), (c) => {
     startedOn();
-    return c.json(yearView(zYear.parse(c.req.param("year")), c.get("user")));
+    return c.json(yearView(pathParam(c, "year", zYear), c.get("user")));
   })
   .get("/years/:year/tax-result", requirePerm(LG.view), (c) => {
     syncLedger();
-    return c.json(taxResult(zYear.parse(c.req.param("year"))));
+    return c.json(taxResult(pathParam(c, "year", zYear)));
   })
   .put("/years/:year/tax-result", requirePerm(LG.close), async (c) => {
-    const year = zYear.parse(c.req.param("year"));
+    const year = pathParam(c, "year", zYear);
     const { before, ...input } = await body(c, taxInput);
     db.transaction((tx) => {
       syncLedger(tx);
@@ -360,7 +360,7 @@ const closing = new Hono<AppEnv>()
     return c.json(taxResult(year));
   })
   .put("/years/:year/:step", requirePerm(LG.close), async (c) => {
-    const year = zYear.parse(c.req.param("year"));
+    const year = pathParam(c, "year", zYear);
     const step = c.req.param("step");
     const { amount, remove } = await body(c, z.object({ amount: zAmount.optional(), remove: z.boolean().optional() }));
     if (step !== "cutoff" && step !== "stock" && step !== "depreciation" && step !== "tax") throw notFound();
@@ -377,7 +377,7 @@ const closing = new Hono<AppEnv>()
     return c.json(yearView(year, c.get("user")));
   })
   .post("/years/:year/close", requirePerm(LG.close), (c) => {
-    const year = zYear.parse(c.req.param("year"));
+    const year = pathParam(c, "year", zYear);
     db.transaction((tx) => {
       closeYear(year, c.get("user"), tx);
       audit(c.get("user"), "close", "ledger.books", null, `Exercice ${year} clôturé`, undefined, tx);

@@ -16,6 +16,7 @@ export const taxDeclarations = sqliteTable("tax_declarations", {
   status: text("status", { enum: ["draft", "filed"] }).notNull().default("draft"),
   /** What the accountant typed: payroll, imports, corrections… */
   inputs: text("inputs", { mode: "json" }).$type<DeclarationInputs>().notNull(),
+  /** With `filedOn` and `reference`, kept when the month is reopened: what was declared last. */
   snapshot: text("snapshot", { mode: "json" }).$type<FiledSnapshot>(),
   filedOn: text("filed_on"),
   reference: text("reference"), // n° de dépôt / quittance

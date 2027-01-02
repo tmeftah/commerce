@@ -48,6 +48,7 @@ export const PAYMENTS: Article[] = [
         "Cochez-le et cliquez sur {{Impayés}}, avec le motif donné par la banque.",
         "Ses factures redeviennent dues : le client apparaît de nouveau en retard.",
         "La banque accepte de le représenter ? Onglet {{Impayés}}, {{Représenter}}. Le client paie autrement ? Faites un nouvel encaissement.",
+        "Représenté alors que ses factures ont été payées entre-temps, il règle ce qui reste dû et le surplus devient un acompte.",
       ] },
       { t: "p", x: "Les chèques que **vous** donnez à vos fournisseurs sont dans {{Effets émis}}. Marquez-les {{Débités}} quand ils passent sur votre compte." },
     ],
@@ -65,7 +66,7 @@ export const PAYMENTS: Article[] = [
     blocks: [
       { t: "steps", items: [
         "Sur la facture fournisseur, cliquez sur {{Régler}} ([[e]]).",
-        "Vérifiez la [retenue à la source](retenue-source) proposée : elle est déduite de ce que vous versez.",
+        "Vérifiez la [retenue à la source](retenue-source) proposée dès que le règlement, ou une facture qu'il paie, atteint le seuil : elle est déduite de ce que vous versez.",
         "Choisissez le mode de paiement et enregistrez.",
         "Imprimez le certificat de retenue et remettez-le au fournisseur.",
       ] },
@@ -108,13 +109,14 @@ export const PAYMENTS: Article[] = [
         "Ouvrez {{Soldes clients}} ([[g b]]), onglet {{En retard}}.",
         "Les colonnes disent depuis combien de jours : 1–30, 31–60, 61–90, plus de 90.",
         "Ouvrez une ligne : le relevé montre chaque facture et chaque règlement, avec le solde après chacun.",
-        "{{Imprimer}} donne un relevé à envoyer au client.",
+        "{{Imprimer}} donne un relevé à envoyer au client, arrêté à la date de fin choisie.",
       ] },
       { t: "h", x: "Lire le solde" },
       { t: "list", items: [
         "Solde = factures − avoirs − règlements + remboursements.",
         "Un solde **négatif** veut dire que vous devez de l'argent au client : un acompte ou un avoir non utilisé.",
         "Les chèques pas encore encaissés sont affichés à part.",
+        "Le montant **en retard** ne dépasse jamais le solde : un client qui a versé un acompte n'est pas en retard pour cette part.",
       ] },
       { t: "assistant", id: "solde-client" },
     ],
