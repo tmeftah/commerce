@@ -1,17 +1,18 @@
-import { useEffect, useMemo, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Boxes, ClipboardCheck, Hash, SlidersHorizontal } from "lucide-react";
+import { Boxes, ClipboardCheck, Hash, ListChecks, SlidersHorizontal, X } from "lucide-react";
 import { ABC_GROUPS, formatAmount, formatQty, type AbcFilter, type AbcGroup } from "@app/shared";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { copyText } from "@/lib/clipboard";
 import { useSave } from "@/lib/form";
 import { useSelection } from "@/lib/selection";
+import { useHotkey } from "@/lib/hotkeys";
 import { cn } from "@/lib/utils";
 import { useArticleEntries } from "@/components/article-menu";
 import type { RowMenuDef } from "@/components/row-menu";
-import { ListPage, SelectionCount, SelectionHint, useServerList } from "@/components/list-page";
+import { ListPage, useServerList } from "@/components/list-page";
 import { Button } from "@/components/ui/button";
 import { QtyInput } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -23,6 +24,8 @@ import { useWarehouses, type LevelRow } from "./api";
 /** As many as an order takes. */
 const MAX = 500;
 type Ticked = LevelRow & { id: number };
+const isLow = (r: LevelRow) => r.minQty != null && r.onHand < r.minQty;
+const movements = (r: LevelRow, warehouseId: number | null) => `/stock/movements?variantId=${r.variantId}${warehouseId ? `&warehouseId=${warehouseId}` : ""}`;
 const ticked = (r: LevelRow): Ticked => ({ ...r, id: r.variantId });
 
 type Filter = "" | "instock" | "low" | "empty" | "negative";
@@ -40,15 +43,21 @@ export function StockPage() {
   const list = { ...levels, rows } as unknown as ReturnType<typeof useServerList<Ticked>>;
   // ticked to be ordered: kept from one tab to another, so that a few more can join those below their threshold
   const canOrder = hasModule("purchases") && can("purchases.order.edit");
-  const selection = useSelection(list, String(warehouseId), MAX);
-  const everything = useSave(() => api.get<{ items: LevelRow[] }>("/stock/levels", { q: levels.q, pageSize: MAX, warehouseId, filter, abc, sort: levels.sort }), {
+  const selection = useSelection(list, String(warehouseId), MAX, true);
+  useHotkey("escape", selection.clear, { enabled: selection.rows.length > 0 });
+  /** Selects every page of what is listed, or of its articles below their threshold, which are then the ones shown. */
+  const selectAll = useSave((state: Filter) => api.get<{ items: LevelRow[] }>("/stock/levels", { q: levels.q, pageSize: MAX, warehouseId, filter: state, abc, sort: levels.sort }), {
     once: true,
     onSuccess: (r) => selection.set(r.items.map(ticked), true),
   });
   const groups = useQuery({ queryKey: ["/stock/levels", "abc", warehouseId], queryFn: () => api.get<AbcGroup[]>("/stock/levels/abc", { warehouseId }), placeholderData: keepPreviousData });
   const data = list.query.data as { low?: number } | undefined;
+  /** Counted by the server within what is listed: on the other tabs it isn't the whole. */
+  const low = filter === "" || filter === "low" ? data?.low ?? 0 : 0;
   const canCosts = can("products.costs.view");
   const canMin = can("stock.adjustments.manage") && !!warehouseId;
+
+  const lowLeft = low - selection.rows.filter(isLow).length;
 
   const articleEntries = useArticleEntries();
   const menu = (r: LevelRow): RowMenuDef => {
@@ -75,22 +84,20 @@ export function StockPage() {
       subtitle={warehouseId ? warehouses.data?.find((w) => w.id === warehouseId)?.name : "Tous les dépôts"}
       list={list}
       rowKey={(r) => r.variantId}
-      onOpen={(r) => navigate(`/stock/movements?variantId=${r.variantId}${warehouseId ? `&warehouseId=${warehouseId}` : ""}`)}
+      onOpen={(r) => navigate(movements(r, warehouseId))}
       menu={menu}
       selection={canOrder ? selection : undefined}
+      clickSelects
       searchPlaceholder="Article, référence, code-barres…"
       emptyIcon={<Boxes size={18} />}
       emptyText="Aucun article"
       actions={
         <div className="flex items-center gap-2">
-          {selection.rows.length > 0 && (
-            <SelectionCount selection={selection} noun="article">
-              {list.total > rows.length && selection.rows.length < Math.min(list.total, MAX) && (
-                <button type="button" disabled={everything.isPending} onClick={() => everything.mutate(undefined)} className="ml-2 underline decoration-border-strong underline-offset-2 hover:text-fg">Tout sélectionner ({Math.min(list.total, MAX)})</button>
-              )}
-            </SelectionCount>
+          {canOrder && lowLeft > 0 && (
+            <Button icon={<ListChecks size={13} />} loading={selectAll.isPending} onClick={async () => {
+              if (await selectAll.mutateAsync("low").catch(() => null)) setParam("filter", "low");
+            }}>{low > 1 ? `Sélectionner les ${low} sous le seuil` : "Sélectionner l'article sous le seuil"}</Button>
           )}
-          <Slot name="stock.levels.actions" warehouseId={warehouseId} variantIds={selection.rows.map((r) => r.variantId)} />
           {can("stock.adjustments.manage") && <Button icon={<SlidersHorizontal size={13} />} onClick={() => navigate("/stock/operations/new/adjustment")}>Ajustement</Button>}
           {can("stock.counts.manage") && <Button icon={<ClipboardCheck size={13} />} onClick={() => navigate("/stock/operations/new/count")}>Inventaire</Button>}
         </div>
@@ -122,7 +129,13 @@ export function StockPage() {
         />
       </>}
       footer={
-        list.rows.length > 0 && (canOrder ? <SelectionHint>cochez les articles à commander · Entrée : mouvements de l'article</SelectionHint> : (
+        canOrder && selection.rows.length > 0 ? (
+          <SelectionBar count={selection.rows.length} elsewhere={selection.elsewhere} total={Math.min(list.total, MAX)} more={selection.rows.length - selection.elsewhere < Math.min(list.total, MAX) && list.total > rows.length} loading={selectAll.isPending} onAll={() => selectAll.mutate(filter)} onClear={selection.clear}>
+            <Slot name="stock.levels.selection" warehouseId={warehouseId} variantIds={selection.rows.map((r) => r.variantId)} />
+          </SelectionBar>
+        ) : list.rows.length > 0 && (canOrder ? (
+          <div className="flex h-12 items-center border-t border-border bg-panel px-6 text-[12px] text-fg-subtle">Cliquez sur les articles à commander · un clic sur la quantité en stock montre ses mouvements</div>
+        ) : (
           <div className="flex h-9 items-center border-t border-border bg-panel px-6 text-[12px] text-fg-subtle">
             Entrée : mouvements de l'article · réservé = commandes validées non livrées{canCosts && " · valeur au coût d'achat"} · rapide = se vend environ chaque semaine
           </div>
@@ -140,7 +153,11 @@ export function StockPage() {
             </span>
           ),
         },
-        { key: "onHand", header: "En stock", width: "120px", align: "right", cell: (r) => <Qty value={r.onHand} unit={r.unit} className={r.onHand < 0 ? "text-danger" : ""} /> },
+        { key: "onHand", header: "En stock", width: "120px", align: "right", cell: (r) => {
+          const qty = <Qty value={r.onHand} unit={r.unit} className={r.onHand < 0 ? "text-danger" : ""} />;
+          if (!can("stock.movements.view")) return qty;
+          return <Link to={movements(r, warehouseId)} tabIndex={-1} title="Voir ses mouvements" onClick={(e) => e.stopPropagation()} className="-mx-1.5 rounded px-1.5 py-1 underline decoration-border-strong decoration-dotted underline-offset-4 hover:bg-muted hover:decoration-solid">{qty}</Link>;
+        } },
         { key: "reserved", header: "Réservé", width: "100px", align: "right", cell: (r) => (r.reserved ? <Qty value={r.reserved} className="text-fg-muted" /> : <span className="text-fg-subtle">—</span>) },
         { key: "available", header: "Disponible", width: "110px", align: "right", cell: (r) => <Qty value={r.available} className={r.available <= 0 ? "font-medium text-danger" : "font-medium"} /> },
         { key: "cover", header: "Stock pour", width: "110px", align: "right", cell: (r) => <span className={cn("tnum", r.cover != null && r.cover <= SOON ? "font-medium text-danger" : "text-fg-muted")} title="Au rythme des ventes des 90 derniers jours">{r.cover == null ? "—" : r.cover > 365 ? "plus d'un an" : `${r.cover} ${r.cover > 1 ? "jours" : "jour"}`}</span> },
@@ -148,7 +165,7 @@ export function StockPage() {
           key: "min", header: "Seuil", width: canMin ? "130px" : "110px", align: "right",
           cell: (r) => (canMin ? <MinQtyCell row={r} warehouseId={warehouseId!} /> : (
             <span className="inline-flex items-center gap-2">
-              {r.minQty != null && r.onHand < r.minQty && <Badge tone="warn">bas</Badge>}
+              {isLow(r) && <Badge tone="warn">bas</Badge>}
               <span className="tnum text-fg-muted">{r.minQty != null ? formatQty(r.minQty) : "—"}</span>
             </span>
           )),
@@ -158,6 +175,20 @@ export function StockPage() {
           : []),
       ]}
     />
+  );
+}
+
+/** Takes the place of the hint under the list while articles are selected: nothing on the screen moves. */
+function SelectionBar({ count, elsewhere, total, more, loading, onAll, onClear, children }: { count: number; elsewhere: number; total: number; more: boolean; loading: boolean; onAll: () => void; onClear: () => void; children: ReactNode }) {
+  return (
+    <div role="region" aria-label="Sélection" className="flex h-12 items-center gap-3 border-t border-border-strong bg-panel px-6 text-[12.5px] shadow-pop">
+      <span aria-live="polite"><span className="font-semibold tnum">{count}</span> {count > 1 ? "articles sélectionnés" : "article sélectionné"}{elsewhere > 0 && <span className="text-fg-subtle">, dont {elsewhere} hors de cette page</span>}</span>
+      {more && <button type="button" disabled={loading} onClick={onAll} className="text-fg-muted underline decoration-border-strong underline-offset-2 hover:text-fg">Tout sélectionner ({total})</button>}
+      <span className="ml-auto flex items-center gap-2">
+        <Button variant="ghost" icon={<X size={13} />} onClick={onClear} shortcut="escape">Désélectionner</Button>
+        {children}
+      </span>
+    </div>
   );
 }
 
@@ -207,9 +238,9 @@ function MinQtyCell({ row, warehouseId }: { row: LevelRow; warehouseId: number }
   });
   const [draft, setDraft] = useState<number | null>(row.minQty);
   useEffect(() => setDraft(row.minQty), [row.minQty]);
-  const low = row.minQty != null && row.onHand < row.minQty;
+  const low = isLow(row);
   return (
-    <span className="inline-flex items-center justify-end gap-2" onClick={(e) => e.stopPropagation()}>
+    <span className="-mx-3 -my-1.5 inline-flex cursor-default items-center justify-end gap-2 px-3 py-1.5" onClick={(e) => e.stopPropagation()}>
       {low && <Badge tone="warn">bas</Badge>}
       <QtyInput
         className="h-7 w-[76px]"

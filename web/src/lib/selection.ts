@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { toast } from "sonner";
+import { useVisitState } from "./history";
 
 type Key = string | number;
 interface Listed<T> { rows: T[]; view: string; settled: boolean }
@@ -16,12 +17,17 @@ export interface Selection<T> {
 
 /**
  * Ticked rows of a list. They stay ticked on another page or search, and are forgotten when `scope`
- * (tab, filters) changes. `max`: how many the server accepts at once.
+ * (tab, filters) changes. `max`: how many the server accepts at once. `keep`: found again when coming back to the list.
  */
-export function useSelection<T extends { id: number }>(list: Listed<T>, scope: string, max: number): Selection<T> {
-  const [picked, setPicked] = useState<Map<Key, T>>(new Map());
+export function useSelection<T extends { id: number }>(list: Listed<T>, scope: string, max: number, keep = false): Selection<T> {
+  const [picked, setPicked] = useVisitState<Map<Key, T>>("selection", new Map());
   const clear = () => setPicked((m) => (m.size ? new Map() : m));
-  useEffect(clear, [scope]);
+  const cleared = useRef(keep ? scope : null);
+  useEffect(() => {
+    if (cleared.current !== scope) clear();
+    cleared.current = scope;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scope]);
 
   // a row that leaves the page while the same page is shown was deleted, or changed state: no longer ticked
   const shown = useRef({ view: "", ids: [] as Key[] });

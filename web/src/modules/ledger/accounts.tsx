@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useForm, useSave } from "@/lib/form";
 import { useBack } from "@/lib/history";
+import { useHotkey } from "@/lib/hotkeys";
 import { formatDate } from "@/lib/utils";
 import { DataTable, type Column } from "@/components/data-table";
 import { LoadError, loadFailed } from "@/components/load-error";
@@ -131,6 +132,7 @@ function AccountDetail({ start }: { start: string }) {
   const chosen = (d?.lines ?? []).filter((l) => picked.has(l.id));
   const gap = chosen.reduce((n, l) => n + l.debit - l.credit, 0);
   const clear = () => setPicked(new Set());
+  useHotkey("escape", () => (picked.size ? clear() : back()));
   const letter = useSave(() => api.post<{ letter: string }>(`${LEDGER}/letter`, { lineIds: chosen.map((l) => l.id) }), { once: true, invalidate: REFRESH, success: "Lignes lettrées", onSuccess: clear });
   const unletter = useSave(() => api.post(`${LEDGER}/unletter/${chosen[0].id}`), { once: true, invalidate: REFRESH, success: "Lettrage retiré", onSuccess: clear });
   // a third party's account, or one in waiting: where a debit answers a credit
@@ -149,7 +151,7 @@ function AccountDetail({ start }: { start: string }) {
   return (
     <div className="flex h-full flex-col">
       <PageHeader
-        title={<span className="flex items-center gap-2"><button type="button" onClick={back} aria-label="Retour" className="rounded p-1 text-fg-subtle hover:bg-hover hover:text-fg"><ArrowLeft size={15} /></button><span className="font-mono">{code}</span> {d?.partyName ?? d?.account.label}</span>}
+        title={<span className="flex items-center gap-2"><button type="button" onClick={back} aria-label="Retour" className="rounded p-0.5 text-fg-subtle hover:bg-hover hover:text-fg" title="Retour (Esc)"><ArrowLeft size={16} /></button><span className="font-mono">{code}</span> {d?.partyName ?? d?.account.label}</span>}
         subtitle={d?.partyName ? d.account.label : undefined} actions={<PeriodPicker period={period} start={start} />}>
         {d && (
           <div className="flex min-h-10 items-center gap-6 border-t border-border px-6 text-[12.5px]">

@@ -71,6 +71,7 @@ export function DataTable<T>({
   dense,
   selected,
   onSelect,
+  clickSelects = false,
   menu,
   tableId,
   sums,
@@ -93,6 +94,8 @@ export function DataTable<T>({
   /** Multi-selection: x / space ticks the active row, Shift+click a run of rows, the title or Ctrl+A all of them. */
   selected?: Set<string | number>;
   onSelect?: (rows: T[], on: boolean) => void;
+  /** The list is there to pick from: a click anywhere on a row ticks it, and only Enter opens it. */
+  clickSelects?: boolean;
   menu?: (row: T) => RowMenuDef;
   tableId?: string;
   /** Totals by column key, from the server: the rows here are only one page. */
@@ -221,15 +224,19 @@ export function DataTable<T>({
           data-row
           data-openable={(!menu && !!onOpen) || undefined}
           data-active={i === active || undefined}
-          onMouseDown={() => void (hadSelection.current = !!window.getSelection()?.toString())}
+          onMouseDown={(e) => {
+            hadSelection.current = !!window.getSelection()?.toString();
+            if (clickSelects && e.shiftKey && !(e.target as Element).closest("input")) e.preventDefault(); // a run of rows, not of text
+          }}
           onContextMenu={menu && ((e) => onRowMenu(e, i))}
           onMouseMove={() => i !== active && setActive(i)}
-          onClick={() => {
+          onClick={(e) => {
             if (i !== active) setActive(i);
-            onOpen?.(row);
+            if (!clickSelects) onOpen?.(row);
+            else if (!window.getSelection()?.toString()) toggle(i, e.shiftKey); // text was selected, to be copied
           }}
           data-selected={isSelected(row) || undefined}
-          className={cn("group cursor-default scroll-mt-8 data-[selected]:bg-subtle", lead >= 0 && "scroll-mb-9", onOpen && "cursor-pointer", rowClassName?.(row))}
+          className={cn("group cursor-default scroll-mt-8 data-[selected]:bg-subtle", lead >= 0 && "scroll-mb-9", (onOpen || clickSelects) && "cursor-pointer", rowClassName?.(row))}
         >
           {cols.map((c, ci) => (
             <td

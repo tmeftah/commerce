@@ -57,7 +57,7 @@ export const purchasesModule: WebModule = {
     return out;
   },
   slots: {
-    "stock.levels.actions": ReplenishButton,
+    "stock.levels.selection": ReplenishButton,
     "party.links": SupplierInvoicesLink,
   },
 };

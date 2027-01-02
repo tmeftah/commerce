@@ -1,9 +1,11 @@
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { FileText, Shuffle, Trash2 } from "lucide-react";
+import { ArrowLeft, FileText, Shuffle, Trash2 } from "lucide-react";
 import { DOCUMENT_FLOW, DOCUMENT_LABELS, formatAmount, STATUS_LABELS, type DocumentStatus, type SettlementState, type DocumentType } from "@app/shared";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useSave } from "@/lib/form";
+import { useBack } from "@/lib/history";
+import { useHotkey } from "@/lib/hotkeys";
 import { useListTags } from "@/lib/list-tags";
 import { useSelection } from "@/lib/selection";
 import { formatDate, todayISO } from "@/lib/utils";
@@ -57,6 +59,8 @@ export function DocumentsPage() {
   const { can, hasModule } = useAuth();
   const status = params.get("status") ?? "";
   const customerId = params.get("customerId");
+  // one party's documents are opened from its card or statement: the way back leads there
+  const back = useBack(`/sales/t/${slug}`);
   const filter = useListTags({
     path: "/sales/documents/tags",
     params: { type, status },
@@ -72,6 +76,7 @@ export function DocumentsPage() {
   };
   const selection = useSelection(list, JSON.stringify([type, status, customerId, filter.param]), 100);
   const selected = selection.rows;
+  useHotkey("escape", () => (selected.length ? selection.clear() : back()), { enabled: !!customerId });
   const documentMenu = useDocumentMenu("sales");
   const drafts = useDraftRemoval("sales", selection);
 
@@ -102,7 +107,12 @@ export function DocumentsPage() {
         { tag: `date:${r.date.slice(0, 7)}` },
         ...(r.type === "invoice" && r.payment ? [{ tag: `pay:${r.payment.state}` }] : []),
       ]}
-      title={labels.many}
+      title={customerId ? (
+        <span className="flex items-center gap-2.5">
+          <button type="button" onClick={back} aria-label="Retour" className="rounded p-0.5 text-fg-subtle hover:bg-hover hover:text-fg" title="Retour (Esc)"><ArrowLeft size={16} /></button>
+          {labels.many}
+        </span>
+      ) : labels.many}
       subtitle={customerId ? <>Client : {list.rows[0]?.customerName ?? "—"} · <Link className="hover:text-fg hover:underline" to={`/sales/t/${slug}`}>Voir tous les clients</Link></> : undefined}
       list={list}
       rowKey={(r) => r.id}

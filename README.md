@@ -54,7 +54,7 @@ What to look at (search the customer code with `Ctrl K`):
 | C0002 Hôtel La Corniche | Invoice half paid, and an advance to allocate (`l` on the payment) |
 | C0007, C0009 | Customer exempt from VAT; customer exempt from the stamp |
 | Effets | Cheques in the portfolio, at the bank, cashed and bounced; traites; post-dated cheque |
-| État du stock → Sous le seuil | Articles to tick, then reorder with *Réapprovisionner* |
+| État du stock → Sous le seuil | Articles to select, then reorder with *Réapprovisionner* |
 | Opérations | Transfers to the shop, breakage, monthly counts, one count in progress |
 | Achats | Order partly received (`OFFRE-118`), supplier credit note, 1 % withholding on payments |
 | Produits | Colours and sizes, barcodes, quantity prices, a promotion (`VISS-18V`), an archived article |
@@ -519,9 +519,10 @@ The screens use plain names (`ABC_GROUPS`), the letter is only a mark. Articles 
     one supplier in a year
   - carry the timbre fiscal by default (can be unticked per invoice)
   - get a due date from the supplier's payment terms
-- **Replenishment.** *État du stock → Réapprovisionner* opens a new order with the articles ticked in the list (kept from one
-  tab to another, 500 at most). Nothing is created before *Générer les commandes*.
-  - Any article can be ticked. Below the threshold is judged on the projected quantity in the warehouse: on hand − reserved +
+- **Replenishment.** *État du stock → Réapprovisionner* opens a new order with the articles selected in the list (kept from one
+  tab to another and after a look at the movements, 500 at most). There, a click on a row selects it (`clickSelects`), and the quantity in stock
+  leads to the movements. Nothing is created before *Générer les commandes*.
+  - Any article can be selected. Below the threshold is judged on the projected quantity in the warehouse: on hand − reserved +
     already on order.
   - Each article goes to its preferred supplier, or else the cheapest after discount.
   - The quantity is the shortfall, raised to the supplier's minimum; that minimum alone when nothing is missing.
@@ -792,7 +793,7 @@ Modules never import each other's internals. They meet through two extension poi
   contribute components through `WebModule.slots`. Current slots:
   - `sales.document.header` and `purchases.document.header`: stock adds the warehouse picker
   - `products.editor.aside`: stock adds the stock card
-  - `stock.levels.actions`: purchases adds "Réapprovisionner"
+  - `stock.levels.selection`: purchases adds "Réapprovisionner"
   - `documents.list.status`, `documents.editor.footer`, `sales.document.customer`: payments adds the
     payment badge, the *Règlements* card and the customer's balance
   - `declaration.payment`: the books add the payment of a filed declaration

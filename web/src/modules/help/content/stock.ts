@@ -122,7 +122,7 @@ export const STOCK: Article[] = [
     id: "reapprovisionner",
     topic: "stock",
     title: "Commander ce qui manque",
-    summary: "Cochez les articles dans l'état du stock : {{Réapprovisionner}} en fait une liste à relire, puis une commande par fournisseur.",
+    summary: "Sélectionnez les articles dans l'état du stock : {{Réapprovisionner}} en fait une liste à relire, puis une commande par fournisseur.",
     keywords: "réapprovisionnement seuil alerte rupture commander manque minimum",
     routes: ["/stock"],
     right: "purchases.order.edit",
@@ -130,10 +130,11 @@ export const STOCK: Article[] = [
     blocks: [
       { t: "steps", items: [
         "Dans {{État du stock}}, choisissez un dépôt, puis tapez un {{Seuil}} pour les articles importants.",
-        "Cochez les articles à commander. Pour ceux qui manquent, ouvrez l'onglet {{Sous le seuil}} et cochez la case du haut : elle prend toute la page, et {{Tout sélectionner}} prend aussi les autres pages.",
-        "Changez d'onglet si vous voulez en ajouter d'autres : ce qui est coché le reste.",
-        "Cliquez sur {{Réapprovisionner}}. La liste s'ouvre avec les quantités et les fournisseurs : corrigez, puis {{Générer les commandes}}.",
+        "Cliquez sur les articles à commander, n'importe où sur la ligne. {{Sélectionner les}} … sous le seuil, en haut, prend d'un coup tous ceux qui manquent.",
+        "Changez d'onglet, cherchez ou regardez des mouvements : la sélection reste. {{Tout sélectionner}}, en bas, prend aussi les autres pages.",
+        "Cliquez sur {{Réapprovisionner}}, en bas ([[mod+enter]]). La liste s'ouvre avec les quantités et les fournisseurs : corrigez, puis {{Générer les commandes}}.",
       ] },
+      { t: "tip", x: "Pour voir les mouvements d'un article, cliquez sur sa quantité {{En stock}}, ou appuyez sur [[enter]]. La flèche en haut, ou [[escape]], ramène à la liste avec votre sélection." },
       { t: "p", x: "Le calcul tient compte de ce qui est réservé et de ce qui est déjà en commande. Chaque article va à son fournisseur préféré, sinon au moins cher après remise. Sans seuil, ou si rien ne manque, la quantité proposée est le minimum du fournisseur. L'application prévient quand un article est déjà en commande ou en brouillon." },
     ],
     related: ["commander-fournisseur", "comprendre-stock"],
