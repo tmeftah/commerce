@@ -921,6 +921,7 @@ limit, duplicate cheques and supplier invoices, CMP after a cancellation, deleti
 default passwords, rights given by managers, login limits, hidden costs and backup copies.
 
 `api/src/integrity.test.ts` covers the serious findings of the audit of 28/12/2026 (`docs/audit/2026-12-28/`).
+The audit before production of 02/01/2027, with what is open and the questions, is in `docs/audit/2027-01-02/STATUS.md`.
 
 `api/src/accounting.test.ts` covers the tax declaration: calculation, deadlines and penalties, journals, filing,
 closing, reopening, the TEJ file, the Excel file and rights. `api/src/radar.test.ts` covers the dashboard, and that it shows nobody more than their rights.

@@ -74,6 +74,9 @@ const screens = [...new Set(routes)].flatMap((route) => {
   return values.map((v) => route.replace(name, v));
 }).filter((s) => !only || only.test(s));
 
+/** Questions sent as a POST because they are long: they change nothing. */
+const READS = ["/api/products/prices/resolve", "/api/products/costs"];
+
 /* ───────────── Chrome ───────────── */
 
 const profile = mkdtempSync(join(tmpdir(), "screens-"));
@@ -110,7 +113,7 @@ async function run() {
     "Network.loadingFinished": (e) => { loading.delete(e.requestId); quietSince = Date.now(); },
     "Network.loadingFailed": (e) => { loading.delete(e.requestId); quietSince = Date.now(); },
     "Fetch.requestPaused": (e, session) => {
-      const read = ["GET", "HEAD"].includes(e.request.method);
+      const read = ["GET", "HEAD"].includes(e.request.method) || READS.includes(e.request.url.replace(base, ""));
       if (!read) faults.add(`this screen writes by itself: ${e.request.method} ${e.request.url.replace(base, "")}`);
       void send(read ? "Fetch.continueRequest" : "Fetch.failRequest", { requestId: e.requestId, ...(read ? {} : { errorReason: "Aborted" }) }, session).catch(() => {});
     },
