@@ -247,3 +247,29 @@ describe("credit notes", () => {
     expect(await level("RETOUR-1")).toMatchObject({ onHand: 10, cost: 20_000 });
   });
 });
+
+describe("radar", () => {
+  it("does not claim the invoice of a receipt when its order was invoiced", async () => {
+    const v = await article("RADAR-1");
+    const o = await buy("order", [line(v, 10)], { date: day(-100) });
+    const r = await next("purchases", o.id, "receipt", (d) => ({ ...d, date: day(-90) }));
+    const claimed = async () => { const { uninvoicedReceipts } = await import("./modules/purchases/radar"); return uninvoicedReceipts("9999").find((x) => x.id === r.id)?.amount ?? 0; };
+    expect(await claimed()).toBe(1_190_000);
+    await next("purchases", o.id, "invoice", (d) => ({ ...d, lines: d.lines.map((l: any) => ({ ...l, quantity: 4_000 })) }));
+    expect(await claimed()).toBe(714_000);
+    await next("purchases", o.id, "invoice");
+    expect(await claimed()).toBe(0);
+  });
+
+  it("does not claim the invoice of a part that came, when that part was invoiced from the order", async () => {
+    const v = await article("RADAR-2");
+    const o = await buy("order", [line(v, 10)], { date: day(-100) });
+    const part = (q: number, date = day(-90)) => (d: any) => ({ ...d, date, lines: d.lines.map((l: any) => ({ ...l, quantity: q * 1000 })) });
+    const first = await next("purchases", o.id, "receipt", part(4));
+    await next("purchases", o.id, "invoice", part(4, day()));
+    const second = await next("purchases", o.id, "receipt", part(3, day(-80)));
+    const { uninvoicedReceipts } = await import("./modules/purchases/radar");
+    const claimed = uninvoicedReceipts("9999").filter((x) => [first.id, second.id].includes(x.id));
+    expect(claimed.map((x) => [x.id, x.amount])).toEqual([[second.id, 357_000]]);
+  });
+});
