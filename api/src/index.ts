@@ -19,10 +19,19 @@ if (config.isProd && !config.cookieSecure) {
 
 setInterval(updateStatistics, 24 * 3600_000).unref();
 
+// Requests under way get their answer first: someone whose entry was saved without an answer would type it again.
+// Docker waits 10 s before it kills.
+let stopping = false;
 const shutdown = () => {
-  server.close();
-  sqlite.close();
-  process.exit(0);
+  if (stopping) return;
+  stopping = true;
+  const stop = () => {
+    sqlite.close();
+    process.exit(0);
+  };
+  server.close(stop);
+  setInterval(() => "closeIdleConnections" in server && server.closeIdleConnections(), 50);
+  setTimeout(stop, 8000);
 };
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
