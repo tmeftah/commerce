@@ -26,6 +26,7 @@ export const CHANGELOG: Release[] = [
       { kind: "better", topic: "start", text: "**Alertes du tableau de bord** : {{Que faire ?}} ouvre la situation qui correspond.", article: "situations" },
       { kind: "fixed", topic: "start", text: "**Recherche du menu** : le champ {{Rechercher…}} répond de nouveau au clic, et ouvre la même fenêtre que [[mod+k]].", article: "premiers-pas" },
       { kind: "fixed", topic: "start", text: "**Premier résultat** : dans la recherche, [[enter]] ouvre la première ligne affichée, par exemple le client trouvé, et non plus un réglage placé plus bas.", article: "premiers-pas" },
+      { kind: "better", topic: "sales", text: "**Avoir imprimé** : il nomme la facture d'origine et sa date, et son total s'appelle « Net à votre crédit ».", article: "faire-avoir" },
       { kind: "better", topic: "start", text: "**Montants collés** : 1.234,500 ou 1,234.500, copié d'un fichier ou de la banque, est compris. Un texte qui n'est pas un nombre garde l'ancienne valeur au lieu de mettre le prix ou la remise à 0.", article: "premiers-pas" },
       { kind: "fixed", topic: "sales", text: "**Total en lettres** : « quatre-vingt mille dinars » et « un million de dinars » s'écrivent maintenant sans faute sur vos factures." },
       { kind: "new", topic: "ledger", text: "**Comptabilité** : journal, grand livre, balance, bilan et état de résultat, selon le plan comptable tunisien. Vos factures et règlements deviennent des écritures tout seuls.", article: "comptabilite-demarrer" },

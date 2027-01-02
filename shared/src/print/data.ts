@@ -118,7 +118,7 @@ export interface CommercialDocument {
   total: number;
   taxGroups: TaxGroup[];
   lines: CommercialLine[];
-  sources: { number: string | null }[];
+  sources: { number: string | null; date?: string }[];
   createdByName: string | null;
   validatedByName: string | null;
   cancelReason: string | null;
@@ -157,11 +157,14 @@ export function salesPrintData(
 ): PrintData {
   const flow = DOCUMENT_FLOW[d.type];
   const c = d.customer;
-  const out = commercial(d, company, { fodecBp: settings.fodecBp, numberFormat: settings.numberFormat, footer: settings.footer, conditions: d.type === "invoice" ? settings.invoiceTerms : "" }, d.type === "invoice" || d.type === "credit_note" ? "Net à payer" : "Total TTC");
+  // an avoir names the invoice it is for, whatever the customer's own reference was
+  const invoices = d.type === "credit_note" ? d.sources.map((x) => (x.number && x.date ? `${x.number} du ${x.date.split("-").reverse().join("/")}` : x.number)).filter(Boolean).join(", ") : "";
+  const reference = invoices || d.reference;
+  const out = commercial(d, company, { fodecBp: settings.fodecBp, numberFormat: settings.numberFormat, footer: settings.footer, conditions: d.type === "invoice" ? settings.invoiceTerms : "" }, d.type === "invoice" ? "Net à payer" : d.type === "credit_note" ? "Net à votre crédit" : "Total TTC");
   Object.assign(out.fields, partyFields("Client", c), {
     "Document.Titre": DOCUMENT_LABELS[d.type].one,
     "Document.Echeance": flow.hasDueDate ? d.dueDate : null, "Document.EcheanceLibelle": flow.hasDueDate && d.dueDate ? flow.dueDateLabel : null,
-    "Document.Reference": d.reference, "Document.ReferenceLibelle": d.reference ? (d.type === "credit_note" && !d.sources.length ? "Facture d'origine" : "Réf. client") : null,
+    "Document.Reference": reference, "Document.ReferenceLibelle": reference ? (d.type === "credit_note" ? "Facture d'origine" : "Réf. client") : null,
     "Client.Exoneration": c?.vatExempt && d.tax === 0 ? `Exonéré de TVA${c.exemptionRef ? ` — ${c.exemptionRef}` : ""}` : null,
   });
   return out;
