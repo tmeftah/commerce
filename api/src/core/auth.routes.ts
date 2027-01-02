@@ -10,6 +10,7 @@ import { enabledModules } from "../modules/state";
 import type { AppEnv, AuthUser } from "../modules/types";
 import { clientIp, createSession, destroyOtherSessions, destroySession, requireAuth, SESSION_COOKIE } from "./auth";
 import { audit, DEFAULT_COMPANY, getSetting, userListFilters } from "./services";
+import { appearance } from "./theme";
 import { tableLayouts, users } from "./schema";
 
 /*
@@ -42,6 +43,7 @@ export function meResponse(user: AuthUser) {
     permissions: user.isSuperadmin ? ["*"] : [...user.permissions],
     modules: enabledModules().map((m) => ({ id: m.id, name: m.name })),
     company: getSetting("company", DEFAULT_COMPANY),
+    appearance: appearance(),
     // here rather than in a request of their own: the lists open with the right columns at once
     tableLayouts: Object.fromEntries(layouts.map((l) => [l.id, l.layout])),
     listFilters: userListFilters(user.id),

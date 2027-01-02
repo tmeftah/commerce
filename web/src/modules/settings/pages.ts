@@ -1,4 +1,4 @@
-import { Building2, Calculator, Hash, Landmark, LockKeyhole, ShieldAlert, TextQuote, Workflow, type LucideIcon } from "lucide-react";
+import { Building2, Calculator, Hash, Landmark, LockKeyhole, Palette, ShieldAlert, TextQuote, Workflow, type LucideIcon } from "lucide-react";
 
 export const SETTINGS_GROUPS = [
   { id: "company", label: "Entreprise" },
@@ -24,6 +24,7 @@ interface PageDef {
  */
 export const SETTINGS_PAGES = {
   company: { group: "company", label: "Société", icon: Building2, hint: "Votre identité, telle qu'elle s'imprime sur vos documents.", question: "Qui êtes-vous ?" },
+  appearance: { group: "company", label: "Apparence", icon: Palette, hint: "Les couleurs et le logo de l'application, pour toute l'équipe.", question: "À quoi doit ressembler l'application ?" },
   texts: { group: "company", label: "Textes imprimés", icon: TextQuote, hint: "Ce qui s'ajoute au bas de vos documents.", question: "Que voulez-vous écrire sur vos documents ?" },
   taxes: { group: "rules", label: "Taxes et retenues", icon: Calculator, hint: "Timbre, FODEC, retenue à la source et déclaration mensuelle.", question: "Quelles taxes s'appliquent chez vous ?" },
   controls: { group: "rules", label: "Contrôles", icon: ShieldAlert, hint: "Ce que l'application fait quand quelque chose d'inhabituel se présente à la validation.", question: "Que faire quand une vente sort de l'ordinaire ?" },

@@ -64,7 +64,7 @@ export function Switch({ checked, onChange }: { checked: boolean; onChange: (v: 
   return (
     <span className="relative mt-0.5 inline-flex cursor-pointer">
       <input type="checkbox" role="switch" checked={checked} onChange={(e) => onChange(e.target.checked)} className="peer sr-only" />
-      <span className="h-5 w-9 rounded-full bg-border-strong transition-colors peer-checked:bg-accent peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring" />
+      <span className="h-5 w-9 rounded-full bg-border-strong transition-colors peer-checked:bg-mark peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring" />
       <span className="absolute left-0.5 top-0.5 size-4 rounded-full bg-panel shadow-soft transition-transform peer-checked:translate-x-4" />
     </span>
   );

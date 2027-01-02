@@ -20,6 +20,7 @@ export const CORE: Article[] = [
       { t: "p", x: "{{Configuration guidée}} pose les questions une par une, dans l'ordre utile. Vos réglages actuels sont déjà remplis : passez ce qui vous convient. Chaque étape s'enregistre quand vous continuez, et vous pouvez quitter à tout moment." },
       { t: "table", head: ["Page", "Ce qui s'y règle"], rows: [
         ["{{Société}}", "[Nom, matricule fiscal, adresse, RIB](fiche-societe)"],
+        ["{{Apparence}}", "[Thème, couleurs et logo de l'application](apparence)"],
         ["{{Textes imprimés}}", "[Conditions et pied de page](fiche-societe)"],
         ["{{Taxes et retenues}}", "[Timbre, FODEC, retenue à la source, déclaration](regler-les-taxes)"],
         ["{{Contrôles}}", "[Bloquer, avertir ou laisser passer](controles)"],
@@ -31,6 +32,36 @@ export const CORE: Article[] = [
       { t: "p", x: "{{Quitter les paramètres}}, en haut du menu, ramène à l'écran d'où vous veniez." },
     ],
     related: ["mettre-en-route", "roles-et-droits"],
+  },
+  {
+    id: "apparence",
+    topic: "core",
+    title: "Mettre l'application à vos couleurs",
+    summary: "Un thème prêt à l'emploi ou votre propre couleur, et votre logo dans le menu et sur la page de connexion.",
+    keywords: "thème apparence couleur logo marque charte enseigne personnaliser design menu fond bleu vert brun noir sombre clair connexion icône onglet",
+    routes: ["/settings/appearance"],
+    right: "core.settings.manage",
+    open: { to: "/settings/appearance", label: "Ouvrir l'apparence" },
+    blocks: [
+      { t: "steps", items: [
+        "Ouvrez Paramètres → Apparence et cliquez sur un modèle : Encre, Méditerranée, Olivier ou Dune. Toute l'application le prend aussitôt, mais sur votre écran seulement.",
+        "{{Choisir un logo}} : un fichier PNG, JPEG, WebP ou SVG, de préférence carré. Ses couleurs apparaissent à côté de {{De votre logo}}, prêtes à être choisies.",
+        "{{Votre couleur}} : tapez son code, par exemple #155e9c, ou choisissez-la à l'œil.",
+        "{{Enregistrer}}. Vos collègues voient le nouveau thème à leur prochaine ouverture de l'application.",
+      ] },
+      { t: "table", head: ["Réglage", "Ce qu'il change"], rows: [
+        ["{{Fonds}}", "Gris neutres, ou teintés de votre couleur : {{Légers}} ou {{Marqués}}. Les feuilles où se lisent les chiffres restent blanches."],
+        ["{{Menu}}", "{{Simple}}, comme le reste. {{Teinté}}, dans une nuance de votre couleur. {{Plein}}, dans votre couleur même."],
+      ] },
+      { t: "faq", items: [
+        { q: "Ma couleur n'est pas exactement la même sur les boutons", a: "Le texte doit toujours se lire. L'application fonce un peu une couleur trop claire pour du texte blanc, ou écrit en noir dessus. L'affichage sombre l'éclaircit." },
+        { q: "Les alertes gardent leur couleur", a: "C'est voulu : l'orange, le rouge et le vert disent ce qui ne va pas et ce qui va bien, dans tous les thèmes." },
+        { q: "Revenir comme avant", a: "Choisissez le modèle Encre, et {{Retirer}} pour le logo." },
+        { q: "Et mes factures ?", a: "Elles ne changent pas. Leur logo et leurs couleurs sont dans les [modèles d'impression](modeles-impression)." },
+      ] },
+      { t: "p", x: "Le logo et les couleurs se voient sur la page de connexion, donc avant le mot de passe." },
+    ],
+    related: ["regler-l-application", "modeles-impression", "mon-compte"],
   },
   {
     id: "automatismes",
@@ -255,12 +286,13 @@ export const CORE: Article[] = [
     id: "mon-compte",
     topic: "core",
     title: "Votre compte et votre mot de passe",
-    summary: "Votre nom en bas du menu ouvre {{Mon compte}} et le choix du thème clair ou sombre.",
+    summary: "Votre nom en bas du menu ouvre {{Mon compte}} et le choix de l'affichage clair ou sombre.",
     keywords: "mot de passe changer compte thème sombre clair déconnecter session expirée connexion",
     routes: ["/account"],
     open: { to: "/account", label: "Ouvrir mon compte" },
     blocks: [
       { t: "p", x: "Changer votre mot de passe déconnecte vos autres appareils." },
+      { t: "p", x: "{{Thème clair / sombre}} ne change que votre écran. Les couleurs et le logo, eux, sont [les mêmes pour toute l'équipe](apparence)." },
       { t: "faq", items: [
         { q: "« Session expirée » pendant une saisie", a: "Tapez votre mot de passe dans la fenêtre : votre saisie est toujours là." },
         { q: "« Trop de tentatives »", a: "Après plusieurs mots de passe faux, attendez 10 minutes. Mot de passe oublié ? Un administrateur peut vous en donner un nouveau." },

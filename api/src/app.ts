@@ -8,6 +8,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { config } from "./config";
 import { requireAuth, requireOwnPassword } from "./core/auth";
 import { authRoutes } from "./core/auth.routes";
+import { themeRoutes } from "./core/theme";
 import { db } from "./db/client";
 import { AppError } from "./lib/errors";
 import { resolveModules } from "./modules/registry";
@@ -42,6 +43,7 @@ export function createApp() {
   const api = new Hono<AppEnv>();
   api.get("/health", (c) => c.json({ ok: true }));
   api.route("/auth", authRoutes);
+  api.route("/theme", themeRoutes);
 
   const secured = new Hono<AppEnv>();
   secured.use("*", requireAuth, requireOwnPassword);

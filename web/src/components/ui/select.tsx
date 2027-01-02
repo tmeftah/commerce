@@ -144,7 +144,7 @@ export function Select({ value, onChange, children, className, invalid, bare, ti
           aria-invalid={invalid || undefined}
           data-select
           title={title ?? current?.label}
-          className={cn(bare ? "rounded bg-transparent outline-none hover:text-fg focus-visible:ring-2 focus-visible:ring-fg/20" : [inputClass, "select-arrow block cursor-default truncate pr-7 text-left"], !current && "text-fg-subtle", open && !bare && "border-fg/60 ring-2 ring-fg/10", className)}
+          className={cn(bare ? "rounded bg-transparent outline-none hover:text-fg focus-visible:ring-2 focus-visible:ring-mark/20" : [inputClass, "select-arrow block cursor-default truncate pr-7 text-left"], !current && "text-fg-subtle", open && !bare && "border-fg/60 ring-2 ring-fg/10", className)}
           onPointerDown={(e) => {
             if (e.button !== 0 || e.pointerType !== "mouse" || e.currentTarget.matches(":disabled")) return;
             pressed.current = true;

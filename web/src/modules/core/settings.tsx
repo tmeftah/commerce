@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { WithSettings, type SettingsSource } from "../settings/form";
 import { SettingRow, type SettingItem } from "../settings/ui";
 import type { SettingsSection } from "../types";
+import { appearanceSections } from "./appearance";
 
 type Company = Record<string, string>;
 interface Closing { closedUntil: string | null }
@@ -77,6 +78,7 @@ const Backup = () => (
 );
 
 export const coreSections: SettingsSection[] = [
+  ...appearanceSections,
   {
     id: "identity", page: "company", title: "Identité", perm, items: IDENTITY, Component: texts(IDENTITY), order: 1,
     useFacts: () => {

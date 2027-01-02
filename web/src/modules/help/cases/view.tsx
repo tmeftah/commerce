@@ -113,7 +113,7 @@ function Scenes({ moments, at, onAt, narrow, onArticle }: { moments: Moment[]; a
       <div className="flex gap-1.5" role="group" aria-label="Les étapes">
         {moments.map((x, i) => (
           <button key={i} type="button" aria-current={i === at ? "step" : undefined} aria-label={`${x.when} : ${x.title}`} title={x.title} onClick={() => onAt(i)} className="group min-w-0 flex-1 py-1 text-left">
-            <span className={cn("block h-1 rounded-full transition-colors", i <= at ? (x.tone === "warn" && i === at ? "bg-warn" : "bg-accent") : "bg-border group-hover:bg-border-strong")} />
+            <span className={cn("block h-1 rounded-full transition-colors", i <= at ? (x.tone === "warn" && i === at ? "bg-warn" : "bg-mark") : "bg-border group-hover:bg-border-strong")} />
             {!narrow && <span className={cn("mt-1.5 block truncate text-[11.5px]", i === at ? "font-medium text-fg" : "text-fg-subtle group-hover:text-fg-muted")}>{x.when}</span>}
           </button>
         ))}

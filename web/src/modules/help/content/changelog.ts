@@ -11,6 +11,7 @@ export const CHANGELOG: Release[] = [
     title: "Modèles d'impression, filtres, tri et totaux",
     summary: "Vos documents s'impriment avec votre mise en page. Les listes se filtrent en quelques mots, se trient d'un clic, additionnent leurs montants, et chacun choisit ses colonnes.",
     changes: [
+      { kind: "new", topic: "core", text: "**Vos couleurs et votre logo** : quatre thèmes au choix, ou votre propre couleur, pour toute l'équipe. Le logo s'affiche dans le menu et sur la page de connexion, et propose ses couleurs. Dans Paramètres → {{Apparence}}.", article: "apparence" },
       { kind: "new", topic: "start", text: "**Supprimer plusieurs brouillons** d'un coup : cochez-les dans la liste des devis, commandes, bons, factures ou avoirs, en vente comme en achat. Les documents validés restent.", article: "premiers-pas" },
       { kind: "new", topic: "purchases", text: "**Une liste, plusieurs fournisseurs** : tapez tout ce qu'il faut acheter sans choisir de fournisseur. Chaque article va à son fournisseur préféré, sinon au moins cher, et {{Générer les commandes}} prépare un brouillon pour chacun.", article: "commander-fournisseur" },
       { kind: "new", topic: "purchases", text: "**Comparer les fournisseurs** sur la ligne de commande : prix après remise, délai et quantité minimale. {{Tout au moins cher}} montre ce que vous gagneriez.", article: "commander-fournisseur" },

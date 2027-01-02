@@ -1,15 +1,19 @@
-import { EXPLICIT_PERMISSIONS } from "@app/shared";
+import { EXPLICIT_PERMISSIONS, type Look } from "@app/shared";
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, setUnauthorizedHandler } from "./api";
 import type { TableLayout } from "./columns";
 import type { ListFilter } from "./list-filters";
 
+export type Appearance = Look & { logo: string | null };
+
 export interface Me {
   user: { id: number; username: string; name: string; isSuperadmin: boolean; mustChangePassword: boolean };
   permissions: string[];
   modules: { id: string; name: string }[];
   company: Record<string, string>;
+  /** Colours of the company. `logo`: version of the picture, see <CompanyMark>. */
+  appearance: Appearance;
   /** Lists whose columns this user arranged. */
   tableLayouts: Record<string, TableLayout>;
   /** Filters this user saved, for all the lists. */

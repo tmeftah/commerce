@@ -219,6 +219,20 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
 - **`useFacts`** gives the present state of a section to the overview.
 - **The menu** of the settings takes the place of the main one while they are open.
 
+### Theme of the company
+
+Paramètres → Apparence. One look per installation, stored in the settings `appearance` and `appearance.logo`.
+
+- **Three values** make a look: a colour, how much of it the backgrounds take, the style of the menu. `shared/src/theme.ts` works out every
+  shade from them, for the light and the dark display. The templates (`THEMES`) are only such values: to add one, add a line.
+- **Always readable.** Text keeps a contrast of 4.5 and shapes 3, whatever the colour; `theme.test.ts` tries hundreds of them. Status colours
+  (`ok`, `warn`, `danger`) never change.
+- **In the components**, use the tokens of `styles.css`, never a colour: `bg-accent text-accent-fg` for what has letters on it, `mark` for
+  bars, switches and outlines. `.app-menu` has shades of its own.
+- **`/api/theme`** needs no session: the login page shows the same look. `index.html` loads `style.css` from there before the first paint, so
+  there is no flash of other colours. Paper is left out (`@media screen`).
+- « Encre » is the look of `styles.css`, which also shows when the theme can't load. A test keeps the two equal.
+
 ### Print templates
 
 Every printed document except the tax declaration goes through a template: a sheet of cells (`shared/src/print/`).

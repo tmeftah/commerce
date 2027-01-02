@@ -84,7 +84,7 @@ export function Tabs<T extends string>({ value, onChange, tabs, className }: { v
             onClick={() => onChange(t.value)}
             className={cn(
               "relative -mb-px flex h-9 items-center gap-1.5 border-b-2 px-2 text-[12.5px] font-medium transition-colors",
-              value === t.value ? "border-fg text-fg" : "border-transparent text-fg-muted hover:text-fg",
+              value === t.value ? "border-mark text-fg" : "border-transparent text-fg-muted hover:text-fg",
             )}
           >
             {t.label}

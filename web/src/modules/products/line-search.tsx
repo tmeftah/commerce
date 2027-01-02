@@ -144,7 +144,7 @@ export function LineSearch({
           }}
           placeholder={placeholder}
           className={cn(
-            "h-9 w-full rounded-md border border-dashed border-border-strong bg-transparent pl-8 text-[13px] outline-none placeholder:text-fg-subtle focus:border-solid focus:border-fg/50 focus:bg-panel",
+            "h-9 w-full rounded-md border border-dashed border-border-strong bg-transparent pl-8 text-[13px] outline-none placeholder:text-fg-subtle focus:border-solid focus:border-mark/50 focus:bg-panel",
             onFree ? "pr-36" : "pr-3",
           )}
         />

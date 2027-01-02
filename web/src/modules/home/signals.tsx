@@ -120,13 +120,13 @@ export function CashCard({ cash, onOpen }: { cash: CashView; onOpen?: () => void
   return (
     <Card title="Argent attendu, 6 semaines" actions={onOpen && <Button size="sm" variant="ghost" onClick={onOpen}>Détail</Button>}>
       <div className="mb-3 flex gap-4 text-[11.5px] text-fg-muted">
-        <span className="flex items-center gap-1.5"><span className="size-2 rounded-[2px] bg-fg/85" />Entrées</span>
-        <span className="flex items-center gap-1.5"><span className="size-2 rounded-[2px] bg-fg/30" />Sorties</span>
+        <span className="flex items-center gap-1.5"><span className="size-2 rounded-[2px] bg-mark/85" />Entrées</span>
+        <span className="flex items-center gap-1.5"><span className="size-2 rounded-[2px] bg-mark/30 dark:bg-mark/45" />Sorties</span>
       </div>
       <div className="grid grid-cols-6">
         {cash.weeks.map((w) => (
           <div key={w.from} title={`Du ${short(w.from)} au ${short(w.to)}\nEntrées : ${formatAmount(w.in)}\nSorties : ${formatAmount(w.out)}`} className="rounded-md text-center hover:bg-hover">
-            <div className="flex h-[96px] items-end justify-center gap-[2px] border-b border-border">{bar(w.in, "bg-fg/85")}{bar(w.out, "bg-fg/30")}</div>
+            <div className="flex h-[96px] items-end justify-center gap-[2px] border-b border-border">{bar(w.in, "bg-mark/85")}{bar(w.out, "bg-mark/30 dark:bg-mark/45")}</div>
             <div className="pt-1 text-[10.5px] text-fg-subtle">{short(w.from)}</div>
             <div className={cn("pb-0.5 text-[11.5px] font-medium tnum", w.in < w.out && "text-danger")}>{w.in || w.out ? dinars(w.in - w.out) : "—"}</div>
           </div>

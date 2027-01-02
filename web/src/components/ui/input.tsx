@@ -3,7 +3,7 @@ import { amountToInput, parseAmount, parseQty, parseRate, qtyToInput, rateToInpu
 import { cn } from "@/lib/utils";
 
 export const inputClass =
-  "h-8 w-full rounded-md border border-border bg-panel px-2.5 text-[13px] text-fg shadow-soft outline-none transition-colors placeholder:text-fg-subtle hover:border-border-strong focus:border-fg/60 focus:ring-2 focus:ring-fg/10 disabled:opacity-60 aria-[invalid=true]:border-danger/70";
+  "h-8 w-full rounded-md border border-border bg-panel px-2.5 text-[13px] text-fg shadow-soft outline-none transition-colors placeholder:text-fg-subtle hover:border-border-strong focus:border-mark/60 focus:ring-2 focus:ring-mark/10 disabled:opacity-60 aria-[invalid=true]:border-danger/70";
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement> & { invalid?: boolean }>(
   ({ className, invalid, ...props }, ref) => <input ref={ref} aria-invalid={invalid || undefined} className={cn(inputClass, className)} {...props} />,
