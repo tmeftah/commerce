@@ -19,14 +19,18 @@ export const modKey = isMac ? "⌘" : "Ctrl";
 
 const dateFmt = new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" });
 const dateTimeFmt = new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+const pastTimeFmt = new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 
 export function formatDate(d: string | number | Date | null | undefined) {
   if (!d) return "";
   const date = typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) ? new Date(d + "T00:00:00") : new Date(d);
   return dateFmt.format(date);
 }
+/** With the year when it isn't this one. */
 export function formatDateTime(d: string | number | Date | null | undefined) {
-  return d ? dateTimeFmt.format(new Date(d)) : "";
+  if (!d) return "";
+  const date = new Date(d);
+  return (date.getFullYear() === new Date().getFullYear() ? dateTimeFmt : pastTimeFmt).format(date);
 }
 export const todayISO = () => {
   const d = new Date();

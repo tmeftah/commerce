@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { describe, expect, it } from "vitest";
 import { contrast, DEFAULT_LOOK, looksLikeAlert, mainColors, MENU_STYLES, menuShades, parseHexColor, shades, THEMES, themeCss, themeOf, TINTS, type Look, type Shades } from "./theme";
 
@@ -16,6 +17,17 @@ function faults(s: Shades): string[] {
 describe("theme", () => {
   it("stays readable whatever the colour, light and dark, in the page and in the menu", () => {
     const bad = LOOKS.flatMap((l) => [false, true].flatMap((dark) => [shades(l, dark), menuShades(l, dark)].flatMap((s, i) => (s ? faults(s).map((f) => `${l.color} ${l.tint} ${l.menu} ${dark ? "dark" : "light"} ${i ? "menu" : "page"}: ${f}`) : []))));
+    expect(bad).toEqual([]);
+  });
+
+  it("keeps the words of statuses readable, on a page, a row pointed at and a badge, whatever the theme", () => {
+    const css = fs.readFileSync(new URL("../../web/src/styles.css", import.meta.url), "utf8");
+    const blocks = { light: /:root \{([^}]*)\}/.exec(css)![1], dark: /\.dark \{([^}]*)\}/.exec(css)![1] };
+    const over = (under: string, top: string, share: number) => `#${[1, 3, 5].map((i) => Math.round(parseInt(under.slice(i, i + 2), 16) * (1 - share) + parseInt(top.slice(i, i + 2), 16) * share).toString(16).padStart(2, "0")).join("")}`;
+    const bad = THEMES.flatMap((look) => (["light", "dark"] as const).flatMap((mode) => Object.entries({ ok: 0.08, warn: 0.1, danger: 0.08 }).flatMap(([name, share]) => {
+      const colour = new RegExp(`--${name}: (#[0-9a-f]{6})`).exec(blocks[mode])![1], s = shades(look, mode === "dark");
+      return [s.bg, s.panel, s.subtle, s.hover].flatMap((b) => [b, over(b, colour, share)]).filter((b) => contrast(colour, b) < 4.5).map((b) => `${look.id} ${mode} ${name} on ${b}: ${contrast(colour, b).toFixed(2)}`);
+    })));
     expect(bad).toEqual([]);
   });
 

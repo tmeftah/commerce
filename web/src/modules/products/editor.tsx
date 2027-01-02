@@ -819,7 +819,7 @@ function SpecsEditor({ value, onChange }: { value: Record<string, string>; onCha
         <div key={i} className="grid grid-cols-[220px_1fr_32px] gap-2">
           <Input className="h-7" placeholder="Caractéristique" value={k} onChange={(e) => update(rows.map((r, j) => (j === i ? [e.target.value, r[1]] : r)))} />
           <Input className="h-7" placeholder="Valeur" value={val} onChange={(e) => update(rows.map((r, j) => (j === i ? [r[0], e.target.value] : r)))} />
-          <Button size="icon" variant="ghost" className="size-7" onClick={() => update(rows.filter((_, j) => j !== i))}><X size={13} /></Button>
+          <Button size="icon" variant="ghost" className="size-7" onClick={() => update(rows.filter((_, j) => j !== i))} title="Retirer"><X size={13} /></Button>
         </div>
       ))}
       <div>

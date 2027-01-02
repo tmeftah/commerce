@@ -15,6 +15,7 @@ export function Dialog({
   className,
   onSubmit,
   dirty,
+  question,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
@@ -27,6 +28,8 @@ export function Dialog({
   onSubmit?: () => void;
   /** Something was typed: a click outside does nothing, Esc and × ask before losing it. */
   dirty?: boolean;
+  /** Asks something: Ctrl/⌘+S, which saves elsewhere, must not answer yes. */
+  question?: boolean;
 }) {
   const confirm = useConfirm();
   const change = async (v: boolean) => {
@@ -53,6 +56,11 @@ export function Dialog({
             }
           }}
           onKeyDown={(e) => {
+            if (e.key.toLowerCase() === "s" && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
+              e.preventDefault(); // or the browser offers to save the page
+              e.stopPropagation();
+              if (!question) onSubmit?.();
+            }
             // not with Shift: the Ctrl+Shift+Enter that asked to validate must not also answer
             if (onSubmit && e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.shiftKey) {
               e.preventDefault();
@@ -134,6 +142,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
           open={state.open}
           onOpenChange={(v) => !v && close(false)}
           title={state.title}
+          question
           className={state.other ? "w-[min(500px,calc(100vw-32px))]" : "w-[min(440px,calc(100vw-32px))]"}
           onSubmit={ok}
           footer={

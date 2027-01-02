@@ -70,7 +70,7 @@ export const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
     return (
       <Popover.Root open={open && !disabled} onOpenChange={setOpen}>
         <Popover.Anchor asChild>
-          <div ref={anchorRef} className={cn("relative w-full", className)}>
+          <div ref={anchorRef} className={cn("relative h-8 w-full", className)}>
             <input
               ref={ref}
               autoFocus={autoFocus}

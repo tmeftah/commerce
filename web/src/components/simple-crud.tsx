@@ -66,7 +66,7 @@ export function SimpleCrud<T extends { id: number }>({
   return (
     <>
       <div className="flex items-center justify-between px-6 py-3">
-        <span className="text-[12px] text-fg-muted">{list.data && `${list.data.total} élément(s)`}</span>
+        <span className="text-[12px] text-fg-muted">{list.data && `${list.data.total} élément${list.data.total > 1 ? "s" : ""}`}</span>
         <Button size="sm" variant="primary" onClick={() => setEditing("new")} shortcut="n">Ajouter</Button>
       </div>
       <DataTable
