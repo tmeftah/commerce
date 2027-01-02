@@ -18,7 +18,7 @@ export const headingId = (x: string) => x.toLowerCase().normalize("NFD").replace
 
 /** `narrow`: in the help panel. Examples and simulators need room: they open in a window. */
 export function Blocks({ blocks, onArticle, narrow }: { blocks: Block[]; onArticle: (id: string) => void; narrow?: boolean }) {
-  return <div className={cn("flex flex-col", narrow ? "gap-3 text-[13px] leading-relaxed" : "gap-4 text-[14px] leading-[1.65]")}>{blocks.map((b, i) => <BlockView key={i} block={b} onArticle={onArticle} narrow={narrow} />)}</div>;
+  return <div className={cn("flex flex-col", narrow ? "gap-3 text-[13px] leading-relaxed" : "gap-4 text-[15px] leading-[1.7]")}>{blocks.map((b, i) => <BlockView key={i} block={b} onArticle={onArticle} narrow={narrow} />)}</div>;
 }
 
 function BlockView({ block: b, onArticle, narrow }: { block: Block; onArticle: (id: string) => void; narrow?: boolean }) {

@@ -19,6 +19,7 @@ import { enrichRows, runHook, type SalesDocumentEvent } from "../hooks";
 import { assertNoBlock, listSome, previewIssues, zControlMode, type Issue } from "../issues";
 import type { ApiModule, AppEnv, AuthUser, PermissionDef } from "../types";
 import { customers, salesDocumentLines, salesDocuments } from "./schema";
+import { salesFacts, salesStory } from "./ask";
 import { salesRadar } from "./radar";
 import { seedSales, seedSalesDemo } from "./seed";
 import { checkSalesRules, convertDocuments, linkDocument, DEFAULT_SALES_SETTINGS, loadDocument, rewriteInvoice, salesSettings, validateDocument, writeDocument } from "./service";
@@ -480,6 +481,8 @@ export const salesModule: ApiModule = {
       }, user.id, today, settings, range),
       drafts: draftCounts(user),
     }),
+    "ask.facts": ({ user, today, question }) => salesFacts((t) => canDoc(user, t, "view"), today, question),
+    "ask.story": ({ user, today, module, id }) => (module === "sales" ? salesStory((t) => canDoc(user, t, "view"), { correct: can(user, SP.correct), cancel: can(user, SP.cancel) }, today, id) : null),
   },
   search: (database, q, user) => {
     const hits = [];

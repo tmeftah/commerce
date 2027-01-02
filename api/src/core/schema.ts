@@ -1,4 +1,5 @@
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import type { NoteRepeat } from "@app/shared";
 import { bool, id, timestamps } from "../db/columns";
 
 export const users = sqliteTable("users", {
@@ -107,4 +108,39 @@ export const auditLog = sqliteTable(
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
   },
   (t) => [index("audit_entity_idx").on(t.entity, t.entityId), index("audit_created_idx").on(t.createdAt)],
+);
+
+/** What the company wants to remember, and is found again when asking: see "ask" in @app/shared. */
+export const helpNotes = sqliteTable(
+  "help_notes",
+  {
+    id: id(),
+    title: text("title").notNull(),
+    body: text("body").notNull().default(""),
+    /** Address of a screen ("/customers/12"), "case:<id>" or "article:<id>": offered there. */
+    place: text("place"),
+    /** Everyone reads it. Otherwise only its author. */
+    shared: bool("shared").notNull().default(false),
+    /** Next reminder (YYYY-MM-DD). `remindDay`: the one typed, whose day of the month comes back. */
+    remindOn: text("remind_on"),
+    remindDay: text("remind_day"),
+    repeat: text("repeat").$type<NoteRepeat>().notNull().default("none"),
+    createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+    ...timestamps(),
+  },
+  (t) => [index("help_notes_place_idx").on(t.place), index("help_notes_remind_idx").on(t.remindOn)],
+);
+
+/** Questions the handbook had no answer to: whoever keeps the notes sees what the team is looking for. */
+export const helpQuestions = sqliteTable(
+  "help_questions",
+  {
+    id: id(),
+    /** As compared, so that the same question counts once. */
+    key: text("key").notNull().unique(),
+    text: text("text").notNull(),
+    times: integer("times").notNull().default(1),
+    askedBy: integer("asked_by").references(() => users.id, { onDelete: "set null" }),
+    lastAt: integer("last_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+  },
 );

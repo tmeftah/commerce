@@ -18,6 +18,7 @@ import { assertNoBlock, listSome, previewIssues, type Issue } from "../issues";
 import type { ApiModule, AppEnv, AuthUser, PermissionDef } from "../types";
 import { replenish } from "./replenish";
 import { purchaseDocumentLines, purchaseDocuments } from "./schema";
+import { purchasesFacts, purchasesStory } from "./ask";
 import { purchaseFigures, purchasesRadar } from "./radar";
 import { seedPurchasesDemo } from "./seed";
 import { convertPurchases, linkPurchase, priceDifferences, restoreSupplierPrices, sameDeliveryNote, unusualPrices, DEFAULT_PURCHASE_SETTINGS, loadPurchase, purchaseSettings, supplierTerms, purchasePostingDate, validatePurchase, writePurchase } from "./service";
@@ -407,5 +408,7 @@ export const purchasesModule: ApiModule = {
       signals: canDoc(user, "receipt", "view") ? purchasesRadar(today, settings).signals : [],
       figures: purchaseFigures({ orders: canDoc(user, "order", "view"), invoices: canDoc(user, "invoice", "view") }, today, range),
     }),
+    "ask.facts": ({ user, today, question }) => purchasesFacts((t) => canDoc(user, t, "view"), today, question),
+    "ask.story": ({ user, today, module, id }) => (module === "purchases" ? purchasesStory((t) => canDoc(user, t, "view"), can(user, PUP.cancel), today, id) : null),
   },
 };

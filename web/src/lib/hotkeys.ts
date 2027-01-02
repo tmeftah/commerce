@@ -23,8 +23,8 @@ const isInteractive = (e: KeyboardEvent) => {
 };
 
 export const isTyping = (e: KeyboardEvent) => {
-  const t = e.target as HTMLElement | null;
-  if (!t) return false;
+  const t = e.target;
+  if (!(t instanceof HTMLElement)) return false; // the window or the document itself
   return t.isContentEditable || ["INPUT", "TEXTAREA"].includes(t.tagName) || t.hasAttribute("data-select"); // letters go to a choice of the list
 };
 

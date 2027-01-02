@@ -7,7 +7,8 @@ import { hasUnsaved } from "@/lib/unsaved";
 import { BACK_KEYS, FORWARD_KEYS, useHistoryNav } from "@/lib/history";
 import { shortcutLabel, useHotkey } from "@/lib/hotkeys";
 import { useCurrentSection } from "@/lib/nav-section";
-import { cn, isMac, modKey } from "@/lib/utils";
+import { cn, isMac } from "@/lib/utils";
+import { PICTURE } from "@/lib/picture";
 import { HelpPanel } from "@/modules/help/panel";
 import { useHelpState } from "@/modules/help/state";
 import { TourCoach } from "@/modules/help/tour";
@@ -16,7 +17,7 @@ import { isInSettings, SETTINGS_KEYS, useSettingsMenu } from "@/modules/settings
 import { SETTINGS_GROUPS } from "@/modules/settings/pages";
 import type { CommandDef, NavItem } from "@/modules/types";
 import { useConfirm } from "./ui/dialog";
-import { CommandPalette } from "./command-palette";
+import { CommandPalette, openCommandPalette } from "./command-palette";
 import { ShortcutsHelp } from "./shortcuts-help";
 import { Kbd } from "./ui/kbd";
 import { toggleTheme } from "./theme";
@@ -53,7 +54,7 @@ function HelpEntry() {
   return (
     <NavLink to="/help" className={({ isActive }) => cn("mb-1 flex h-[30px] items-center gap-2.5 rounded-md px-2 text-[13px] transition-colors", isActive ? "bg-panel font-medium text-fg shadow-soft ring-1 ring-border" : "text-fg-muted hover:bg-hover hover:text-fg")}>
       <BookOpen size={15} strokeWidth={1.75} className="shrink-0" />
-      Aide et manuel
+      Aide
       {hasNews && <span className="size-1.5 rounded-full bg-promo" title="Nouveautés à découvrir" aria-label="Nouveautés à découvrir" />}
       <Kbd className="ml-auto">f1</Kbd>
     </NavLink>
@@ -85,6 +86,10 @@ function HistoryButtons() {
 }
 
 export function Layout() {
+  return PICTURE ? <main className="h-full overflow-hidden bg-bg"><Outlet /></main> : <FullLayout />;
+}
+
+function FullLayout() {
   const { me, can, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -122,7 +127,9 @@ export function Layout() {
         </div>
 
         <button
-          onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: modKey === "⌘", ctrlKey: modKey !== "⌘", bubbles: true }))}
+          type="button"
+          aria-haspopup="dialog"
+          onClick={openCommandPalette}
           className="mx-3 mb-3 flex h-8 items-center gap-2 rounded-md border border-border bg-panel px-2.5 text-[12.5px] text-fg-subtle shadow-soft transition-colors hover:border-border-strong hover:text-fg-muted"
         >
           <Search size={14} />

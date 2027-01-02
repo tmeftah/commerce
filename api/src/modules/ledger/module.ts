@@ -1,4 +1,6 @@
 import type { ApiModule } from "../types";
+import { can } from "../../core/auth";
+import { ledgerFacts, ledgerStory } from "./ask";
 import { declarationsInBooks, typedInBooks } from "./declarations";
 import { LG, ledgerRoutes } from "./routes";
 import { seedChart } from "./settings";
@@ -23,5 +25,7 @@ export const ledgerModule: ApiModule = {
   hooks: {
     "declaration.typedInBooks": typedInBooks,
     "declaration.inBooks": declarationsInBooks,
+    "ask.facts": ({ user, today, question }) => (can(user, LG.view) ? ledgerFacts(today, question) : []),
+    "ask.story": ({ user, module, id }) => (can(user, LG.view) ? ledgerStory(module, id) : null),
   },
 };

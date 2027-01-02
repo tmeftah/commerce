@@ -17,6 +17,7 @@ import {
 } from "./schema";
 import { bestCost, currentPromotions, defaultPriceListId, loadProduct, publicPrice, resolvePrice, saveProduct, searchWords, unitCosts, variantUsage } from "./service";
 import { importInput, productInput, resolvePricesInput, unitCostsInput } from "./validation";
+import { productsFacts } from "./ask";
 import { getImportJob, jobView, startImportJob } from "./import";
 import { seedProducts, seedProductsDemo } from "./seed";
 import { runHook } from "../hooks";
@@ -518,6 +519,9 @@ export const productsModule: ApiModule = {
         if (!listId) return c.json(null);
         return c.json(publicPrice(resolvePrice(id, listId, Number(c.req.query("qty")) || 1000), can(c.get("user"), PP.costs)));
       }),
+  hooks: {
+    "ask.facts": ({ user, question }) => (can(user, PP.view) ? productsFacts(can(user, PP.costs), question) : []),
+  },
   search: (database, q, user) => {
     const hits = [];
     if (can(user, PP.view)) {

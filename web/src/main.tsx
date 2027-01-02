@@ -1,4 +1,5 @@
 import { StrictMode } from "react";
+import "@/lib/picture"; // first: it holds back the focus of a screen shown as a picture
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createBrowserRouter, RouterProvider } from "react-router";

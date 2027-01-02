@@ -43,8 +43,8 @@ export function OperationDialog({ id, initial, settings, onClose }: { id: Operat
     save.mutate(undefined);
   };
 
-  // the kind may already be chosen: then the amount comes first
-  const [first] = useState(() => Math.max(0, def.fields.findIndex((x) => x.type === "parts" || v[x.key] == null)));
+  // the kind may already be chosen: then the amount comes first, also when it is filled in (a list would open over the rest)
+  const [first] = useState(() => Math.max(0, def.fields.findIndex((x) => x.type === "parts" || v[x.key] == null || (x.type === "amount" && !!initial?.[x.key]))));
   const custom = useOwnExpenses();
   const control = (x: OperationField, i: number) => {
     const value = v[x.key];

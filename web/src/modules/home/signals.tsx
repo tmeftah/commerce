@@ -10,6 +10,9 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { AmountInput, Field, IntInput, RateInput } from "@/components/ui/input";
 import { Card, Dot } from "@/components/ui/misc";
+import { caseForSignal } from "@/modules/help/cases/content";
+import { openHelp } from "@/modules/help/open";
+import { useHelpScope } from "@/modules/help/scope";
 
 export const RADAR = "/core/radar";
 const count = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
@@ -63,6 +66,8 @@ export function Signals({ signals, muted }: { signals: RadarSignal[]; muted: boo
 function Signal({ signal: s, active, open, onToggle, onHover }: { signal: RadarSignal; active: boolean; open: boolean; onToggle: () => void; onHover: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const first = useRef(true);
+  const { hasCase } = useHelpScope();
+  const help = s.level === "ok" ? undefined : caseForSignal(s, todayISO());
   useEffect(() => {
     if (active && !first.current) ref.current?.scrollIntoView({ block: "nearest" });
     first.current = false; // opening the page must not scroll it down to the list
@@ -75,6 +80,7 @@ function Signal({ signal: s, active, open, onToggle, onHover }: { signal: RadarS
           <span>
             {s.url ? <Link to={s.url} className="hover:underline">{s.title}</Link> : s.title}
             <span className="ml-2 whitespace-nowrap text-[11.5px] font-normal text-fg-subtle">{RADAR_AREAS[s.area]}</span>
+            {help && hasCase(help.id) && <button type="button" title={help.title} onClick={() => openHelp({ case: help.id })} className="ml-2 whitespace-nowrap text-[11.5px] font-normal text-fg-muted underline decoration-border-strong underline-offset-2 hover:text-fg">Que faire ?</button>}
           </span>
         </div>
         {s.detail && <p className={cn("pl-4 text-[12px] text-fg-muted", !open && "truncate")} title={open ? undefined : s.detail}>{s.detail}</p>}

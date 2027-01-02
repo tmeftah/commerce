@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { backMonths, changeOf, daysBetween, formatAmount, formatRate, lastMonths, movers, roundHalfUp, shiftDate, signedAmount, type RadarFigure, type RadarRange, type RadarSettings } from "@app/shared";
 import { db } from "../../db/client";
 import { raw } from "../../db/raw";
-import { openQuantitySql } from "../../lib/chain";
+import { keptQuantity, openQuantitySql } from "../../lib/chain";
 import { unitCosts } from "../products/service";
 
 export const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
@@ -54,6 +54,17 @@ export const openOrders = () =>
       from sales_document_lines l join sales_documents d on d.id = l.document_id join customers c on c.id = d.customer_id
       where d.type = 'order' and d.status = 'validated' and d.closed_at is null and l.quantity > 0
     ) where open > 0 group by id order by amount desc`);
+
+/** Delivery notes dated before that day with something left to invoice, and what that rest is worth. */
+export const uninvoicedDeliveries = (before: string) =>
+  raw().all<{ id: number; number: string; name: string; amount: number }>(
+    `select d.id, d.number, c.name, cast(round(sum(l.total * (l.quantity - l.billed) * 1.0 / l.quantity)) as integer) as amount
+     from (select x.*, (select coalesce(sum(i.quantity - ${keptQuantity("sales", "i.id")}), 0) from sales_document_lines i join sales_documents di on di.id = i.document_id
+             where i.source_line_id = x.id and di.type = 'invoice' and di.status = 'validated') as billed from sales_document_lines x where x.quantity > 0) l
+     join sales_documents d on d.id = l.document_id join customers c on c.id = d.customer_id
+     where d.type = 'delivery' and d.status = 'validated' and d.date < ? and l.quantity > l.billed
+       and not exists (select 1 from sales_document_lines s join sales_documents sd on sd.id = s.document_id where s.id = l.source_line_id and sd.type = 'invoice')
+     group by d.id order by amount desc`, before);
 
 export interface SalesRights { invoices: boolean; deliveries: boolean; quotes: boolean; orders: boolean; costs: boolean }
 

@@ -41,9 +41,8 @@ export function StillStuck({ screen }: { screen?: string }) {
   const [story, setStory] = useState("");
   const from = screen ?? incidents()[0]?.screen ?? "manuel";
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-border-strong px-4 py-3">
-      <div className="min-w-0"><div className="text-[13px] font-medium">Toujours bloqué ?</div><div className="text-[12.5px] text-fg-muted">Préparez un message complet : le support répondra plus vite.</div></div>
-      <Button size="sm" icon={<LifeBuoy size={13} />} onClick={() => setOpen(true)}>Préparer un message pour le support</Button>
+    <div>
+      <Button size="sm" variant="ghost" className="-ml-2 text-fg-muted" icon={<LifeBuoy size={13} />} onClick={() => setOpen(true)}>Préparer un message pour le support</Button>
       <Dialog open={open} onOpenChange={setOpen} title="Message pour le support" description="Relisez, copiez, puis envoyez-le comme d'habitude (e-mail, WhatsApp). Rien ne part d'ici."
         footer={<><Button variant="ghost" onClick={() => setOpen(false)}>Fermer</Button><Button variant="primary" icon={<Copy size={13} />} onClick={() => void copyText(report(me, from, story))}>Copier le message</Button></>}>
         <Field label="Que vouliez-vous faire ? Que s'est-il passé ?"><Textarea autoFocus rows={3} value={story} onChange={(e) => setStory(e.target.value)} placeholder="Je voulais valider la facture de… et l'application m'a répondu…" /></Field>

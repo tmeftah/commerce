@@ -36,5 +36,5 @@ function ArticleLink({ id, onArticle, children }: { id: string; onArticle?: (id:
 
 /** The name of a button, tab or field of the application. */
 export const UiName = ({ children }: { children: ReactNode }) => (
-  <span className="mx-px whitespace-nowrap rounded-[5px] border border-border bg-panel px-1.5 py-px text-[0.94em] font-medium text-fg shadow-soft">{children}</span>
+  <span data-ui className="mx-px whitespace-nowrap rounded-[5px] border border-border bg-panel px-1.5 py-px text-[0.94em] font-medium text-fg shadow-soft">{children}</span>
 );

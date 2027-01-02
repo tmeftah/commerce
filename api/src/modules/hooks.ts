@@ -1,7 +1,7 @@
 // Cross-module extension points. A module emits a hook; any enabled module may handle it,
 // so modules never import each other's internals (e.g. sales doesn't know about stock).
 import type { SQL } from "drizzle-orm";
-import type { DeclarationInBooks, DeclarationMonth, DocumentType, PayTag, PurchaseType, RadarPart, RadarRange, RadarSettings, TypedInBooks } from "@app/shared";
+import type { AskFact, DeclarationInBooks, DeclarationMonth, DocumentType, PayTag, PurchaseType, Question, RadarPart, RadarRange, RadarSettings, StoryPart, StorySubject, TypedInBooks } from "@app/shared";
 import type { Tx } from "../db/client";
 import type { Issue } from "./issues";
 import { enabledModules } from "./state";
@@ -86,6 +86,16 @@ export interface HookMap {
    * only: signals keep to their own delays, whatever period is on screen.
    */
   "radar.report": (ctx: { user: AuthUser; today: string; settings: RadarSettings; range: RadarRange }) => RadarPart;
+  /**
+   * « Demander » : answers to a question from the module's own data. Nothing when the question is about something else,
+   * or when `user` may not see what would be told. It only reads.
+   */
+  "ask.facts": (ctx: { user: AuthUser; today: string; question: Question }) => AskFact[];
+  /**
+   * What the module knows of the life of a document or payment: what happened, where it stands, what can be done.
+   * The module that owns it answers first and gives its title, or null when it doesn't exist or `user` may not see it.
+   */
+  "ask.story": (ctx: { user: AuthUser; today: string; module: StorySubject; id: number }) => (StoryPart & { title?: string }) | null;
 }
 
 export type HookHandlers = { [K in keyof HookMap]?: HookMap[K] };

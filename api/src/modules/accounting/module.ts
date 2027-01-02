@@ -12,6 +12,7 @@ import { supplierFiscalFields, supplierSearch } from "../products/module";
 import { suppliers } from "../products/schema";
 import type { ApiModule, AppEnv } from "../types";
 import { buildDossier, dossierLabel, dossierName, dossierPreview, periodsBetween } from "./dossier";
+import { accountingFacts, accountingStory } from "./ask";
 import { accountingRadar } from "./radar";
 import { taxDeclarations, tejFiles } from "./schema";
 import { blockers, declarationMonths, declarationRow, declarationView, journal, loadDeclaration, taxSettings, withholdings, yearOverview } from "./service";
@@ -287,6 +288,8 @@ export const accountingModule: ApiModule = {
       }),
   hooks: {
     "radar.report": ({ user, today, settings }) => (can(user, AC.view) ? accountingRadar(today, settings) : { signals: [] }),
+    "ask.facts": ({ user, today, question }) => (can(user, AC.view) ? accountingFacts(today, question) : []),
+    "ask.story": ({ user, today, module, id }) => (can(user, AC.view) ? accountingStory(today, module, id) : null),
     "declaration.months": (tx, periods, user) => (can(user, AC.view) ? declarationMonths(periods, tx) : []),
   },
 };
