@@ -272,6 +272,8 @@ interface ChainLine {
   cost: number;
   /** What this line itself took out (sales) or brought in (purchases), cancellations deducted. */
   moved: number;
+  /** An article kept in stock, not a service. */
+  tracked: number;
 }
 
 /** Top of a line's transformation chain (devis line of a BL line, for instance). */
@@ -302,7 +304,8 @@ function chainState(tx: Tx, module: ChainModule, root: { id: number; quantity: n
     select l.id, l.document_id as documentId, d.type, d.number, d.ext, l.variant_id as variantId,
       l.quantity - ${sql.raw(keptQuantity(module, "l.id"))} as quantity, l.net + l.fodec_amount as cost,
       (select coalesce(sum(m.quantity), 0) * ${sign} from stock_movements m
-       where m.source_type = ${module} and m.source_line_id = l.id and m.kind in (${kind}, ${cancel})) as moved
+       where m.source_type = ${module} and m.source_line_id = l.id and m.kind in (${kind}, ${cancel})) as moved,
+      exists (select 1 from product_variants v join products p on p.id = v.product_id where v.id = l.variant_id and p.type = 'stock') as tracked
     from ${lines} l join ${docs} d on d.id = l.document_id
     where l.id in (select id from tree) and d.status = 'validated' and d.type in (${mover}, 'invoice')
     order by d.type = 'invoice', d.id, l.id`);
@@ -338,7 +341,7 @@ function takeOver(tx: Tx, module: ChainModule, documentId: number): (ChainLine &
     let missing = state.missing;
     for (const l of state.lines) {
       const take = Math.min(missing, l.quantity - l.moved);
-      if (take <= 0 || !l.variantId) continue;
+      if (take <= 0 || !l.tracked) continue;
       out.push({ ...l, take });
       missing -= take;
     }

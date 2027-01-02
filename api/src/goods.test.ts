@@ -1,0 +1,70 @@
+// Stock and purchases: what the audit of January 2027 found.
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { session, startApp, stopApp, type Client } from "./test-app";
+
+let admin: Client;
+let keeper: Client; // receives and counts, sees no cost
+let customer: number;
+let supplier: number;
+let other: number;
+let main: number;
+let service: number;
+let n = 0;
+let run: (sql: string, ...args: unknown[]) => unknown[];
+
+const day = (offset = 0) => new Date(Date.now() + offset * 86_400_000).toLocaleDateString("sv-SE");
+const ok = <T extends { status: number; data: any }>(r: T) => {
+  expect(r.status, JSON.stringify(r.data)).toBeLessThan(300);
+  return r.data;
+};
+const line = (variantId: number, quantity: number, unitPrice = 100_000, extra = {}) => ({ variantId, quantity: quantity * 1000, unitPrice, discountBp: 0, taxBp: 1900, fodec: false, ...extra });
+const article = async (sku: string, extra = {}) => ok(await admin.post("/products/items", { sku, name: `Article ${sku}`, type: "stock", variants: [{ sku }], ...extra })).variants[0].id as number;
+const depot = async (code: string, extra = {}) => ok(await admin.post("/stock/warehouses", { code, name: `Dépôt ${code}`, ...extra })).id as number;
+const draft = async (module: "sales" | "purchases", type: string, lines: unknown[], extra = {}) =>
+  ok(await admin.post(`/${module}/documents`, { type, date: day(), lines, ...(module === "sales" ? { customerId: customer } : { supplierId: supplier, supplierReference: `G-${++n}` }), ...extra }));
+const validate = async (module: string, id: number) => ok(await admin.post(`/${module}/documents/${id}/validate`));
+const sale = async (type: string, lines: unknown[], extra = {}) => validate("sales", (await draft("sales", type, lines, extra)).id);
+const buy = async (type: string, lines: unknown[], extra = {}) => validate("purchases", (await draft("purchases", type, lines, extra)).id);
+const next = async (module: "sales" | "purchases", ids: number | number[], type: string, edit: (d: any) => any = (d) => d) => {
+  const d = ok(await admin.post(`/${module}/documents/convert`, { type, sourceIds: [ids].flat() }));
+  ok(await admin.put(`/${module}/documents/${d.id}`, edit({ ...d, supplierReference: `G-${++n}` })));
+  return validate(module, d.id);
+};
+const cancel = async (module: string, id: number) => ok(await admin.post(`/${module}/documents/${id}/cancel`, { reason: "essai" }));
+const operation = async (type: string, warehouseId: number, lines: [number, number][], extra = {}) =>
+  ok(await admin.post("/stock/operations", { type, date: day(), warehouseId, lines: lines.map(([variantId, q]) => ({ variantId, quantity: q * 1000 })), ...extra })).id as number;
+const post = async (id: number) => ok(await admin.post(`/stock/operations/${id}/validate`));
+const level = async (sku: string, warehouseId?: number) => {
+  const r = (await admin.get(`/stock/levels?q=${sku}${warehouseId ? `&warehouseId=${warehouseId}` : ""}`)).data.items.find((i: any) => i.sku === sku);
+  return { onHand: (r?.onHand ?? 0) / 1000, reserved: (r?.reserved ?? 0) / 1000, cost: r?.unitCost ?? null, abc: r?.abc ?? null };
+};
+const setStock = async (extra: object) => ok(await admin.put("/stock/settings", { negativeStock: "block", invoiceMovesStock: true, supplierInvoiceMovesStock: true, ...extra }));
+
+beforeAll(async () => {
+  await startApp();
+  const { sqlite } = await import("./db/client");
+  run = (sql, ...args) => sqlite.prepare(sql).all(...args);
+  admin = await session("admin", "admin-test-pass");
+  ok(await admin.put("/core/settings/company", { ...(await admin.get("/core/settings/company")).data, matriculeFiscal: "1234567/A/M/000" }));
+  customer = ok(await admin.post("/sales/customers", { code: "GDS", name: "Client GDS", matriculeFiscal: "7654321/B/M/000" })).id;
+  supplier = (await admin.get("/products/suppliers?q=F001")).data.items[0].id;
+  other = (await admin.get("/products/suppliers?q=F002")).data.items[0].id;
+  main = (await admin.get("/stock/warehouses/options")).data.find((w: any) => w.isDefault).id;
+  service = (await admin.get("/products/lookup?q=SRV-POSE")).data.items[0].variantId;
+  const role = (await admin.get("/core/roles")).data.items?.find((r: any) => /magasinier/i.test(r.name)) ?? (await admin.get("/core/roles")).data.find?.((r: any) => /magasinier/i.test(r.name));
+  ok(await admin.post("/core/users", { username: "depot", name: "Magasinier", roleIds: [role.id], password: "depot-pass" }));
+  keeper = await session("depot", "depot-pass");
+});
+afterAll(stopApp);
+
+describe("services", () => {
+  it("never enter the stock when the invoice of a BL or a receipt is cancelled", async () => {
+    const v = await article("SERV-1");
+    const r = await buy("receipt", [line(v, 3), line(service, 1, 50_000)]);
+    await cancel("purchases", (await next("purchases", r.id, "invoice")).id);
+    const bl = await sale("delivery", [line(v, 3), line(service, 1)]);
+    await cancel("sales", (await next("sales", bl.id, "invoice")).id);
+    expect(run("select * from stock_movements where variant_id = ?", service)).toEqual([]);
+    expect(run("select * from stock_costs where variant_id = ?", service)).toEqual([]);
+  });
+});
