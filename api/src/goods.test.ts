@@ -107,6 +107,32 @@ describe("counts", () => {
   });
 });
 
+describe("depots", () => {
+  it("keep the promise of an order in the depot the goods will leave from, when its own was closed", async () => {
+    const v = await article("DEPOT-1");
+    const wh = await depot("FERME");
+    await post(await operation("adjustment", main, [[v, 10]]));
+    await sale("order", [line(v, 4)], { ext: { stock: { warehouseId: wh } } });
+    expect((await level("DEPOT-1", main)).reserved).toBe(0);
+    ok(await admin.put(`/stock/warehouses/${wh}`, { code: "FERME", name: "Fermé", isActive: false }));
+    expect((await level("DEPOT-1", main)).reserved).toBe(4);
+  });
+
+  it("are pointed out when a merge or a closed depot sends the goods elsewhere", async () => {
+    const v = await article("DEPOT-2");
+    const wh = await depot("DEUX");
+    const [a, b] = [await buy("order", [line(v, 5)]), await buy("order", [line(v, 5)], { ext: { stock: { warehouseId: wh } } })];
+    const merged = ok(await admin.post("/purchases/documents/convert", { type: "receipt", sourceIds: [a.id, b.id] }));
+    const issues = async (id: number) => (await admin.get(`/purchases/documents/${id}/check`)).data.issues.map((i: any) => i.message).join(" ");
+    expect(await issues(merged.id)).toMatch(/plusieurs dépôts/);
+    ok(await admin.del(`/purchases/documents/${merged.id}`));
+    const one = ok(await admin.post("/purchases/documents/convert", { type: "receipt", sourceIds: [b.id] }));
+    expect(await issues(one.id)).not.toMatch(/dépôt/);
+    ok(await admin.put(`/stock/warehouses/${wh}`, { code: "DEUX", name: "Dépôt DEUX", isActive: false }));
+    expect(await issues(one.id)).toMatch(/Dépôt DEUX.*désactivé/);
+  });
+});
+
 describe("costs", () => {
   const zero = (v: number, q = 10) => buy("receipt", [line(v, q, 0)]);
 

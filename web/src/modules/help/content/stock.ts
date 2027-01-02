@@ -155,7 +155,7 @@ export const STOCK: Article[] = [
         "Ce qui se passe quand une sortie dépasse le stock se choisit dans les [contrôles](controles).",
         "Les factures directes sortent le stock, sauf si vous le changez dans les [automatismes](automatismes).",
       ] },
-      { t: "tip", x: "Un dépôt qui a déjà servi ne se supprime pas : désactivez-le." },
+      { t: "tip", x: "Un dépôt qui a déjà servi ne se supprime pas : videz-le par un transfert, puis désactivez-le. Ses commandes en cours passent au dépôt par défaut." },
     ],
     related: ["comprendre-stock", "ajuster-transferer"],
   },

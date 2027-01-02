@@ -3,7 +3,7 @@ import type { SupplierOffer } from "@app/shared";
 import type { Tx } from "../../db/client";
 import { products, units, variants } from "../products/schema";
 import { stockLevels } from "../stock/schema";
-import { defaultWarehouseId, reservedFor, reservedQuantities } from "../stock/service";
+import { defaultWarehouseId, documentWarehouseSql, reservedFor, reservedQuantities } from "../stock/service";
 import { onOrderQuantities } from "./service";
 import { supplierOffers } from "./split";
 
@@ -46,7 +46,7 @@ export function needs(tx: Tx, { warehouseId, variantIds }: { warehouseId: number
   const onOrder = onOrderQuantities(tx, def);
   const drafted = new Set(tx.all<{ id: number }>(sql`
     select distinct l.variant_id as id from purchase_document_lines l join purchase_documents d on d.id = l.document_id
-    where d.type = 'order' and d.status = 'draft' and l.variant_id is not null and coalesce(json_extract(d.ext, '$.stock.warehouseId'), ${def}) = ${wh}`).map((r) => r.id));
+    where d.type = 'order' and d.status = 'draft' and l.variant_id is not null and ${documentWarehouseSql(def)} = ${wh}`).map((r) => r.id));
   const wanted = rows
     .map((r) => {
       const awaited = onOrder.get(`${r.variantId}:${wh}`) ?? 0;

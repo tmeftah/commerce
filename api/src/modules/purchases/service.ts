@@ -10,6 +10,7 @@ import { nextFreeNumber } from "../../lib/numbering";
 import { conflict, notFound, validationError } from "../../lib/errors";
 import { assertTotal, frDate, localToday } from "../../lib/http";
 import { unitCosts } from "../products/service";
+import { documentWarehouseSql } from "../stock/service";
 import { productSuppliers, products, suppliers, units, variants } from "../products/schema";
 import { purchaseDocumentLines, purchaseDocumentLinks, purchaseDocuments, type PriceChange, type SupplierSnapshot } from "./schema";
 import type { PurchaseInput } from "./validation";
@@ -348,7 +349,7 @@ export function convertPurchases(tx: Tx, sourceIds: number[], type: PurchaseType
 export function onOrderQuantities(tx: Tx = db, defaultWarehouseId = 0) {
   const rows = tx.all<{ variantId: number; warehouseId: number; qty: number }>(sql`
     select l.variant_id as variantId,
-           coalesce(json_extract(d.ext, '$.stock.warehouseId'), ${defaultWarehouseId}) as warehouseId,
+           ${documentWarehouseSql(defaultWarehouseId)} as warehouseId,
            sum(${openQuantitySql("purchases")}) as qty
     from purchase_document_lines l join purchase_documents d on d.id = l.document_id
     where d.type = 'order' and d.status = 'validated' and l.variant_id is not null

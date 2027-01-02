@@ -60,6 +60,20 @@ export function warehouseForDocument(tx: Tx, ext: Record<string, unknown> | null
   return defaultWarehouseId(tx);
 }
 
+/** The same in SQL, for a document `d`. */
+export const documentWarehouseSql = (def: number) => sql`coalesce((select w.id from warehouses w where w.id = json_extract(d.ext, '$.stock.warehouseId') and w.is_active = 1), ${def})`;
+
+/** Goods about to move elsewhere than the user may think: depot closed since, or orders of several depots in one document. */
+function warehouseIssues(tx: Tx, module: ChainModule, doc: { id: number; ext: Record<string, unknown> }, issues: Issue[]) {
+  const nameOf = (id: number) => tx.select({ name: warehouses.name }).from(warehouses).where(eq(warehouses.id, id)).get()?.name ?? "";
+  const used = warehouseForDocument(tx, doc.ext);
+  const wanted = Number((doc.ext?.stock as { warehouseId?: unknown } | undefined)?.warehouseId);
+  if (wanted && wanted !== used) issues.push({ level: "warn", message: `Le dépôt « ${nameOf(wanted)} » est désactivé : la marchandise sera enregistrée dans « ${nameOf(used)} ».` });
+  const { docs, links } = CHAINS[module];
+  const sources = tx.all<{ id: number }>(sql`select distinct ${documentWarehouseSql(defaultWarehouseId(tx))} as id from ${links} k join ${docs} d on d.id = k.source_id where k.target_id = ${doc.id}`).map((w) => w.id);
+  if (sources.length > 1) issues.push({ level: "warn", message: `Les documents d'origine ont plusieurs dépôts (${sources.map(nameOf).join(", ")}) : toute la marchandise sera enregistrée dans « ${nameOf(used)} ».` });
+}
+
 /* ───────────────────────────── ledger ───────────────────────────── */
 
 export interface MovementInput {
@@ -257,8 +271,8 @@ function reportShortages(tx: Tx, places: [variantId: number, warehouseId: number
 /* ───────────────────────────── sales documents ───────────────────────────── */
 
 const CHAINS = {
-  sales: { lines: sql.raw("sales_document_lines"), docs: sql.raw("sales_documents"), mover: "delivery", kind: "sale", cancel: "sale_cancel", sign: -1 },
-  purchases: { lines: sql.raw("purchase_document_lines"), docs: sql.raw("purchase_documents"), mover: "receipt", kind: "receipt", cancel: "receipt_cancel", sign: 1 },
+  sales: { lines: sql.raw("sales_document_lines"), docs: sql.raw("sales_documents"), links: sql.raw("sales_document_links"), mover: "delivery", kind: "sale", cancel: "sale_cancel", sign: -1 },
+  purchases: { lines: sql.raw("purchase_document_lines"), docs: sql.raw("purchase_documents"), links: sql.raw("purchase_document_links"), mover: "receipt", kind: "receipt", cancel: "receipt_cancel", sign: 1 },
 } as const;
 type ChainModule = keyof typeof CHAINS;
 
@@ -413,6 +427,7 @@ export function onSalesDocumentValidated(tx: Tx, doc: SalesDocumentEvent, user: 
     .from(stockMovements)
     .where(and(eq(stockMovements.sourceType, "sales"), eq(stockMovements.sourceId, doc.id), eq(stockMovements.kind, "sale")))
     .all();
+  if (rows.length) warehouseIssues(tx, "sales", doc, issues);
   reportShortages(tx, rows.map((r) => [r.variantId, r.warehouseId]), user, issues);
 }
 
@@ -510,6 +525,7 @@ export function onPurchaseDocumentValidated(tx: Tx, doc: PurchaseDocumentEvent, 
     postMovements(tx, [{ ...base, variantId: l.variantId!, quantity: qty, kind: "receipt", sourceLineId: l.id, unitCost: unitCost || null }]);
     received.add(l.variantId!);
   }
+  if (received.size) warehouseIssues(tx, "purchases", doc, issues);
   for (const v of received) recomputeAverageCost(tx, v);
 }
 
@@ -616,7 +632,7 @@ export function reservedQuantities(tx: Tx = db, variantIds?: number[]): Map<stri
   const filter = variantIds ? sql`and l.variant_id in (${sql.join(variantIds.map((v) => sql`${v}`), sql`, `)})` : sql``;
   const rows = tx.all<{ variantId: number; warehouseId: number; qty: number }>(sql`
     select l.variant_id as variantId,
-           coalesce(json_extract(d.ext, '$.stock.warehouseId'), ${def}) as warehouseId,
+           ${documentWarehouseSql(def)} as warehouseId,
            sum(${openQuantitySql("sales")}) as qty
     from sales_document_lines l join sales_documents d on d.id = l.document_id
     where d.type = 'order' and d.status = 'validated' and l.variant_id is not null ${filter}

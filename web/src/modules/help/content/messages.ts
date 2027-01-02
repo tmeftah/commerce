@@ -528,6 +528,14 @@ export const MESSAGES: MessageHelp[] = [
     article: "listes-de-prix",
   },
   {
+    id: "depot-du-document",
+    title: "Le dépôt est désactivé, ou les documents d'origine ont plusieurs dépôts",
+    match: /sera enregistrée dans «|documents d'origine ont plusieurs dépôts/i,
+    why: "Un document n'utilise qu'un dépôt. Le message dit lequel : ce n'est pas celui qui était prévu pour toute la marchandise.",
+    fix: ["La marchandise est bien là ? Validez.", "Sinon, fermez et choisissez le bon dépôt dans le document.", "Commandes de plusieurs dépôts ? Faites un document par dépôt."],
+    article: "depots",
+  },
+  {
     id: "depot",
     title: "Aucun dépôt actif",
     match: /aucun dépôt actif|dépôt est désactivé|dépôt par défaut doit rester|autre dépôt que/i,
