@@ -18,13 +18,15 @@ const paidKey = (period: string) => `taxpaid:${period}`;
 /** TVA credit left by the declaration of the month before, if it was filed. */
 export const creditBefore = (period: string, tx: Tx) => filed([shiftPeriod(period, -1)], tx)[0]?.snapshot?.declaration.vat.credit ?? 0;
 
-const PAYMENTS = "(e.source_key = ? or e.source_key like ? || ':%')";
+// a range and not `like`: only a range uses the index (";" comes after ":"). Below, `cross join` makes SQLite start there
+const PAYMENTS = "(e.source_key = ? or (e.source_key > ? and e.source_key < ?))";
+const paidArgs = (period: string) => [paidKey(period), `${paidKey(period)}:`, `${paidKey(period)};`];
 /** What was paid of a declaration, account by account. */
 const paidOf = (period: string) => new Map(raw().all<{ account: string; n: number }>(
-  `select l.account, sum(l.debit) as n from ledger_entries e join ledger_lines l on l.entry_id = e.id where ${PAYMENTS} and l.debit > 0 group by 1`, paidKey(period), paidKey(period)).map((r) => [r.account, r.n]));
+  `select l.account, sum(l.debit) as n from ledger_entries e cross join ledger_lines l on l.entry_id = e.id where ${PAYMENTS} and l.debit > 0 group by 1`, ...paidArgs(period)).map((r) => [r.account, r.n]));
 const lastPayment = (period: string) => raw().get<{ id: number; number: string | null; line: number | null; date: string; account: string }>(
-  `select e.id, e.number, e.bank_line_id as line, e.date, a.label as account from ledger_entries e join ledger_lines l on l.entry_id = e.id and l.credit > 0 join ledger_accounts a on a.code = l.account
-   where ${PAYMENTS} order by e.id desc, l.credit desc limit 1`, paidKey(period), paidKey(period)) ?? null;
+  `select e.id, e.number, e.bank_line_id as line, e.date, a.label as account from ledger_entries e cross join ledger_lines l on l.entry_id = e.id and l.credit > 0 join ledger_accounts a on a.code = l.account
+   where ${PAYMENTS} order by e.id desc, l.credit desc limit 1`, ...paidArgs(period)) ?? null;
 
 export function declarationsInBooks(tx: Tx, periods: string[]): Map<string, DeclarationInBooks> {
   const s = ledgerSettings(tx);
@@ -59,7 +61,7 @@ export function payDeclaration(period: string, input: { date: string; account: s
   // an account replaced since the first payment: what it took was carried over
   for (const [account, n] of paid) set.add(currentAccount(s, account), -n);
   set.add(input.account, -left);
-  const n = raw().get<{ n: number }>(`select count(*) as n from ledger_entries e where ${PAYMENTS}`, paidKey(period), paidKey(period))!.n;
+  const n = raw().get<{ n: number }>(`select count(*) as n from ledger_entries e where ${PAYMENTS}`, ...paidArgs(period))!.n;
   return insertEntry({ journal: input.account === s.accounts.cash ? "CA" : "BQ", date: input.date, label: `${n ? "Complément" : "Paiement"} de la déclaration de ${periodLabel(period)}`, piece: row.reference, url: `/accounting/declarations/${period}`, sourceKey: n ? `${paidKey(period)}:${n + 1}` : paidKey(period), createdBy: user.id }, set.lines);
 }
 

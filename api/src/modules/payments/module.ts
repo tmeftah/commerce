@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gt, gte, inArray, like, lte, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, gte, inArray, isNotNull, like, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { DOCUMENT_TYPES, NORMAL_DIRECTION, normalizeSearch, PAYMENT_LABELS, PAYMENT_METHOD_LABELS, type PartyKind } from "@app/shared";
@@ -414,19 +414,19 @@ export const paymentsModule: ApiModule = {
         assertKind(c.get("user"), "customer", "view");
         const p = pageQuery(c);
         const where = p.q ? or(like(paymentDeposits.number, `%${p.q.toUpperCase()}%`), like(paymentDeposits.bank, `%${p.q}%`)) : undefined;
-        // written out: in a select on one table, `${paymentDeposits.id}` becomes a bare "id", which the subquery takes for its own
-        const of = {
-          count: sql<number>`(select count(*) from payments p where p.deposit_id = payment_deposits.id)`,
-          total: sql<number>`(select coalesce(sum(p.amount), 0) from payments p where p.deposit_id = payment_deposits.id)`,
-          pending: sql<number>`(select count(*) from payments p where p.deposit_id = payment_deposits.id and p.instrument_status = 'deposited')`,
-        };
+        // counted once for all deposits: one by one, SQLite would read every payment for each
+        const held = db.select({
+          depositId: payments.depositId, n: count().as("n"), total: sql<number>`sum(${payments.amount})`.as("total"),
+          pending: sql<number>`sum(${payments.instrumentStatus} = 'deposited')`.as("pending"),
+        }).from(payments).where(isNotNull(payments.depositId)).groupBy(payments.depositId).as("held");
+        const of = { count: sql<number>`coalesce(${held.n}, 0)`, total: sql<number>`coalesce(${held.total}, 0)`, pending: sql<number>`coalesce(${held.pending}, 0)` };
         const order = sorting(c.req.query("sort"), { number: paymentDeposits.number, date: paymentDeposits.date, bank: byText(paymentDeposits.bank), ...of }, [desc(paymentDeposits.date), desc(paymentDeposits.id)]);
         const items = db
           .select({
             id: paymentDeposits.id, number: paymentDeposits.number, date: paymentDeposits.date, bank: paymentDeposits.bank,
             ...of,
           })
-          .from(paymentDeposits)
+          .from(paymentDeposits).leftJoin(held, eq(held.depositId, paymentDeposits.id))
           .where(where)
           .orderBy(...order.orderBy)
           .limit(p.pageSize)
