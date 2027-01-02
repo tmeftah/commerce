@@ -1,6 +1,8 @@
 import { sql } from "drizzle-orm";
 import { formatAmount, type TaxGroup } from "@app/shared";
+import { getSetting } from "../core/services";
 import type { Tx } from "../db/client";
+import { isModuleEnabled } from "../modules/hooks";
 import { conflict, forbidden, notFound, validationError } from "./errors";
 import { frDate } from "./http";
 
@@ -156,10 +158,14 @@ export function correctedPrice(tx: Tx, module: ChainModule, line: Priced & { id:
  * Quantity of an order line `l` (document `d`) still to deliver or receive. A unit delivered and a unit
  * invoiced may be the same one: the larger of the two totals of the whole chain is served, not their sum.
  * Drafts serve nothing yet; a closed order waits for nothing more.
+ * When invoices don't move the stock (setting), they deliver nothing: only BL and receipts serve an order.
  * `+cd.type`: with the index on the type, SQLite reads every BL and invoice for each order line.
  */
 export const openQuantitySql = (module: ChainModule) => {
   const { lines, docs, mover } = TABLES[module];
+  const moves = getSetting("stock", { invoiceMovesStock: true, supplierInvoiceMovesStock: true });
+  const invoices = (module === "sales" ? moves.invoiceMovesStock : moves.supplierInvoiceMovesStock) || !isModuleEnabled("stock") ? sql`` // one that moved goods before the setting was changed still counts
+    : sql`and (cd.type <> 'invoice' or exists (select 1 from stock_movements m where m.source_type = ${module} and m.source_line_id = c.id))`;
   return sql`(case when d.closed_at is not null then 0 else max(0, l.quantity - coalesce((
     with recursive tree(id) as (
       select x.id from ${lines} x where x.source_line_id = l.id
@@ -168,7 +174,7 @@ export const openQuantitySql = (module: ChainModule) => {
     )
     select max(q) from (
       select sum(c.quantity - ${keptSql(module, "c.id")}) as q from ${lines} c join ${docs} cd on cd.id = c.document_id
-      where c.id in (select id from tree) and +cd.type in (${mover}, 'invoice') and +cd.status = 'validated' group by cd.type)
+      where c.id in (select id from tree) and +cd.type in (${mover}, 'invoice') and +cd.status = 'validated' ${invoices} group by cd.type)
   ), 0)) end)`;
 };
 

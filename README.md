@@ -466,7 +466,8 @@ Rules:
   - cancelling a document reverses its movements; when an invoice validated before the BL is
     cancelled, the BL that stands takes its goods over in the ledger
 - **Reserved** = validated orders not yet delivered or invoiced: ordered minus the larger of the two,
-  over the whole chain. A draft BL keeps the reservation; a closed order has none. **Available** = on hand − reserved.
+  over the whole chain. A draft BL keeps the reservation; a closed order has none. When direct invoices don't move the stock (setting), an invoice frees nothing:
+  the goods are still promised until the BL. **Available** = on hand − reserved.
 - **Operations**, all drafts until validated (then numbered `AJ26-…`, `TR26-…`, `INV26-…` and immutable):
   - adjustment: signed changes with a reason (casse, perte, stock initial…)
   - transfer between two warehouses

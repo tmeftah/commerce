@@ -212,6 +212,26 @@ describe("replenishment", () => {
     expect((await min(999_999, 1)).status).toBe(404);
     expect((await min(await article("SEUIL-1"), 1, 999_999)).status).toBe(404);
   });
+
+  it("still waits for goods invoiced by the supplier when invoices don't bring them in", async () => {
+    const v = await article("ATTENTE-1");
+    await setStock({ invoiceMovesStock: false, supplierInvoiceMovesStock: false });
+    try {
+      ok(await min(v, 10));
+      const o = await buy("order", [line(v, 10)]);
+      await next("purchases", o.id, "invoice");
+      expect((await level("ATTENTE-1")).onHand).toBe(0);
+      expect((await needs()).map((x) => x.variantId)).not.toContain(v);
+      await post(await operation("adjustment", main, [[v, 10]]));
+      const so = await sale("order", [line(v, 6)]);
+      await next("sales", so.id, "invoice");
+      expect(await level("ATTENTE-1")).toMatchObject({ onHand: 10, reserved: 6 });
+      await next("sales", so.id, "delivery");
+      expect(await level("ATTENTE-1")).toMatchObject({ onHand: 4, reserved: 0 });
+    } finally {
+      await setStock({});
+    }
+  });
 });
 
 describe("credit notes", () => {
