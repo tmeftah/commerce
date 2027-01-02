@@ -1,6 +1,6 @@
 import { Command } from "cmdk";
 import { Dialog as D } from "radix-ui";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Box, FileText, MessageCircleQuestion, Moon, Search, Settings, StickyNote, Truck, User, Users, type LucideIcon } from "lucide-react";
@@ -71,10 +71,6 @@ export function CommandPalette() {
   // "comment annuler une facture", or a message pasted here
   const { hitInScope } = useHelpScope();
   const facts = useFacts(open ? dq : "");
-  // the answer comes after the local results: Enter must still open it first
-  const [picked, setPicked] = useState("");
-  const answer = facts[0]?.id;
-  useEffect(() => { if (answer) setPicked(`hit:fact:${answer}`); }, [answer]);
   const help = useMemo(() => (dq.length > 2 ? searchHelp(dq, 8).filter(hitInScope).slice(0, 3) : []), [dq, hitInScope]);
 
   const go = (to: string) => {
@@ -87,6 +83,28 @@ export function CommandPalette() {
     groups.set(g, [...(groups.get(g) ?? []), h]);
   }
 
+  // Results arrive in several times, the last ones often above the others: Enter opens the first row shown,
+  // unless another one was chosen meanwhile. cmdk also sorts its rows after the render, so the list itself is watched.
+  const [picked, setPicked] = useState("");
+  const chosen = useRef(false);
+  const [list, setList] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!list) return;
+    chosen.current = false;
+    let frame = 0;
+    const pickFirst = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const first = list.querySelector("[cmdk-item]")?.getAttribute("data-value");
+        if (first && !chosen.current) setPicked(first);
+      });
+    };
+    pickFirst();
+    const rows = new MutationObserver(pickFirst);
+    rows.observe(list, { childList: true, subtree: true });
+    return () => { rows.disconnect(); cancelAnimationFrame(frame); };
+  }, [list]);
+
   return (
     <D.Root open={open} onOpenChange={setOpen}>
       <D.Portal>
@@ -94,7 +112,7 @@ export function CommandPalette() {
         <D.Content className="fixed left-1/2 top-[14vh] z-50 w-[min(640px,calc(100vw-32px))] -translate-x-1/2 overflow-hidden rounded-xl border border-border bg-panel shadow-pop outline-none animate-pop">
           <D.Title className="sr-only">Palette de commandes</D.Title>
           <D.Description className="sr-only">Rechercher, naviguer ou créer</D.Description>
-          <Command value={picked} onValueChange={setPicked} shouldFilter={true} filter={(value, search, keywords) => {
+          <Command value={picked} onValueChange={setPicked} onKeyDown={(e) => { if (/^(ArrowUp|ArrowDown|Home|End)$/.test(e.key)) chosen.current = true; }} shouldFilter={true} filter={(value, search, keywords) => {
             // server hits are already filtered; only filter local commands
             if (value.startsWith("hit:")) return 1;
             const hay = `${value} ${keywords?.join(" ") ?? ""}`.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
@@ -105,14 +123,14 @@ export function CommandPalette() {
               <Search size={16} className="text-fg-subtle" />
               <Command.Input
                 value={q}
-                onValueChange={setQ}
+                onValueChange={(v) => { chosen.current = false; setQ(v); }}
                 placeholder="Un client, un document, une action… ou une question"
                 className="h-12 flex-1 bg-transparent text-[14px] outline-none placeholder:text-fg-subtle"
               />
               {search.isFetching && <span className="size-1.5 animate-pulse rounded-full bg-fg-subtle" />}
               <Kbd>escape</Kbd>
             </div>
-            <Command.List className="max-h-[min(420px,60vh)] overflow-y-auto p-1.5">
+            <Command.List ref={setList} onPointerMove={() => { chosen.current = true; }} className="max-h-[min(420px,60vh)] overflow-y-auto p-1.5">
               <Command.Empty className="py-10 text-center text-[12.5px] text-fg-subtle">{search.isFetching ? "Recherche…" : search.isError ? "Recherche impossible : le serveur ne répond pas." : "Aucun résultat"}</Command.Empty>
               {facts.length > 0 && (
                 <Command.Group heading="Réponse" className={groupClass}>
