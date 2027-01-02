@@ -293,3 +293,18 @@ describe("radar", () => {
     expect(claimed.map((x) => [x.id, x.amount])).toEqual([[second.id, 357_000]]);
   });
 });
+
+describe("ABC", () => {
+  it("values what was really sold, whatever the cost became when a sale was cancelled or returned", async () => {
+    const v = await article("ABC-1");
+    await buy("receipt", [line(v, 2_000, 400_000)]);
+    const wrong = await sale("delivery", [line(v, 900, 900_000)]);
+    const inv = await sale("invoice", [line(v, 1_000, 900_000)]);
+    expect((await level("ABC-1")).abc).toBe("A");
+    await buy("receipt", [line(v, 2_000, 4_000_000)]);
+    await cancel("sales", wrong.id);
+    await next("sales", inv.id, "credit_note", (d) => ({ ...d, lines: d.lines.map((l: any) => ({ ...l, quantity: 200_000 })) }));
+    const { abcClasses } = await import("./modules/stock/abc");
+    expect(abcClasses(day()).get(v)).toMatchObject({ abc: "A", value: 800 * 400_000 });
+  });
+});
