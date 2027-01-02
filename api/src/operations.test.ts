@@ -4,6 +4,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 
 const api = path.resolve(import.meta.dirname, "..");
@@ -43,6 +44,34 @@ async function start(env: Record<string, string> = {}, dir = fs.mkdtempSync(path
   ]);
   return { child, port, dir, ended, ready, log: () => log };
 }
+
+/** Logs in with a password of one's own: the first one has to be changed. */
+async function signIn(port: number) {
+  const call = (url: string, init: RequestInit, cookie = "") => fetch(`http://127.0.0.1:${port}/api${url}`, { ...init, headers: { "content-type": "application/json", cookie } });
+  const login = await call("/auth/login", { method: "POST", body: JSON.stringify({ username: "admin", password: "admin-test-pass" }) });
+  const cookie = login.headers.get("set-cookie")!.split(";")[0];
+  await call("/auth/password", { method: "PUT", body: JSON.stringify({ current: "admin-test-pass", next: "another-test-pass" }) }, cookie);
+  return (url: string) => call(url, {}, cookie);
+}
+
+describe("downloading a backup", () => {
+  it("gives a whole file to each of two people, and leaves the backups of the server alone", async () => {
+    const { port, dir } = await start();
+    const get = await signIn(port);
+    const answers = await Promise.all([get("/core/backup"), get("/core/backup")]);
+    for (const [i, res] of answers.entries()) {
+      expect(res.status).toBe(200);
+      const file = path.join(dir, `download-${i}.db`);
+      fs.writeFileSync(file, Buffer.from(await res.arrayBuffer()));
+      expect(fs.statSync(file).size).toBe(Number(res.headers.get("content-length")));
+      const db = new Database(file, { readonly: true });
+      expect(db.pragma("integrity_check", { simple: true })).toBe("ok");
+      expect(db.prepare("select count(*) from users").pluck().get()).toBe(1);
+      db.close();
+    }
+    expect(fs.existsSync(path.join(dir, "backups"))).toBe(false);
+  }, 30_000);
+});
 
 describe("stopping the server", () => {
   it("answers the request under way before it ends", async () => {

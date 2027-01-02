@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { config } from "../config";
@@ -50,6 +51,20 @@ export async function backupDatabase(dir = config.backupDir, source: Database.Da
   const file = path.join(dir, `commerce-${stamp()}.db`);
   await writeBackup(file, source);
   return file;
+}
+
+/**
+ * A backup to send to someone, apart from those of the server: it must not count as the backup of the day, nor push
+ * an old one out. The file is deleted at once and stays readable until it is closed.
+ */
+export async function backupToSend(): Promise<{ fd: number; size: number; name: string }> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "commerce-backup-"));
+  try {
+    const file = await backupDatabase(dir);
+    return { fd: fs.openSync(file, "r"), size: fs.statSync(file).size, name: path.basename(file) };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 /** Number of backups to keep. Anything but a whole number from 1 up (empty, "30 jours", 0) means the default. */
