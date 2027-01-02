@@ -9,7 +9,7 @@ import { raw } from "../../db/raw";
 import { nextCode } from "../../lib/codes";
 import { crud } from "../../lib/crud";
 import { conflict, fromSqliteError, notFound } from "../../lib/errors";
-import { body, idParam, localToday, pageQuery, paged, zDate, zInt, zOptId, zOptStr, zStr } from "../../lib/http";
+import { body, idParam, localToday, pageQuery, paged, queryInt, zDate, zInt, zOptId, zOptStr, zStr } from "../../lib/http";
 import { byText, sorting } from "../../lib/sort";
 import type { ApiModule, AppEnv } from "../types";
 import {
@@ -183,9 +183,9 @@ const itemsRoutes = new Hono<AppEnv>()
 
 const lookupRoutes = new Hono<AppEnv>().get("/", requirePerm(PP.view, "sales.documents.create"), (c) => {
   const q = (c.req.query("q") ?? "").trim();
-  const limit = Math.min(50, Number(c.req.query("limit")) || 15);
+  const limit = Math.min(50, queryInt(c, "limit", 15));
   const priceListId = Number(c.req.query("priceListId")) || defaultPriceListId();
-  const qty = Number(c.req.query("qty")) || 1000;
+  const qty = queryInt(c, "qty", 1000);
   const date = zDate.safeParse(c.req.query("date")).data; // the document's date; default today
   const base = db
     .select({
@@ -519,7 +519,7 @@ export const productsModule: ApiModule = {
         const id = idParam(c);
         const listId = Number(c.req.query("priceListId")) || defaultPriceListId();
         if (!listId) return c.json(null);
-        return c.json(publicPrice(resolvePrice(id, listId, Number(c.req.query("qty")) || 1000), can(c.get("user"), PP.costs)));
+        return c.json(publicPrice(resolvePrice(id, listId, queryInt(c, "qty", 1000)), can(c.get("user"), PP.costs)));
       }),
   hooks: {
     "ask.facts": ({ user, question }) => (can(user, PP.view) ? productsFacts(can(user, PP.costs), question) : []),
