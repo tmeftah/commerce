@@ -3,6 +3,8 @@ SHELL := /bin/bash
 DEV  := docker compose -f docker-compose.dev.yml
 # with DOMAIN set in .env, production is also routed through Traefik
 PROD := docker compose -f docker-compose.yml $(if $(shell grep -E '^DOMAIN=.' .env 2>/dev/null),-f docker-compose.traefik.yml)
+# written in the image: /api/health and the first line of the logs tell what runs
+export COMMIT := $(shell git describe --tags --always --dirty 2>/dev/null)
 
 .DEFAULT_GOAL := help
 .PHONY: help dev dev-up dev-down dev-logs dev-shell dev-backup dev-reset db-generate seed-demo audit \
@@ -46,12 +48,12 @@ dev-reset: ## Delete the dev database (asks for confirmation)
 
 ##@ Production
 env: ## Create .env from .env.example if missing
-	@test -f .env || (cp .env.example .env && echo "Created .env — edit ADMIN_PASSWORD before going live.")
+	@test -f .env || (install -m 600 .env.example .env && echo "Created .env — edit ADMIN_PASSWORD before going live.")
 
 prod: env ## Build and start production (http://localhost:8080)
 	mkdir -p data backups
 	$(PROD) up -d --build
-	@echo "→ http://localhost:$$(grep -E '^APP_PORT=' .env | cut -d= -f2)"
+	@domain=$$(sed -n 's/^DOMAIN=//p' .env); port=$$(sed -n 's/^APP_PORT=//p' .env | sed 's/.*://'); [ -n "$$domain" ] && echo "→ https://$$domain" || echo "→ http://localhost:$${port:-8080}"
 
 prod-down: ## Stop production
 	$(PROD) down

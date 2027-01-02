@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
+import { isFromNewerVersion } from "./version";
 
 const SIDE_FILES = ["-wal", "-shm"];
 const removeSideFiles = (file: string) => SIDE_FILES.forEach((ext) => fs.rmSync(file + ext, { force: true }));
@@ -16,6 +17,7 @@ function assertBackup(db: Database.Database, file: string) {
   if (result !== "ok") throw new Error(`Integrity check failed for ${file}: ${result}`);
   const tables = db.prepare("select count(*) from sqlite_master where type = 'table' and name in ('users', 'sales_documents', '__drizzle_migrations')").pluck().get();
   if (tables !== 3 || !db.prepare("select count(*) from users").pluck().get()) throw new Error(`${file} is not a backup of this app.`);
+  if (isFromNewerVersion(db)) throw new Error(`${file} comes from a newer version of the app: install that version first.`);
 }
 
 /** Brings what the -wal file holds into the main file. Fails if another program has the database open. */

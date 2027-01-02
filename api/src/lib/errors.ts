@@ -33,4 +33,15 @@ export function fromSqliteError(e: unknown): AppError | null {
   return null;
 }
 
+/** The database can't be written or read any more: say it plainly, nobody should go on typing. */
+export function storageError(e: unknown): AppError | null {
+  const code = (e as { code?: unknown } | null)?.code;
+  if (typeof code !== "string") return null;
+  const answer = (message: string) => new AppError(503, "storage", message);
+  if (code === "SQLITE_FULL" || code === "ENOSPC") return answer("Rien n'a été enregistré : le disque du serveur est plein. Arrêtez la saisie et prévenez la personne qui gère le serveur.");
+  if (/^SQLITE_(IOERR|READONLY|CANTOPEN|CORRUPT|NOTADB)/.test(code)) return answer("Rien n'a été enregistré : le serveur ne peut plus se servir de sa base de données. Arrêtez la saisie et prévenez la personne qui gère le serveur.");
+  if (/^SQLITE_(BUSY|LOCKED)/.test(code)) return answer("Rien n'a été enregistré : la base de données est occupée. Réessayez dans un instant.");
+  return null;
+}
+
 const toCamel = (s: string) => s.replace(/_(\w)/g, (_, c: string) => c.toUpperCase());

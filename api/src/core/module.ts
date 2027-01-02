@@ -1,12 +1,12 @@
 import fs from "node:fs";
-import path from "node:path";
+import { Readable } from "node:stream";
 import { EXPLICIT_PERMISSIONS } from "@app/shared";
 import { and, asc, count, desc, eq, like, ne, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { config } from "../config";
 import { db } from "../db/client";
-import { backupDatabase } from "../lib/backup";
+import { backupToSend } from "../lib/backup";
 import { conflict, forbidden, fromSqliteError, notFound, validationError } from "../lib/errors";
 import { body, idParam, localToday, pageQuery, paged, zOptDate, zOptStr, zStr } from "../lib/http";
 import { byText, sorting } from "../lib/sort";
@@ -356,12 +356,12 @@ export const coreModule: ApiModule = {
         return c.json(paged(items, total, p, undefined, order.sorts));
       })
       .get("/backup", requirePerm(P.backup), async (c) => {
-        const file = await backupDatabase();
-        audit(c.get("user"), "backup", "core.database", null, path.basename(file));
-        const data = fs.readFileSync(file);
-        return c.body(data, 200, {
+        const { fd, size, name } = await backupToSend();
+        audit(c.get("user"), "backup", "core.database", null, name);
+        return c.body(Readable.toWeb(fs.createReadStream("", { fd })) as ReadableStream, 200, {
           "Content-Type": "application/vnd.sqlite3",
-          "Content-Disposition": `attachment; filename="${path.basename(file)}"`,
+          "Content-Length": String(size),
+          "Content-Disposition": `attachment; filename="${name}"`,
         });
       }),
   search: (database, q, user) => {

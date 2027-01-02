@@ -10,8 +10,9 @@ import { config } from "./config";
 import { requireAuth, requireOwnPassword } from "./core/auth";
 import { authRoutes } from "./core/auth.routes";
 import { themeRoutes } from "./core/theme";
-import { db } from "./db/client";
-import { AppError, fromSqliteError } from "./lib/errors";
+import { db, sqlite } from "./db/client";
+import { AppError, fromSqliteError, storageError } from "./lib/errors";
+import { COMMIT, VERSION } from "./lib/version";
 import { resolveModules } from "./modules/registry";
 import type { AppEnv, SearchHit } from "./modules/types";
 
@@ -66,7 +67,11 @@ export function createApp() {
   });
 
   const api = new Hono<AppEnv>();
-  api.get("/health", (c) => c.json({ ok: true }));
+  // read by Docker, and to know what runs on a server
+  api.get("/health", (c) => {
+    sqlite.prepare("select 1 from users limit 1").get();
+    return c.json({ ok: true, version: VERSION, commit: COMMIT });
+  });
   api.route("/auth", authRoutes);
   api.route("/theme", themeRoutes);
 
@@ -100,7 +105,9 @@ export function createApp() {
     if (err instanceof AppError) {
       return c.json({ error: { code: err.code, message: err.message, fields: err.fields } }, err.status as 400);
     }
-    console.error(err);
+    console.error(`${c.req.method} ${c.req.path}`, err);
+    const storage = storageError(err);
+    if (storage) return c.json({ error: { code: storage.code, message: storage.message } }, 503);
     return c.json({ error: { code: "internal", message: "Erreur interne du serveur." } }, 500);
   });
 

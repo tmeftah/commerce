@@ -15,6 +15,8 @@ COPY tsconfig.base.json ./
 COPY shared shared
 COPY api api
 COPY web web
+# what /api/health answers, see build.mjs
+ARG COMMIT=
 RUN npm -w web run build && npm -w api run build
 
 # keep only what the native SQLite module needs at runtime
