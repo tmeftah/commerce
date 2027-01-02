@@ -103,6 +103,11 @@ describe("when something is wrong with the server", () => {
     expect((await admin.post("/sales/customers", { code: "APRES", name: "Après", kind: "individual" })).status).toBe(201);
   }, 30_000);
 
+  it("has each entry on the disk before it answers: a power cut takes nothing back", async () => {
+    const { sqlite } = await import("./db/client");
+    expect(sqlite.pragma("synchronous", { simple: true })).toBe(2); // FULL
+  });
+
   it("warns on the dashboard before the disk is full", async () => {
     const signal = async () => (await admin.get("/core/radar")).data.signals.find((s: { id: string }) => s.id === "core.disk");
     const disk = vi.spyOn(fs, "statfsSync").mockReturnValue({ bavail: 100_000_000, bsize: 4096 } as ReturnType<typeof fs.statfsSync>);
