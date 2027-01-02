@@ -93,9 +93,9 @@ async function check(at: string) {
     const trimmed = d.type === "credit_note" && d.status !== "draft" ? 2 * own.length + 2 : 0; // rounding taken off the last avoir
     const off = exact.net + exact.fodec + exact.tax + d.stamp - d.total;
     expect(off >= 0 && off <= trimmed, say(`${name}: ${d.total} instead of ${exact.net + exact.fodec + exact.tax + d.stamp}`)).toBe(true);
-    // a validated document no longer changes, unless it is corrected
+    // a validated document no longer changes, unless it is corrected (a cancelled avoir may lose its source line then)
     if (d.status !== "draft") {
-      const now = JSON.stringify([d.number, d.date, d.customer_id, d.total, d.tax_groups, d.ext, d.corrected_at, own.map((l) => [l.id, l.source_line_id, l.quantity, l.unit_price, l.total])]);
+      const now = JSON.stringify([d.number, d.date, d.customer_id, d.total, d.tax_groups, d.ext, d.corrected_at, own.map((l) => [l.id, l.quantity, l.unit_price, l.total])]);
       if (frozen.has(d.id)) expect(now, say(`${name} changed`)).toBe(frozen.get(d.id));
       frozen.set(d.id, now);
     }
