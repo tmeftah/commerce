@@ -409,7 +409,7 @@ function Editor() {
   if (failed) return <LoadError query={failed} notFound={failed === doc ? "Document introuvable" : undefined} />;
   if ((id && doc.isLoading) || asked.isLoading || !catalog.data) return <div className="flex h-full items-center justify-center text-fg-subtle"><Spinner /></div>;
   if (!type) return <EmptyState title="Document introuvable" />;
-  if (!can(purchasePerm(type, "view"))) return <EmptyState title="Accès refusé" />;
+  if (!can(purchasePerm(type, id ? "view" : "edit"))) return <EmptyState title="Accès refusé" />;
 
   const d = doc.data;
   const labels = PURCHASE_LABELS[type];
