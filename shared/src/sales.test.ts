@@ -134,6 +134,16 @@ describe("prices of TTC lists", () => {
     }
   });
 
+  it("never make a TVA at 0 %, with FODEC either", () => {
+    // 2 916 × 1,223 TTC, FODEC only: the rounding went into a TVA of −0,001
+    for (const [ttc, qty] of [[1_223, 2916], [999, 7], [10_010, 3]]) {
+      const d = computeDocument([line(ttc, qty, { taxBp: 0, fodec: true, discountBp: 500 })]);
+      expect(d.tax).toBe(0);
+      expect(d.lines[0].tax).toBe(0);
+      expect(d.total).toBe(d.net + d.fodec);
+    }
+  });
+
   it("mix with HT prices, and give way to a price or a rate changed by hand", () => {
     const ht: LineInput = { quantity: 3000, unitPrice: 8_403, discountBp: 0, taxBp: 1900, fodec: false };
     expect(computeDocument([line(10_000, 3), ht]).total).toBe(30_000 + computeDocument([ht]).total);
