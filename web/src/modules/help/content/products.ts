@@ -33,7 +33,7 @@ export const PRODUCTS: Article[] = [
       { t: "p", x: "Dans {{Variantes}}, choisissez les attributs : chaque combinaison devient une variante avec sa référence, son code-barres et son stock. Vous retirez une taille qui a déjà servi ? Ses variantes sont désactivées, pas effacées : leur stock et leurs documents restent." },
       { t: "tip", x: "Un article ressemble à un autre ? Ouvrez-le et cliquez sur {{Dupliquer}}." },
       { t: "faq", items: [
-        { q: "Je ne peux pas supprimer un article", a: "Il figure sur des documents. Cliquez sur {{Archiver}} : il n'est plus proposé à la vente et son historique reste." },
+        { q: "Comment supprimer un article ?", a: "Un article ne se supprime pas : ses documents en ont besoin. Ouvrez-le et cliquez sur {{Archiver}} : il n'est plus proposé à la vente et son historique reste. Une référence tapée par erreur se corrige dans la fiche." },
       ] },
     ],
     related: ["importer-articles", "listes-de-prix", "faire-inventaire"],

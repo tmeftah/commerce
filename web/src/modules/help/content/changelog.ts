@@ -119,6 +119,7 @@ export const CHANGELOG: Release[] = [
       { kind: "better", topic: "products", text: "**Deux personnes sur la même fiche article** : la deuxième est prévenue et recharge la fiche, au lieu d'effacer le travail de la première.", article: "creer-article" },
       { kind: "better", topic: "start", text: "**Recherche** : « 4x40 » trouve « 4 × 40 », « 600w » trouve « 600 W », et les catégories, marques et utilisateurs se trouvent sans taper les accents.", article: "premiers-pas" },
       { kind: "better", topic: "core", text: "**Journal d'activité** en français : « Validation, Vente » au lieu d'un code, des mots à chercher, et l'ancien prix à côté du nouveau quand un prix de vente change.", article: "journal-activite" },
+      { kind: "fixed", topic: "core", text: "**Manuel** : quatre droits, et non trois, sont à cocher un par un, avec la réouverture d'un mois comptable. Un article s'archive, il ne se supprime pas.", article: "roles-et-droits" },
     ],
   },
   {

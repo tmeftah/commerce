@@ -24,7 +24,7 @@ export const MESSAGES: MessageHelp[] = [
   /* ─────────── sales and purchases ─────────── */
   {
     id: "stock-insuffisant",
-    title: "Stock insuffisant — CIM-CPA (2 disponibles)",
+    title: "Stock insuffisant — CIM-CPA (Ciment CPA 42,5) : il manque 8.",
     match: /stock insuffisant/i,
     why: "Vous sortez plus que ce que l'application a en stock dans ce dépôt.",
     fix: [

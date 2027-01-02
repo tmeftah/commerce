@@ -56,7 +56,7 @@ function PriceLab() {
           <div className="mt-2 border-t border-border pt-2"><Line strong k="Net à payer TTC" v={`${formatAmount(t.total)} DT`} /></div>
         </div>
       </div>
-      {fodec && <p className="mt-3 text-[12.5px] text-fg-muted">La FODEC s'ajoute <strong className="text-fg">avant</strong> la TVA : elle est donc taxée elle aussi.</p>}
+      {fodec && <p className="mt-3 text-[12.5px] text-fg-muted">Le FODEC s'ajoute <strong className="text-fg">avant</strong> la TVA : il est donc taxé lui aussi.</p>}
     </Lab>
   );
 }

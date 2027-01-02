@@ -35,7 +35,7 @@ banks are invented.
 
 | Account (password `demo1234`) | Role |
 |---|---|
-| `gerant` | Everything except users and roles |
+| `gerant` | Everything except users, roles, downloading a backup and the rights kept for the administrator |
 | `commercial` | Quotes, orders, deliveries, customers; no purchase prices |
 | `magasin` | Receipts, stock, inventories |
 | `compta` | Payments, cheques, balances, statements, tax declarations |
@@ -44,8 +44,7 @@ What to look at (search the customer code with `Ctrl K`):
 
 | Where | What it shows |
 |---|---|
-| Tableau de bord | Twelve months of revenue, best sellers, drafts |
-| Dashboard | Key figures, what needs action, what to watch, money expected over six weeks |
+| Tableau de bord | Key figures, what needs action, what to watch, money expected over six weeks |
 | Factures → draft of C0006 | Sale at a loss and free article: press *Valider* as `gerant` to see the warnings |
 | Bons de livraison → draft of C0004 | More than the stock: refused to `commercial`, `gerant` can confirm |
 | C0011 Chantiers du Littoral | Overdue invoices of several ages, a bounced cheque, credit limit exceeded, *relevé de compte* |
@@ -59,7 +58,7 @@ What to look at (search the customer code with `Ctrl K`):
 | Achats | Order partly received (`OFFRE-118`), supplier credit note, 1 % withholding on payments |
 | Produits | Colours and sizes, barcodes, quantity prices, a promotion (`VISS-18V`), an archived article |
 | Déclarations | Every month filed but the last one: open it, enter the payroll, read the checks, *Marquer déposée* |
-| Société | A closed period: documents of the months declared can't be cancelled |
+| Paramètres → Clôture et sauvegarde | A closed period: documents of the months declared can't be cancelled |
 | Journal d'activité | Who did what, on each day |
 | C0013 Ancien Client | Bought during the first year, then stopped: archived, with its history |
 
