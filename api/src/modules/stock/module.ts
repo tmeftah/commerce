@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gte, inArray, like, lte, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, lte, or, sql, type SQL } from "drizzle-orm";
 import { Hono } from "hono";
 import { ABC_CLASSES, coverDays, FAST_SALES, normalizeSearch, type AbcClass, formatQty } from "@app/shared";
 import { can, requirePerm } from "../../core/auth";
@@ -7,6 +7,7 @@ import { audit, setSetting } from "../../core/services";
 import { db, type Tx } from "../../db/client";
 import { crud } from "../../lib/crud";
 import { conflict, forbidden, notFound, validationError } from "../../lib/errors";
+import { contains } from "../../lib/search";
 import { body, idParam, localToday, pageQuery, paged, sentVersion } from "../../lib/http";
 import { byLabel, byText, sorting, sortRows } from "../../lib/sort";
 import { previewIssues } from "../issues";
@@ -189,7 +190,7 @@ const movementsRoutes = new Hono<AppEnv>().get("/", requirePerm(SK.movements), (
     kinds.length ? inArray(stockMovements.kind, kinds) : undefined,
     q.from ? gte(stockMovements.date, q.from) : undefined,
     q.to ? lte(stockMovements.date, q.to) : undefined,
-    ...words.map((w) => or(like(variants.search, `%${w}%`), like(stockMovements.reference, `%${w.toUpperCase()}%`))),
+    ...words.map((w) => or(contains(variants.search, w), contains(stockMovements.reference, w.toUpperCase()))),
   );
   // running balance, only meaningful for a single article
   const balance = variantId
@@ -246,7 +247,7 @@ const operationsRoutes = new Hono<AppEnv>()
     const where = and(
       types.length ? inArray(stockOperations.type, types) : undefined,
       q.status === "draft" || q.status === "validated" ? eq(stockOperations.status, q.status) : undefined,
-      p.q ? or(like(stockOperations.number, `%${p.q.toUpperCase()}%`), like(stockOperations.reason, `%${p.q}%`)) : undefined,
+      p.q ? or(contains(stockOperations.number, p.q.toUpperCase()), contains(stockOperations.reason, p.q)) : undefined,
     );
     const lineCount = sql<number>`(select count(*) from stock_operation_lines l where l.operation_id = ${stockOperations.id})`;
     const order = sorting(q.sort, {
@@ -402,7 +403,7 @@ export const stockModule: ApiModule = {
     const rows = database
       .select({ id: stockOperations.id, type: stockOperations.type, number: stockOperations.number, date: stockOperations.date, reason: stockOperations.reason })
       .from(stockOperations)
-      .where(like(stockOperations.number, `%${q.trim().toUpperCase()}%`))
+      .where(contains(stockOperations.number, q.trim().toUpperCase()))
       .orderBy(desc(stockOperations.id))
       .limit(5)
       .all();

@@ -427,6 +427,7 @@ const address = (route: string, c: Call) => {
 };
 /** Sends a request and undoes what it did, so that every one finds the same data. */
 async function send(route: string, c: Call, cookie: string | null, body = c.body, url = address(route, c)) {
+  await new Promise(setImmediate); // without a pause SQLite never frees its statements
   const method = route.split(" ")[0];
   const undo = !url.startsWith("/core/backup"); // a backup can't be made in the middle of a transaction
   if (undo) sqlite.exec("begin");
@@ -444,7 +445,9 @@ const give = (rights: string[]) => {
 };
 const each = (fn: (route: string, c: Call) => Promise<string | false | null | undefined>) => async () => {
   const wrong: string[] = [];
-  for (const [route, list] of Object.entries(calls)) for (const c of list) {
+  const [part, parts] = (process.env.FUZZ ?? "").split("/").map(Number);
+  const some = Object.entries(calls).filter((_, i) => !parts || i % parts === part - 1);
+  for (const [route, list] of some) for (const c of list) {
     const problem = await fn(route, c);
     if (problem) wrong.push(`${route} ${JSON.stringify(c.ids ?? "")}${c.query ?? ""}: ${problem}`);
   }
@@ -509,7 +512,7 @@ describe("who may call each route", () => {
 
 /* ───────────────────────────── damaged requests ───────────────────────────── */
 
-/** FUZZ=1: every parameter and every odd value, in several minutes instead of seconds. */
+/** FUZZ=1: every parameter and every odd value, in several minutes instead of seconds. FUZZ=2/8: the second eighth of the routes. */
 const DEEP = ["limit", "q", "to", "variantIds", "warehouseId", "customerId", "supplierId", "partyId", "partyKind", "qty", "date", "year", "period", "abc", "kind", "method", "rate", "priceListId", "document", "account", "parties"];
 const LONG = "é".repeat(20_000);
 const ODD: unknown[] = [null, "", "x", " \u0000'\"%_;--<b>😀", LONG, -1, 0, 1.5, 1e21, 9_007_199_254_740_991, true, [], {}, [null], { __proto__x: 1, constructor: 1 }];

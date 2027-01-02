@@ -38,6 +38,7 @@ export const CHANGELOG: Release[] = [
       { kind: "new", topic: "start", text: "**L'histoire d'un document** : sur une facture ou un règlement, [[f1]] raconte ce qui s'est passé, où cela en est et ce que vous pouvez faire.", article: "poser-une-question" },
       { kind: "new", topic: "start", text: "**La mémoire de la société** : notes et rappels de l'équipe, retrouvés avec la recherche du manuel. Une question sans réponse se garde, et un collègue y répond.", article: "memoire" },
       { kind: "better", topic: "start", text: "**Alertes du tableau de bord** : {{Que faire ?}} ouvre la situation qui correspond.", article: "situations" },
+      { kind: "fixed", topic: "start", text: "**Recherche dans les listes** : « % » et « _ » se cherchent comme les autres signes, au lieu de tout afficher.", article: "premiers-pas" },
       { kind: "fixed", topic: "start", text: "**Recherche du menu** : le champ {{Rechercher…}} répond de nouveau au clic, et ouvre la même fenêtre que [[mod+k]].", article: "premiers-pas" },
       { kind: "fixed", topic: "start", text: "**Premier résultat** : dans la recherche, [[enter]] ouvre la première ligne affichée, par exemple le client trouvé, et non plus un réglage placé plus bas.", article: "premiers-pas" },
       { kind: "fixed", topic: "sales", text: "Enregistrer un brouillon dont la **liste de prix** vient d'être supprimée affichait « Erreur interne du serveur » : le message dit maintenant de choisir une autre liste.", article: "listes-de-prix" },

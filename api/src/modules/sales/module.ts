@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gte, inArray, like, lte, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, lte, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { DOCUMENT_LABELS, DOCUMENT_TYPES, formatAmount, normalizeSearch, type DocumentType, type RadarDraft } from "@app/shared";
@@ -11,6 +11,7 @@ import { nextCode } from "../../lib/codes";
 import { crud } from "../../lib/crud";
 import { assertNotInvoicedAgain, candidateDocuments, doubleEntries, keptQuantity, openQuantitySql, setOrderClosed } from "../../lib/chain";
 import { conflict, forbidden, notFound } from "../../lib/errors";
+import { contains } from "../../lib/search";
 import { body, draftsInput, idParam, localToday, pageQuery, paged, sentVersion, zInt, zStr } from "../../lib/http";
 import { byText, sorting } from "../../lib/sort";
 import { zNumberFormat } from "../../lib/numbering";
@@ -114,7 +115,7 @@ const documentsRoutes = new Hono<AppEnv>()
       qs.from ? gte(salesDocuments.date, qs.from) : undefined,
       qs.to ? lte(salesDocuments.date, qs.to) : undefined,
       tagWhere(tags, { customer: salesDocuments.customerId, user: salesDocuments.createdBy, date: salesDocuments.date, amount: salesDocuments.total, pay: (state) => runHook("sales.documents.payState", state)[0] }, user),
-      ...words.map((w) => or(like(salesDocuments.number, `%${w}%`), like(customers.search, `%${w}%`), like(salesDocuments.reference, `%${w}%`))),
+      ...words.map((w) => or(contains(salesDocuments.number, w), contains(customers.search, w), contains(salesDocuments.reference, w))),
     );
     const order = sorting(qs.sort, {
       number: salesDocuments.number, date: salesDocuments.date, customer: byText(customers.name), ref: byText(salesDocuments.reference), net: salesDocuments.net, total: salesDocuments.total, user: byText(users.name),
@@ -513,7 +514,7 @@ export const salesModule: ApiModule = {
         .select({ id: salesDocuments.id, type: salesDocuments.type, number: salesDocuments.number, customer: customers.name, total: salesDocuments.total })
         .from(salesDocuments)
         .innerJoin(customers, eq(customers.id, salesDocuments.customerId))
-        .where(and(inArray(salesDocuments.type, types), like(salesDocuments.number, `%${q}%`)))
+        .where(and(inArray(salesDocuments.type, types), contains(salesDocuments.number, q)))
         .orderBy(desc(salesDocuments.id))
         .limit(6)
         .all();

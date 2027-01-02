@@ -7,6 +7,7 @@ import { db } from "../../db/client";
 import { raw } from "../../db/raw";
 import { notFound, validationError } from "../../lib/errors";
 import { body, frDate, idParam, localToday, pageQuery, paged, pathParam, zDate, zId, zInt, zOptId, zOptStr, zStr } from "../../lib/http";
+import { escapeLike } from "../../lib/search";
 import { buildXlsx } from "../../lib/xlsx";
 import { runHook } from "../hooks";
 import type { AppEnv } from "../types";
@@ -89,8 +90,8 @@ const entries = new Hono<AppEnv>()
     if (q.account) add("exists (select 1 from ledger_lines x where x.entry_id = e.id and x.account like ?)", `${q.account.replace(/\D/g, "")}%`);
     for (const w of words.split(" ").filter(Boolean)) {
       const n = Number(w.replace(",", "."));
-      add(`(sort_text(e.label) like ? or lower(e.piece) like ? or lower(e.number) like ?${Number.isFinite(n) ? " or exists (select 1 from ledger_lines x where x.entry_id = e.id and (x.debit = ? or x.credit = ? or x.account like ?))" : ""})`,
-        `%${w}%`, `%${w}%`, `%${w}%`, ...(Number.isFinite(n) ? [Math.round(n * 1000), Math.round(n * 1000), `${w}%`] : []));
+      add(`(sort_text(e.label) like ? escape '\\' or lower(e.piece) like ? escape '\\' or lower(e.number) like ? escape '\\'${Number.isFinite(n) ? " or exists (select 1 from ledger_lines x where x.entry_id = e.id and (x.debit = ? or x.credit = ? or x.account like ?))" : ""})`,
+        ...Array<string>(3).fill(`%${escapeLike(w)}%`), ...(Number.isFinite(n) ? [Math.round(n * 1000), Math.round(n * 1000), `${w}%`] : []));
     }
     const cond = where.join(" and ");
     const total = raw().get<{ n: number }>(`select count(*) as n from ledger_entries e where ${cond}`, ...args)!;
