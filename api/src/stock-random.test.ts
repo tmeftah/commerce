@@ -39,18 +39,18 @@ afterAll(stopApp);
 
 /** Average cost from the ledger alone: what stands, in the order it was entered. Articles with goods sent back are left out. */
 function replay(variantId: number): number | null | undefined {
-  const moves = all<{ quantity: number; kind: string; cost: number | null; gone: number }>(
-    `select m.quantity, m.kind, m.unit_cost as cost, coalesce((select d.status = 'cancelled' from purchase_documents d where m.source_type = 'purchases' and d.id = m.source_id), 0) as gone
+  const moves = all<{ quantity: number; kind: string; cost: number | null; gone: number; document: number }>(
+    `select m.quantity, m.kind, m.unit_cost as cost, m.source_id as document, coalesce((select d.status = 'cancelled' from purchase_documents d where m.source_type = 'purchases' and d.id = m.source_id), 0) as gone
      from stock_movements m where m.variant_id = ? order by m.id`, variantId);
   if (moves.some((m) => m.kind.startsWith("purchase_return") && !m.gone)) return undefined;
-  let [held, cost, bought, removed] = [0, null as number | null, false, false];
+  let [held, cost, bought] = [0, null as number | null, false];
+  const wrong = new Set<number>(); // receipts cancelled later: while they stood, the other movements carried their cost
   for (const m of moves) {
-    if (m.gone) { removed = true; continue; }
+    if (m.gone) { m.kind === "receipt" ? wrong.add(m.document) : wrong.delete(m.document); continue; }
     if (m.kind === "receipt") {
       if (m.cost) cost = cost == null ? m.cost : Math.round((Math.max(0, held) * cost + m.quantity * m.cost) / (Math.max(0, held) + m.quantity));
       bought ||= !!m.cost;
-    } else if (!bought && !removed) cost = m.cost ?? cost;
-    else if (m.quantity > 0) cost ??= m.cost;
+    } else if (!bought && !wrong.size) cost = m.cost ?? cost;
     held += m.quantity;
   }
   return cost;
