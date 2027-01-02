@@ -1,12 +1,15 @@
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router";
 import { ShieldOff } from "lucide-react";
 import { Layout } from "@/components/layout";
 import { Spinner } from "@/components/ui/button";
 import { UnsavedGuard } from "@/components/unsaved-guard";
+import { LoadError } from "@/components/load-error";
 import { EmptyState } from "@/components/ui/misc";
 import { showLook, showTabIcon } from "@/components/theme";
 import { useAuth } from "@/lib/auth";
+import { fetchPages } from "@/lib/pages";
+import { PICTURE } from "@/lib/picture";
 import { ChoosePasswordPage } from "@/modules/core/choose-password";
 import { SessionExpired } from "@/modules/core/session-expired";
 import { LoginPage } from "@/modules/core/login";
@@ -26,7 +29,7 @@ function Guard({ route }: { route: RouteDef }) {
 }
 
 export function App() {
-  const { me, loading } = useAuth();
+  const { me, loading, unreachable } = useAuth();
   const location = useLocation();
   // bumped when changes are given up: the page starts afresh, even when the next one uses the same screen
   const [epoch, setEpoch] = useState(0);
@@ -38,13 +41,15 @@ export function App() {
     showTabIcon(look);
   }, [look]);
 
-  if (loading) {
-    return (
-      <div className="flex h-full items-center justify-center text-fg-subtle">
-        <Spinner />
-      </div>
-    );
-  }
+  const working = !!me && !me.user.mustChangePassword;
+  useEffect(() => {
+    if (working && !PICTURE) fetchPages();
+  }, [working]);
+
+  const wait = <div className="flex h-full items-center justify-center text-fg-subtle"><Spinner /></div>;
+  if (loading) return wait;
+  // not the login form: the session is still there, the server isn't
+  if (unreachable) return <LoadError query={unreachable} />;
   if (!me) {
     return (
       <Routes>
@@ -59,6 +64,7 @@ export function App() {
     <>
     <UnsavedGuard onDiscard={() => setEpoch((n) => n + 1)} />
     <SessionExpired />
+    <Suspense fallback={wait}>
     <Routes>
       <Route path="/login" element={<Navigate to={(location.state as { from?: string })?.from ?? "/"} replace />} />
       {routes.filter((r) => r.bare).map((r) => (
@@ -71,6 +77,7 @@ export function App() {
         <Route path="*" element={<EmptyState title="Page introuvable">Cette adresse n'existe pas.</EmptyState>} />
       </Route>
     </Routes>
+    </Suspense>
     </>
   );
 }

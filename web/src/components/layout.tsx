@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { Suspense, useEffect, useRef } from "react";
 import { DropdownMenu } from "radix-ui";
 import { Link, matchPath, NavLink, Outlet, useLocation, useMatch, useNavigate } from "react-router";
 import { ArrowLeft, ArrowRight, BookOpen, ChevronsUpDown, KeyRound, LayoutGrid, LogOut, Moon, Search, Settings } from "lucide-react";
@@ -16,7 +16,9 @@ import { activeModules } from "@/modules/registry";
 import { isInSettings, SETTINGS_KEYS, useSettingsMenu } from "@/modules/settings/menu";
 import { SETTINGS_GROUPS } from "@/modules/settings/pages";
 import type { CommandDef, NavItem } from "@/modules/types";
+import { Spinner } from "./ui/button";
 import { useConfirm } from "./ui/dialog";
+import { CrashGuard } from "./crash";
 import { CompanyMark } from "./company-mark";
 import { CommandPalette, openCommandPalette } from "./command-palette";
 import { ShortcutsHelp } from "./shortcuts-help";
@@ -26,8 +28,14 @@ import { toggleTheme } from "./theme";
 function NavEntry({ item }: { item: NavItem }) {
   const matches = !!useMatch({ path: item.to, end: !!item.exact });
   const isActive = useCurrentSection() === item.to || matches;
+  const link = useRef<HTMLAnchorElement>(null);
+  // opened by a shortcut or the search, the entry may be out of sight in a menu longer than the window
+  useEffect(() => {
+    if (isActive) link.current?.scrollIntoView({ block: "nearest" });
+  }, [isActive]);
   return (
     <Link
+      ref={link}
       to={item.to}
       aria-current={isActive ? "page" : undefined}
       className={cn(
@@ -87,7 +95,16 @@ function HistoryButtons() {
 }
 
 export function Layout() {
-  return PICTURE ? <main className="h-full overflow-hidden bg-bg"><Outlet /></main> : <FullLayout />;
+  return PICTURE ? <main className="h-full overflow-hidden bg-bg"><Screen /></main> : <FullLayout />;
+}
+
+/** The screen of this address. While its file arrives, or when it fails, the menu stays. */
+function Screen() {
+  return (
+    <CrashGuard at={useLocation().pathname}>
+      <Suspense fallback={<div className="flex h-full items-center justify-center text-fg-subtle"><Spinner /></div>}><Outlet /></Suspense>
+    </CrashGuard>
+  );
 }
 
 function FullLayout() {
@@ -176,7 +193,7 @@ function FullLayout() {
       </aside>
 
       <main className="min-w-0 flex-1 overflow-hidden bg-bg">
-        <Outlet />
+        <Screen />
       </main>
       {shortcuts.map((s) => <NavHotkey key={s.keys} {...s} />)}
       {commands.map((c) => <CommandHotkey key={c.id} command={c} />)}

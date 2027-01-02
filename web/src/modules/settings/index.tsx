@@ -1,7 +1,9 @@
 import { Navigate } from "react-router";
+import { page } from "@/lib/pages";
 import type { WebModule } from "../types";
-import { SettingsHome } from "./home";
-import { SettingsPage } from "./page";
+
+const SettingsHome = page(() => import("./home"), "SettingsHome");
+const SettingsPage = page(() => import("./page"), "SettingsPage");
 
 /**
  * Pseudo-module always present: the settings. Each page shows the sections that the modules bring (`settingsSections`)

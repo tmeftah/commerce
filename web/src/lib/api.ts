@@ -20,6 +20,9 @@ export class FormError extends ApiError {
   }
 }
 
+/** The server understood and said no: asking again gets the same answer. */
+export const isRefusal = (e: unknown) => e instanceof ApiError && e.status >= 400 && e.status < 500;
+
 /** What to tell the user about any failed request. */
 export const errorMessage = (e: unknown) => (e instanceof ApiError ? e.message : "Erreur réseau — vérifiez la connexion au serveur.");
 

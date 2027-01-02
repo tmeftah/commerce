@@ -1,13 +1,15 @@
 import { ArrowLeftRight, Boxes, ClipboardCheck, ClipboardList, PackageSearch, Shuffle, SlidersHorizontal, Warehouse } from "lucide-react";
+import { page } from "@/lib/pages";
 import type { ModuleMenuEntry, WebModule } from "../types";
-import { MovementsPage } from "./movements";
-import { OperationEditor } from "./operation-editor";
-import { OperationsPage } from "./operations";
 import { stockSections } from "./settings";
 import { ProductStockCard, PurchaseDocumentStock, SalesDocumentStock } from "./slots";
-import { StockPage } from "./levels";
 import { useWarehouses } from "./api";
-import { WarehousesPage } from "./warehouses";
+
+const MovementsPage = page(() => import("./movements"), "MovementsPage");
+const OperationEditor = page(() => import("./operation-editor"), "OperationEditor");
+const OperationsPage = page(() => import("./operations"), "OperationsPage");
+const StockPage = page(() => import("./levels"), "StockPage");
+const WarehousesPage = page(() => import("./warehouses"), "WarehousesPage");
 
 const viewOps = ["stock.movements.view", "stock.adjustments.manage", "stock.counts.manage", "stock.operations.validate"];
 

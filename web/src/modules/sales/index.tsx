@@ -1,14 +1,16 @@
 import { FilePlus2, FileText, FileMinus, ClipboardList, Receipt, Truck as TruckIcon, UserPlus, Users } from "lucide-react";
 import { DOCUMENT_LABELS, type DocumentType } from "@app/shared";
+import { page } from "@/lib/pages";
 import { PartyLink } from "@/components/party-link";
 import type { SlotProps } from "../slots";
 import type { CommandDef, DocumentMenuEntry, NavItem, WebModule } from "../types";
 import { docPerm, TYPE_SLUGS } from "./api";
-import { CustomersPage } from "./customers";
-import { DocumentEditor } from "./document-editor";
-import { DocumentsPage } from "./documents";
 import { PrintDocument, salesPrints } from "./print";
 import { salesSections } from "./settings";
+
+const CustomersPage = page(() => import("./customers"), "CustomersPage");
+const DocumentEditor = page(() => import("./document-editor"), "DocumentEditor");
+const DocumentsPage = page(() => import("./documents"), "DocumentsPage");
 
 const viewCustomers = ["sales.customers.view", "sales.customers.manage"];
 

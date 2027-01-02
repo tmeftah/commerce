@@ -23,6 +23,8 @@ export interface Me {
 interface AuthCtx {
   me: Me | null;
   loading: boolean;
+  /** The server did not say who is signed in: the query to try again. */
+  unreachable: { isError: boolean; data: unknown; error: unknown; isFetching: boolean; refetch: () => unknown } | null;
   can: (permission: string | string[]) => boolean;
   hasModule: (id: string) => boolean;
   login: (username: string, password: string) => Promise<void>;
@@ -80,6 +82,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const value: AuthCtx = {
     me,
     loading: meQuery.isLoading,
+    unreachable: meQuery.isError && meQuery.data === undefined ? meQuery : null,
     can,
     hasModule: (id) => !!me?.modules.some((m) => m.id === id),
     login: async (username, password) => {
