@@ -259,7 +259,7 @@ export const CORE: Article[] = [
     open: { to: "/admin/audit", label: "Ouvrir le journal" },
     blocks: [
       { t: "p", x: "Pour savoir qui a créé un document, le journal n'est pas nécessaire : la colonne {{Créé par}} le dit dans les listes des ventes et des achats, {{Saisi par}} dans celles des règlements. Dans un document ouvert, le nom et l'heure sont sous le titre, avec celui qui l'a validé." },
-      { t: "p", x: "Cherchez un numéro de document pour retrouver son histoire. Pour une facture corrigée, le motif est aussi affiché sur la facture elle-même." },
+      { t: "p", x: "Cherchez un numéro de document, un nom, ou un mot comme « annulation » ou « client ». Un prix de vente changé y laisse l'ancien et le nouveau. Pour une facture corrigée, le motif est aussi affiché sur la facture elle-même." },
     ],
     related: ["roles-et-droits"],
   },

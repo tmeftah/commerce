@@ -81,6 +81,8 @@ export const CHANGELOG: Release[] = [
       { kind: "better", topic: "payments", text: "Dans les encaissements et les décaissements, un **remboursement** s'affiche avec le signe moins et se soustrait du total.", article: "listes-colonnes-totaux" },
       { kind: "fixed", topic: "payments", text: "Le nombre de bordereaux affiché tient compte de la recherche." },
       { kind: "fixed", topic: "sales", text: "Fiche client : un **matricule fiscal** écrit comme 1234567/A/M/000 n'est plus signalé comme mal écrit. Un ancien numéro, d'une autre forme, s'enregistre tel que vous le tapez.", article: "creer-client" },
+      { kind: "better", topic: "start", text: "**Recherche** : « 4x40 » trouve « 4 × 40 », « 600w » trouve « 600 W », et les catégories, marques et utilisateurs se trouvent sans taper les accents.", article: "premiers-pas" },
+      { kind: "better", topic: "core", text: "**Journal d'activité** en français : « Validation, Vente » au lieu d'un code, des mots à chercher, et l'ancien prix à côté du nouveau quand un prix de vente change.", article: "journal-activite" },
     ],
   },
   {
