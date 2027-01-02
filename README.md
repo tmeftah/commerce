@@ -622,7 +622,8 @@ What has to be declared, when, and the official sources are in `docs/fiscalite/O
   declaration adds up these same rows.
 - **TEJ certificates** (`g q`): one XML file per month of payment, one certificate per supplier payment
   (`shared/src/tej.ts`). Accepted files are kept: the next file of the month only holds additions, corrections and
-  cancellations. Certificates with missing supplier data stay out of the file. The user uploads it on TEJ.
+  cancellations. Certificates with missing supplier data stay out of the file, and an accepted one stays accepted when
+  only contact data goes missing. A file not sent yet that no longer matches the payments says so. The user uploads it on TEJ.
 - **Dossier fiscal** (`g z`): one Excel file for a month, a quarter or a year (`api/src/modules/accounting/dossier.ts`):
   the declarations side by side, points to check, sales, purchases, withholdings, payments. It is meant for the
   accountant who prepares or checks the taxes; the books have their own exports (see below). `api/src/lib/xlsx.ts` writes it.

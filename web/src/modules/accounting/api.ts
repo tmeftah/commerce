@@ -114,6 +114,7 @@ export interface TejMonth {
 }
 export const TEJ = "/accounting/tej";
 export const useTejMonth = (period: string) => useQuery({ queryKey: [TEJ, period], queryFn: () => api.get<TejMonth>(`${TEJ}/${period}`), staleTime: 0 });
+  outdated: boolean;
 
 export interface DossierPreview {
   from: string;

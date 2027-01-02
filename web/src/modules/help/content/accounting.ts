@@ -86,7 +86,7 @@ export const ACCOUNTING: Article[] = [
         "Préparez le fichier et déposez-le sur TEJ.",
         "Revenez dire le résultat : {{Accepté par TEJ}}, ou {{Refusé ou non envoyé}}.",
       ] },
-      { t: "p", x: "Si un règlement change ensuite, le fichier suivant du mois ne contient que les ajouts, corrections et annulations." },
+      { t: "p", x: "Si un règlement change ensuite, le fichier suivant du mois ne contient que les ajouts, corrections et annulations. S'il change **avant** l'envoi, l'écran le signale : choisissez {{Refusé ou non envoyé}} et préparez un nouveau fichier." },
     ],
     related: ["retenue-source", "payer-fournisseur"],
   },
