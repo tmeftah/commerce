@@ -205,6 +205,12 @@ const roleInput = z.object({
   permissions: z.array(z.string()).default([]),
 });
 
+/** « commercial » next to « Commercial »: nobody could tell which one to give. */
+function assertRoleName(name: string, id = 0) {
+  const lower = name.toLocaleLowerCase("fr");
+  if (db.select({ id: roles.id, name: roles.name }).from(roles).all().some((r) => r.id !== id && r.name.toLocaleLowerCase("fr") === lower)) throw validationError({ name: "Un autre rôle porte déjà ce nom." });
+}
+
 function roleWithPerms(id: number) {
   const r = db.select().from(roles).where(eq(roles.id, id)).get();
   if (!r) throw notFound();
@@ -244,6 +250,7 @@ const rolesRoutes = new Hono<AppEnv>()
     const input = await body(c, roleInput);
     const perms = cleanPerms(input.permissions);
     assertMayGrant(c.get("user"), perms);
+    assertRoleName(input.name);
     const id = unique(() => db.transaction((tx) => {
       const { id } = tx.insert(roles).values({ name: input.name, description: input.description }).returning({ id: roles.id }).get();
       if (perms.length) tx.insert(rolePermissions).values(perms.map((permission) => ({ roleId: id, permission }))).run();
@@ -255,9 +262,10 @@ const rolesRoutes = new Hono<AppEnv>()
   .put("/:id", requirePerm(P.roles), async (c) => {
     const id = idParam(c);
     const input = await body(c, roleInput);
-    const before = roleWithPerms(id).permissions;
+    const { name, permissions: before } = roleWithPerms(id);
     const granted = cleanPerms(input.permissions);
     assertMayGrant(c.get("user"), granted, before);
+    if (input.name !== name) assertRoleName(input.name, id);
     // rights of a module that is off are not on the screen: they wait for it to come back
     const modules = new Set(enabledModules().map((m) => m.id));
     const perms = [...new Set([...granted, ...before.filter((p) => p.includes(".") && !modules.has(p.split(".")[0]))])];

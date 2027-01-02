@@ -265,3 +265,16 @@ describe("the lists of the catalogue and the activity log", () => {
     expect([...new Set(entities)].filter((e) => !AUDIT_ENTITIES[e])).toEqual([]);
   });
 });
+
+describe("roles", () => {
+  it("tells two roles apart by more than a capital", async () => {
+    const post = (name: string) => admin.post("/core/roles", { name, permissions: [] });
+    const own = (await ok(post("Caisse"))) as { id: number };
+    const second = await post("caisse");
+    expect(second.status).toBe(422);
+    expect(second.data.error.fields.name).toBe("Un autre rôle porte déjà ce nom.");
+    const other = (await ok(post("Dépôt"))) as { id: number };
+    expect((await admin.put(`/core/roles/${other.id}`, { name: "CAISSE", permissions: [] })).status).toBe(422);
+    await ok(admin.put(`/core/roles/${own.id}`, { name: "CAISSE", permissions: [] })); // its own name, written differently
+  });
+});

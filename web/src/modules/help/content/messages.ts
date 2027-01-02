@@ -522,7 +522,7 @@ export const MESSAGES: MessageHelp[] = [
   {
     id: "existe-deja",
     title: "Cette valeur existe déjà",
-    match: /cette valeur existe déjà|(référence|code-barres).*(double|déjà utilisée?)|même combinaison/i,
+    match: /cette valeur existe déjà|porte déjà ce nom|(référence|code-barres).*(double|déjà utilisée?)|même combinaison/i,
     why: "Une référence, un code ou un code-barres ne peut servir qu'une fois.",
     fix: ["Cherchez la valeur avec [[mod+k]] : l'article existe sans doute déjà.", "Il est introuvable ? Il est peut-être archivé ou inactif."],
     article: "creer-article",
