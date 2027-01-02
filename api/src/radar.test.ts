@@ -56,6 +56,22 @@ describe("radar", () => {
     expect((await admin.put("/core/radar/settings", r.settings)).status).toBe(200);
   });
 
+  it("does not call late, nor expect again, what an advance already covers", async () => {
+    const c = (await admin.post("/sales/customers", { code: "RD2", name: "Client en avance", kind: "company", matriculeFiscal: "7654323/A/M/000" })).data;
+    const before = await radar();
+    const inv = await document("sales", "invoice", ago(50), c.id, 1_000_000, { dueDate: ago(20) });
+    const advance = (amount: number) => admin.post("/payments/payments", { partyKind: "customer", direction: "in", partyId: c.id, date: ago(5), method: "transfer", amount, allocations: [] });
+    const late = async () => ((await radar()).signals.find((s) => s.id === "payments.overdue.customer")?.amount ?? 0) - (signal(before, "payments.overdue.customer")?.amount ?? 0);
+    expect((await advance(inv.total - 200_000)).status).toBe(201);
+    expect(await late()).toBe(200_000);
+    expect((await radar()).cash!.late.in - before.cash!.late.in).toBe(200_000);
+    expect((await advance(300_000)).status).toBe(201);
+    expect(await late()).toBe(0);
+    expect((await radar()).cash!.late.in).toBe(before.cash!.late.in);
+    const row = (await admin.get("/payments/balances/customer")).data.items.find((b: any) => b.id === c.id);
+    expect(row).toMatchObject({ balance: -100_000, overdue: 0 });
+  });
+
   it("asks for the invoice of old deliveries and receipts, until it is made", async () => {
     const d = await document("sales", "delivery", ago(40), customer.id, 300_000);
     await document("purchases", "receipt", ago(40), supplier.id, 400_000);

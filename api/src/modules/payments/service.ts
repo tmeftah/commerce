@@ -491,9 +491,11 @@ export function partyBalances(tx: Tx, kind: PartyKind, opts: { partyIds?: number
     const aging = Object.fromEntries(AGING_BUCKETS.map((b) => [b.key, 0])) as Record<AgingKey, number>;
     for (const d of open) if (d.partyId === r.id) aging[agingBucket(d.dueDate, today)] += d.remaining;
     return {
+    const balance = r.invoiced - r.credited - r.paid + r.refunded;
       ...r,
-      balance: r.invoiced - r.credited - r.paid + r.refunded,
-      overdue: aging.d30 + aging.d60 + aging.d90 + aging.older,
+      balance,
+      // nobody is late for more than they owe: an advance or a credit note may not be lettered yet
+      overdue: Math.min(aging.d30 + aging.d60 + aging.d90 + aging.older, Math.max(0, balance)),
       aging,
       unallocated: unalloc.find((u) => u.partyId === r.id)?.u ?? 0,
     };

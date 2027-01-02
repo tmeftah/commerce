@@ -581,7 +581,8 @@ The screens use plain names (`ABC_GROUPS`), the letter is only a mark. Articles 
   - *Exporter* writes what is shown, every page included, to a CSV file for Excel
 - **Balances and statements:**
   - balance = invoices − credit notes − payments + refunds; effects not yet cashed are shown apart
-  - overdue amounts by age (1–30, 31–60, 61–90, > 90 days)
+  - overdue amounts by age (1–30, 31–60, 61–90, > 90 days); the overdue total never exceeds the balance, so an
+    advance or a credit note not lettered yet does not make a party late
   - *relevé de compte* with opening balance, running balance and print
 - **Credit limit.** The customer's limit (customer form) is compared with their exposure (balance +
   effects not cashed + goods delivered but not invoiced + the document). *Paramètres → Contrôles* chooses: nothing, a warning in the

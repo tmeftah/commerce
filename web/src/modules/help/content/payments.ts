@@ -116,6 +116,7 @@ export const PAYMENTS: Article[] = [
         "Solde = factures − avoirs − règlements + remboursements.",
         "Un solde **négatif** veut dire que vous devez de l'argent au client : un acompte ou un avoir non utilisé.",
         "Les chèques pas encore encaissés sont affichés à part.",
+        "Le montant **en retard** ne dépasse jamais le solde : un client qui a versé un acompte n'est pas en retard pour cette part.",
       ] },
       { t: "assistant", id: "solde-client" },
     ],
