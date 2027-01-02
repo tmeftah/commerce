@@ -308,3 +308,13 @@ describe("ABC", () => {
     expect(abcClasses(day()).get(v)).toMatchObject({ abc: "A", value: 800 * 400_000 });
   });
 });
+
+describe("stock operations", () => {
+  it("say beforehand what goes below zero", async () => {
+    const v = await article("SOUS-0");
+    const id = await operation("adjustment", main, [[v, -3]]);
+    expect(ok(await admin.get(`/stock/operations/${id}/check`)).issues).toEqual([{ level: "warn", message: expect.stringMatching(/Stock insuffisant — SOUS-0 .*il manque 3/) }]);
+    expect(run("select 1 from stock_movements where variant_id = ?", v)).toEqual([]);
+    expect((await admin.get(`/stock/operations/${id}`)).data.status).toBe("draft");
+  });
+});

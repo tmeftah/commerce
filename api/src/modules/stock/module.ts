@@ -9,6 +9,7 @@ import { crud } from "../../lib/crud";
 import { conflict, forbidden, notFound, validationError } from "../../lib/errors";
 import { body, idParam, localToday, pageQuery, paged, sentVersion } from "../../lib/http";
 import { byLabel, byText, sorting, sortRows } from "../../lib/sort";
+import { previewIssues } from "../issues";
 import { products, units, variants } from "../products/schema";
 import type { ApiModule, AppEnv, AuthUser } from "../types";
 import { stockCosts, stockLevels, stockMovements, stockOperationLines, stockOperations, warehouses, MOVEMENT_KINDS, type MovementKind } from "./schema";
@@ -306,6 +307,11 @@ const operationsRoutes = new Hono<AppEnv>()
     db.delete(stockOperations).where(eq(stockOperations.id, op.id)).run();
     audit(user, "delete", "stock.operation", op.id, opLabel(op.type, null, op.id));
     return c.json({ ok: true });
+  })
+  .get("/:id/check", requirePerm(SK.validate), (c) => {
+    const user = c.get("user");
+    const op = getOp(idParam(c));
+    return c.json({ issues: previewIssues((tx, issues) => validateOperation(tx, op.id, user, null, issues)) });
   })
   .post("/:id/validate", requirePerm(SK.validate), async (c) => {
     const user = c.get("user");

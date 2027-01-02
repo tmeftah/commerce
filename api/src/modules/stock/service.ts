@@ -716,7 +716,7 @@ export function writeOperation(tx: Tx, input: OperationInput, userId: number | n
 }
 
 /** Posts the operation's movements and gives it its number. */
-export function validateOperation(tx: Tx, id: number, user: AuthUser | null, sentVersion?: string | null): string {
+export function validateOperation(tx: Tx, id: number, user: AuthUser | null, sentVersion?: string | null, issues?: Issue[]): string {
   const op = tx.select().from(stockOperations).where(eq(stockOperations.id, id)).get();
   if (!op) throw notFound("Opération introuvable.");
   if (op.status !== "draft") throw conflict("Cette opération est déjà validée.");
@@ -732,7 +732,7 @@ export function validateOperation(tx: Tx, id: number, user: AuthUser | null, sen
   const base = { date: op.date, sourceType: "operation" as const, sourceId: op.id, reference: number, userId: user?.id ?? null };
 
   if (op.type === "adjustment") {
-    postMovements(tx, lines.map((l) => ({ ...base, warehouseId: op.warehouseId, variantId: l.variantId, quantity: l.quantity, kind: "adjustment" as const, sourceLineId: l.id })), { check: { user } });
+    postMovements(tx, lines.map((l) => ({ ...base, warehouseId: op.warehouseId, variantId: l.variantId, quantity: l.quantity, kind: "adjustment" as const, sourceLineId: l.id })), { check: { user, issues } });
   } else if (op.type === "transfer") {
     postMovements(
       tx,
@@ -740,7 +740,7 @@ export function validateOperation(tx: Tx, id: number, user: AuthUser | null, sen
         { ...base, warehouseId: op.warehouseId, variantId: l.variantId, quantity: -l.quantity, kind: "transfer_out" as const, sourceLineId: l.id },
         { ...base, warehouseId: op.targetWarehouseId!, variantId: l.variantId, quantity: l.quantity, kind: "transfer_in" as const, sourceLineId: l.id },
       ]),
-      { check: { user } },
+      { check: { user, issues } },
     );
   } else {
     // count: record what the system expected when the article was counted, and post that difference.

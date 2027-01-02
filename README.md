@@ -161,7 +161,7 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
 - **Block, warn or ignore.** Sales at a loss, free lines and negative stock each have a mode in the
   settings: block (default), warn, or nothing. When blocked, a user with the matching override
   permission gets a warning and can confirm.
-- **Check before validation.** `GET /api/sales|purchases/documents/:id/check` runs the validation and
+- **Check before validation.** `GET /api/sales|purchases/documents/:id/check` (and `/api/stock/operations/:id/check`) runs the validation and
   rolls it back. The confirmation dialog lists what it found.
 - **Dates.** Posting dates can't be in the future. *Paramètres → Clôture et sauvegarde*
   closes everything up to a date: no document, payment or stock movement of that period can be
