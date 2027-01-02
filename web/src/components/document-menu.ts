@@ -133,13 +133,40 @@ export function useDocumentMenu(module: DocModule) {
   };
 }
 
+/** Deletes the drafts among the ticked rows; the other documents are left alone. */
+export function useDraftRemoval(module: DocModule, selection: { rows: { id: number; status: DocumentStatus }[]; clear: () => void }) {
+  const ask = useDocumentQuestions(module);
+  const drafts = selection.rows.filter((r) => r.status === "draft");
+  const n = drafts.length;
+  const remove = useSave((ids: number[]) => api.post<{ deleted: number }>(`/${module}/documents/delete`, { ids }), {
+    once: true,
+    success: (r) => (r.deleted > 1 ? `${r.deleted} brouillons supprimés` : "Brouillon supprimé"),
+    onSuccess: selection.clear,
+  });
+  const qc = useQueryClient();
+  return {
+    count: n,
+    /** Nothing else is ticked: grouping them makes no sense. */
+    only: n > 0 && n === selection.rows.length,
+    label: n > 1 ? `Supprimer les ${n} brouillons` : "Supprimer le brouillon",
+    pending: remove.isPending,
+    run: async () => {
+      if (!(await ask.removeDrafts(n, selection.rows.length - n))) return;
+      await remove.mutateAsync(drafts.map((d) => d.id)).catch(() => null);
+      // also after a refusal: the list was out of date
+      for (const k of [`/${module}/documents`, "/purchases/needs"]) void qc.invalidateQueries({ queryKey: [k] });
+    },
+  };
+}
+
 /** Menu of several ticked rows: what the buttons above the list do. */
-export function selectionMenu(module: DocModule, o: { count: number; targets: string[]; blocked?: string; convert: (type: string) => void; clear: () => void }): RowMenuDef {
+export function selectionMenu(module: DocModule, o: { count: number; targets: string[]; blocked?: string; convert: (type: string) => void; drafts?: ReturnType<typeof useDraftRemoval>; clear: () => void }): RowMenuDef {
   return {
     title: `${o.count} documents sélectionnés`,
     groups: [
-      o.targets.map((t) => ({ id: `to-${t}`, label: `Regrouper en ${typeName(module, t)}`, icon: Shuffle, disabled: o.blocked, run: () => o.convert(t) })),
+      (o.drafts?.only ? [] : o.targets).map((t) => ({ id: `to-${t}`, label: `Regrouper en ${typeName(module, t)}`, icon: Shuffle, disabled: o.blocked, run: () => o.convert(t) })),
       [{ id: "clear", label: "Tout désélectionner", icon: SquareX, run: o.clear }],
+      o.drafts?.count ? [{ id: "delete", label: `${o.drafts.label}…`, icon: Trash2, danger: true, run: () => void o.drafts!.run() }] : [],
     ],
   };
 }

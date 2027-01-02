@@ -20,6 +20,7 @@ export const START: Article[] = [
       { t: "h", x: "Brouillon, puis validé" },
       { t: "p", x: "Tous les documents suivent la même règle. Un **brouillon** se modifie et se supprime librement : il ne touche ni au stock, ni aux soldes. En cliquant sur {{Valider}}, il reçoit son numéro définitif et produit ses effets. Ensuite, on ne le modifie plus : on l'annule, ou on fait un avoir." },
       { t: "tip", x: "Clic droit sur une ligne de liste : toutes les actions possibles sont là, sans ouvrir le document." },
+      { t: "tip", x: "Des brouillons en trop ? Dans les listes de ventes et d'achats, onglet {{Brouillons}}, cochez-les, ou la case du haut pour toute la page : le bouton de suppression apparaît en haut. Les documents validés ne sont jamais supprimés." },
     ],
     related: ["saisir-une-date", "filtrer-une-liste", "listes-colonnes-totaux", "raccourcis", "vendre-au-comptoir", "obtenir-de-l-aide"],
   },

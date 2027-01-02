@@ -9,7 +9,7 @@ import { assertOpenPeriod, audit, setSetting } from "../../core/services";
 import { db, type Tx } from "../../db/client";
 import { assertNotInvoicedAgain, candidateDocuments, doubleEntries, keptQuantity, openQuantitySql, setOrderClosed } from "../../lib/chain";
 import { conflict, forbidden, notFound } from "../../lib/errors";
-import { body, frDate, idParam, localToday, pageQuery, paged, sentVersion, zStr } from "../../lib/http";
+import { body, draftsInput, frDate, idParam, localToday, pageQuery, paged, sentVersion, zStr } from "../../lib/http";
 import { byText, sorting } from "../../lib/sort";
 import { enrichRows, isModuleEnabled, runHook, type PurchaseDocumentEvent } from "../hooks";
 import { suppliers } from "../products/schema";
@@ -273,6 +273,22 @@ const documentsRoutes = new Hono<AppEnv>()
       audit(user, "reopen", "purchases.document", d.id, docLabel(d.type, d.number, d.id), undefined, tx);
     });
     return c.json(loadPurchase(d.id));
+  })
+  /** Deletes the drafts ticked in a list, all or none. One that is already gone is no reason to refuse. */
+  .post("/delete", async (c) => {
+    const user = c.get("user");
+    const { ids } = await body(c, draftsInput);
+    const deleted = db.transaction((tx) => {
+      const docs = tx.select({ id: purchaseDocuments.id, type: purchaseDocuments.type, status: purchaseDocuments.status, number: purchaseDocuments.number }).from(purchaseDocuments).where(inArray(purchaseDocuments.id, ids)).all();
+      for (const d of docs) {
+        assertDoc(user, d.type, "edit");
+        if (d.status !== "draft") throw conflict(`Seuls les brouillons peuvent être supprimés : ${docLabel(d.type, d.number, d.id)} n'en est plus un. Rien n'a été supprimé.`);
+      }
+      tx.delete(purchaseDocuments).where(inArray(purchaseDocuments.id, docs.map((d) => d.id))).run();
+      for (const d of docs) audit(user, "delete", "purchases.document", d.id, docLabel(d.type, null, d.id), undefined, tx);
+      return docs.length;
+    });
+    return c.json({ deleted });
   })
   .post("/convert", async (c) => {
     const user = c.get("user");

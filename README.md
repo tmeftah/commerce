@@ -193,6 +193,8 @@ web/      React 19, React Router, TanStack Query, Tailwind 4, Vite
 - **Selecting rows.** `useSelection` (`web/src/lib/selection.ts`) keeps the ticked rows themselves, across pages and searches, so
   that counts, sums and checks cover those not shown. The box in the header ticks the page and is indeterminate for a part of it.
   `max` is what the API accepts in one request.
+- **Deleting drafts.** `POST /api/sales|purchases/documents/delete` takes the ids ticked (100 at most), all or none: one that was validated
+  meanwhile refuses them all, one already gone doesn't. The button counts the drafts of the selection and leaves the rest alone.
 - **Columns per user.** A list with a `tableId` lets each user hide and move its columns (*Colonnes* at the end of the
   headers, or dragging a header). Saved in `user_table_layouts`, sent with `/auth/me`. Renaming a `tableId` or a column
   key loses what users chose. Exports always hold every column.
@@ -829,7 +831,7 @@ Press `?` in the app for the full list.
 | `n` | New item |
 | `↑ ↓` or `j k`, `Enter` | Move in lists, open |
 | `PgUp PgDn` | Previous / next page |
-| `x` or `Space` | Select rows. Several selected quotes/orders can be merged into one document |
+| `x` or `Space` | Select rows. Several selected quotes/orders can be merged into one document; selected drafts can be deleted |
 | `Ctrl S` / `Ctrl Enter` | Save |
 | `Esc` | Leave the field, then the page (back to where you came from) |
 | `Alt 1…5` | Jump to a section of the product form |
