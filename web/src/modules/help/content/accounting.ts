@@ -30,6 +30,7 @@ export const ACCOUNTING: Article[] = [
       { t: "p", x: "La liste des déclarations a une colonne {{Paiement}} : vous y voyez ce qui est payé et ce qui ne l'est pas." },
       { t: "h", x: "TVA à payer ou crédit" },
       { t: "lab", id: "tva" },
+      { t: "p", x: "Le crédit passe d'un mois au suivant. Tant que le mois précédent n'est pas déposé, son crédit est calculé à ce jour et peut encore changer : déposez les mois dans l'ordre." },
     ],
     related: ["periode-cloturee", "dossier-expert", "echeances"],
   },
@@ -46,7 +47,7 @@ export const ACCOUNTING: Article[] = [
       { t: "list", items: [
         "**Vente ou achat oublié** : si c'est juste, utilisez une date du mois en cours. Pour une facture fournisseur reçue en retard, remplissez {{Date de réception}}.",
         "**Facture fausse** : faites un [avoir](faire-avoir) daté d'aujourd'hui.",
-        "**La déclaration elle-même est fausse** : demandez à l'administrateur de la {{Rouvrir}}. Il faudra déposer une déclaration rectificative.",
+        "**La déclaration elle-même est fausse** : demandez à l'administrateur de la {{Rouvrir}}. Il faudra déposer une déclaration rectificative. L'écran garde ce que vous aviez déjà déclaré et montre ce qui reste à payer.",
       ] },
       { t: "warn", x: "On rouvre toujours le mois le plus récent en premier, parce que le crédit de TVA passe d'un mois au suivant." },
     ],
@@ -64,6 +65,7 @@ export const ACCOUNTING: Article[] = [
     blocks: [
       { t: "steps", items: [
         "Choisissez {{Mois}}, {{Trimestre}} ou {{Année}}, puis la période.",
+        "Lisez les points à vérifier : un mois déposé dont les documents ont changé depuis y figure.",
         "Téléchargez le fichier et envoyez-le.",
       ] },
       { t: "p", x: "Pour voir le détail d'un seul montant, ouvrez plutôt les {{Journaux fiscaux}} ([[g j]]) : ce sont les lignes que la déclaration additionne, avec un export pour Excel." },

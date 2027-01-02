@@ -18,6 +18,8 @@ export interface DeclarationView {
   settings: TaxSettings;
   figures: MonthFigures;
   previousCredit: number;
+  /** The month before is not filed: its credit can still change. */
+  previousProvisional: boolean;
   declaration: Declaration;
   checks: TaxCheck[];
   drift: { key: string; label: string; filed: number; now: number }[];
@@ -27,6 +29,8 @@ export interface DeclarationView {
   filedByName: string | null;
   reference: string | null;
   reopened: number;
+  /** Reopened: what was filed before, and what is left to pay. */
+  earlier: { filedOn: string; reference: string | null; total: number; left: number } | null;
   updatedAt: string | null;
   books: DeclarationInBooks | null;
   /** What the accounts have for this month and no document of the application has. */
@@ -110,11 +114,11 @@ export interface TejMonth {
   filedTotal: number | null;
   next: { act: 0 | 1; changes: { add: unknown[]; modify: unknown[]; cancel: string[] }; version: string } | null;
   pending: boolean;
+  outdated: boolean;
   files: TejFile[];
 }
 export const TEJ = "/accounting/tej";
 export const useTejMonth = (period: string) => useQuery({ queryKey: [TEJ, period], queryFn: () => api.get<TejMonth>(`${TEJ}/${period}`), staleTime: 0 });
-  outdated: boolean;
 
 export interface DossierPreview {
   from: string;

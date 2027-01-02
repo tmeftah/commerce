@@ -606,7 +606,8 @@ What has to be declared, when, and the official sources are in `docs/fiscalite/O
   - the calculation is `computeDeclaration` in `shared/src/accounting.ts`: the API files with it, the screen
     runs it while typing
   - credit notes have their own TVA lines, in the month of the credit note
-  - a TVA credit goes to the next month and never reduces the other taxes; at least 30 DT is due
+  - a TVA credit goes to the next month and never reduces the other taxes; at least 30 DT is due. It also goes through
+    months that are not filed yet, as it stands today, and the declaration says it can still change
 - **Checks before filing:** drafts of the month, goods delivered but not invoiced, missing matricule fiscal,
   supplier payments without withholding, large cash payments, FODEC charged to customers, invoices without TVA to a
   customer who is not exempt.
@@ -617,7 +618,8 @@ What has to be declared, when, and the official sources are in `docs/fiscalite/O
 - **Marquer déposée** freezes the figures and closes the month (*Clôture de période*): this is what stops
   corrections of its invoices. If documents change all the same, the declaration shows filed and current amounts.
 - **Rouvrir** needs `accounting.declaration.reopen`, which `accounting.*` does not include. The latest month is
-  reopened first, and the closing date goes back to what it was.
+  reopened first, and the closing date goes back to what it was, never before a month still filed. What had been filed
+  stays on the row: the screen, the radar and the penalty count only the difference.
 - **Journals** (`g j`): sales, purchases, withholdings made and undergone, per month, with a CSV export. The
   declaration adds up these same rows.
 - **TEJ certificates** (`g q`): one XML file per month of payment, one certificate per supplier payment

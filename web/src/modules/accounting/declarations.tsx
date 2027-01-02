@@ -49,7 +49,7 @@ export function DeclarationsPage() {
           empty={loadFailed(q) ? <LoadError query={q} /> : undefined}
           columns={[
             { key: "period", header: "Mois", cell: (r) => <span className="whitespace-nowrap font-medium">{capital(periodLabel(r.period))}</span> },
-            { key: "state", header: "État", width: "130px", cell: (r) => <Badge tone={STATES[r.state].tone}>{STATES[r.state].label}</Badge> },
+            { key: "state", header: "État", width: "130px", cell: (r) => (r.refile ? <Badge tone="warn">Rectificative</Badge> : <Badge tone={STATES[r.state].tone}>{STATES[r.state].label}</Badge>) },
             { key: "deadline", header: "À déposer avant le", width: "150px", cell: (r) => <span className="tnum text-fg-muted">{formatDate(r.deadline)}</span> },
             { key: "filed", header: "Déposée le", width: "120px", cell: (r) => <span className="tnum text-fg-muted">{r.filedOn ? formatDate(r.filedOn) : "—"}</span> },
             { key: "ref", header: "N° de dépôt", width: "150px", cell: (r) => <span className="font-mono text-[12px] text-fg-muted">{r.reference ?? "—"}</span> },
