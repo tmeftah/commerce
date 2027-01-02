@@ -39,7 +39,7 @@ export function needs(tx: Tx, { warehouseId, variantIds }: { warehouseId: number
     .innerJoin(products, eq(products.id, variants.productId))
     .leftJoin(units, eq(units.id, products.unitId))
     .leftJoin(stockLevels, and(eq(stockLevels.variantId, variants.id), eq(stockLevels.warehouseId, wh)))
-    .where(and(eq(products.type, "stock"), eq(products.isActive, true), variantIds ? inArray(variants.id, variantIds) : isNotNull(stockLevels.minQty)))
+    .where(and(eq(products.type, "stock"), eq(products.isActive, true), eq(variants.isActive, true), variantIds ? inArray(variants.id, variantIds) : isNotNull(stockLevels.minQty)))
     .orderBy(products.name, variants.position)
     .all();
   const reserved = reservedQuantities(tx, rows.map((r) => r.variantId));

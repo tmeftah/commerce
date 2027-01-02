@@ -141,6 +141,8 @@ const levelsRoutes = new Hono<AppEnv>()
   .get("/abc", requirePerm(SK.levels), (c) => c.json(abcGroups(localToday(), { costs: can(c.get("user"), COSTS), warehouseId: Number(c.req.query("warehouseId")) || null }).groups))
   .put("/min", requirePerm(SK.adjust), async (c) => {
     const input = await body(c, minQtyInput);
+    if (!db.select({ id: variants.id }).from(variants).where(eq(variants.id, input.variantId)).get()) throw notFound("Article introuvable.");
+    if (!db.select({ id: warehouses.id }).from(warehouses).where(eq(warehouses.id, input.warehouseId)).get()) throw notFound("Dépôt introuvable.");
     db.insert(stockLevels)
       .values({ variantId: input.variantId, warehouseId: input.warehouseId, quantity: 0, minQty: input.minQty })
       .onConflictDoUpdate({ target: [stockLevels.variantId, stockLevels.warehouseId], set: { minQty: input.minQty } })

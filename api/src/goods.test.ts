@@ -194,6 +194,26 @@ describe("services", () => {
   });
 });
 
+describe("replenishment", () => {
+  const min = (variantId: number, minQty: number, warehouseId = main) => admin.put("/stock/levels/min", { variantId, warehouseId, minQty: minQty * 1000 });
+  const needs = async (query = "") => ok(await admin.get(`/purchases/needs${query}`)).items as any[];
+
+  it("leaves an archived variant alone", async () => {
+    const p = ok(await admin.get(`/products/items/${(run("select product_id as id from product_variants v join products p on p.id = v.product_id where p.has_variants = 1 and p.type = 'stock' and p.is_active = 1 limit 1")[0] as any).id}`));
+    const [a, b] = p.variants;
+    for (const v of [a, b]) ok(await min(v.id, 9_000));
+    expect((await needs()).filter((x) => [a.id, b.id].includes(x.variantId))).toHaveLength(2);
+    ok(await admin.put(`/products/items/${p.id}`, { ...p, variants: p.variants.map((v: any) => (v.id === b.id ? { ...v, isActive: false } : v)) }));
+    expect((await needs()).map((x) => x.variantId)).not.toContain(b.id);
+    expect((await needs()).map((x) => x.variantId)).toContain(a.id);
+  });
+
+  it("answers that the article or the depot of a threshold doesn't exist", async () => {
+    expect((await min(999_999, 1)).status).toBe(404);
+    expect((await min(await article("SEUIL-1"), 1, 999_999)).status).toBe(404);
+  });
+});
+
 describe("credit notes", () => {
   it("don't send goods back twice when their receipt is cancelled afterwards", async () => {
     const v = await article("RETOUR-1");
