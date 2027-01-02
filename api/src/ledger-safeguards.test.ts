@@ -168,4 +168,35 @@ describe("the books against quiet mistakes", () => {
     ok(await admin.put(`${L}/settings`, { ...s, journals: [] }));
     ok(await admin.del(`${L}/accounts/5329`));
   });
+
+  it("counts what was delivered and not invoiced, whatever happened to the invoice", async () => {
+    const day = `${Y}-11-10`;
+    const line = { sourceLineId: null, variantId: null, sku: null, description: "Vis", unit: null, quantity: 10_000, unitPrice: 100_000, discountBp: 0, taxBp: 1900, fodec: false };
+    const proposed = async () => ok(await admin.get(`${L}/closing/years/${Y}`)).cutoff.delivered as number;
+    const start = await proposed();
+    const validated = async (id: number) => ok(await admin.post(`/sales/documents/${id}/validate`, { acknowledge: true, confirm: true }));
+    const turn = async (id: number, type: string, date: string, quantity = 10_000, ext?: object) => {
+      const x = ok(await admin.post("/sales/documents/convert", { type, sourceIds: [id], date }), 201);
+      return ok(await admin.put(`/sales/documents/${x.id}`, { ...x, ...(ext && { ext: { ...x.ext, ...ext } }), lines: x.lines.map((l: any) => ({ ...l, quantity })) }));
+    };
+    const delivery = async () => validated(ok(await admin.post("/sales/documents", { type: "delivery", date: day, customerId: customer.id, discountBp: 0, lines: [line] }), 201).id);
+    const left: number[] = [];
+    const after = async (act: (id: number) => Promise<unknown>) => { const before = await proposed(); await act((await delivery()).id); left.push(((await proposed()) - before) / 100_000); };
+    await after(async () => {});
+    await after(async (id) => validated((await turn(id, "invoice", day)).id));
+    await after(async (id) => validated((await turn(id, "invoice", day, 4_000)).id));
+    await after((id) => turn(id, "invoice", day));
+    await after(async (id) => validated((await turn(id, "invoice", `${Z}-01-01`)).id));
+    // credit notes on the whole invoice: the goods came back, or stayed and are to be invoiced again
+    for (const stock of [{ restock: true }, { restock: false, kept: true }]) await after(async (id) => { const f = await validated((await turn(id, "invoice", day)).id); await validated((await turn(f.id, "credit_note", day, 10_000, { stock })).id); });
+    expect(left).toEqual([10, 0, 6, 10, 10, 0, 10]);
+
+    // the same as following the chain of every line
+    const { ChainQuota } = await import("./lib/chain");
+    const { db } = await import("./db/client");
+    const quota = new ChainQuota(db, "sales", "invoice", { validatedOnly: true, until: `${Y}-12-31` });
+    const all = sql.all("select l.id, l.quantity, l.net from sales_document_lines l join sales_documents d on d.id = l.document_id where d.type = 'delivery' and d.status = 'validated' and d.date between ? and ?", `${X}-01-01`, `${Y}-12-31`) as any[];
+    expect(all.reduce((n, l) => n + Math.round((l.net * quota.takeUpTo(l.id, l.quantity)) / l.quantity), 0)).toBe(await proposed());
+    expect(start).toBe((await proposed()) - 46 * 100_000);
+  });
 });
