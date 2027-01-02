@@ -12,7 +12,7 @@ import { runHook } from "../hooks";
 import type { AppEnv } from "../types";
 import { createAccount, deleteAccount, listAccounts, renameAccount } from "./accounts";
 import { assetsFromPurchase, assetsToCreate, notAnAsset, purchasesForAssets, recheckLine } from "./asset-lines";
-import { deleteAsset, disposeAsset, listAssets, saveAsset } from "./assets";
+import { deleteAsset, disposeAsset, listAssets, saveAsset, undoDisposal } from "./assets";
 import { bankAccounts, bankView, bookLine, deleteLine, ignoreLine, importStatement, matchLine, matchSure, partyInvoices, payFromLine, release, settleInstruments } from "./bank";
 import { followAccounts, bookCutoff, bookDepreciation, bookIncomeTax, bookStock, closeYear, monthStates, openingView, removeYearEntry, reopenFrom, saveOpening, startLedger, validateUntil, yearView } from "./closing";
 import { chooseAccount, createEntry, deleteEntry, deleteModel, letterLines, listModels, loadEntry, saveModel, markReviewed, recordOperation, reverseEntry, unletter, updateEntry } from "./entries";
@@ -41,6 +41,12 @@ const byRate = z.record(z.string().regex(/^\d{1,5}$/), zAccount);
 const vatCodes = z.object({ vatCollected: byRate, vatDeductible: byRate, vatAssets: byRate });
 const zMonth = z.string().regex(/^20\d{2}-(0[1-9]|1[0-2])$/, "Mois invalide.");
 const zYear = z.string().regex(/^20\d{2}$/, "Année invalide.");
+/** A month or a year in an address: a wrong one is a page that does not exist, not a fault of the server. */
+const inUrl = <T>(schema: z.ZodType<T>, value: unknown): T => {
+  const r = schema.safeParse(value);
+  if (!r.success) throw notFound("Page introuvable.");
+  return r.data;
+};
 const zAmount = zInt().max(10_000_000_000_000, "Montant trop élevé.");
 const partyKind = z.enum(["customer", "supplier"]).nullish().transform((v) => v ?? null);
 const lineInput = z.object({ account: zAccount, partyKind, partyId: zOptId, label: zOptStr(200), debit: zAmount, credit: zAmount });
@@ -197,7 +203,7 @@ const bank = new Hono<AppEnv>()
     });
     return c.json(loadEntry(id), 201);
   })
-  .get("/lines/:id/party/:party", requirePerm(LG.bank), (c) => c.json(partyInvoices(idParam(c), zId.parse(Number(c.req.param("party"))))))
+  .get("/lines/:id/party/:party", requirePerm(LG.bank), (c) => c.json(partyInvoices(idParam(c), inUrl(zId, Number(c.req.param("party"))))))
   // a payment of the module « Règlements »: the right to enter one is needed too
   .post("/lines/:id/payment", requirePerm(LG.bank), async (c) => {
     const user = c.get("user");
@@ -293,6 +299,13 @@ const assets = new Hono<AppEnv>()
       audit(c.get("user"), "dispose", "ledger.asset", idParam(c), "Immobilisation cédée", input, tx);
     });
     return c.json({ ok: true });
+  })
+  .delete("/:id/dispose", requirePerm(LG.assets), (c) => {
+    db.transaction((tx) => {
+      const a = undoDisposal(idParam(c), tx);
+      audit(c.get("user"), "update", "ledger.asset", a.id, `${a.label} : cession annulée`, { date: a.disposedOn, price: a.salePrice }, tx);
+    });
+    return c.json({ ok: true });
   });
 
 const taxInput = z.object({
@@ -314,7 +327,7 @@ const closing = new Hono<AppEnv>()
     return c.json({ year, openingDone: openingDone(), startedOn: s.startedOn, lockedUntil: s.lockedUntil, months, declarations: declarations.length ? declarations : null });
   })
   .post("/months/:period/validate", requirePerm(LG.close), (c) => {
-    const period = zMonth.parse(c.req.param("period"));
+    const period = inUrl(zMonth, c.req.param("period"));
     const n = db.transaction((tx) => {
       syncLedger(tx);
       const n = validateUntil(period, tx);
@@ -324,7 +337,7 @@ const closing = new Hono<AppEnv>()
     return c.json({ validated: n });
   })
   .post("/months/:period/reopen", requirePerm(LG.reopen), async (c) => {
-    const period = zMonth.parse(c.req.param("period"));
+    const period = inUrl(zMonth, c.req.param("period"));
     const { reason } = await body(c, z.object({ reason: zStr(500) }));
     db.transaction((tx) => {
       reopenFrom(period, tx);
@@ -343,14 +356,14 @@ const closing = new Hono<AppEnv>()
   })
   .get("/years/:year", requirePerm(LG.view), (c) => {
     startedOn();
-    return c.json(yearView(zYear.parse(c.req.param("year")), c.get("user")));
+    return c.json(yearView(inUrl(zYear, c.req.param("year")), c.get("user")));
   })
   .get("/years/:year/tax-result", requirePerm(LG.view), (c) => {
     syncLedger();
-    return c.json(taxResult(zYear.parse(c.req.param("year"))));
+    return c.json(taxResult(inUrl(zYear, c.req.param("year"))));
   })
   .put("/years/:year/tax-result", requirePerm(LG.close), async (c) => {
-    const year = zYear.parse(c.req.param("year"));
+    const year = inUrl(zYear, c.req.param("year"));
     const { before, ...input } = await body(c, taxInput);
     db.transaction((tx) => {
       syncLedger(tx);
@@ -360,14 +373,14 @@ const closing = new Hono<AppEnv>()
     return c.json(taxResult(year));
   })
   .put("/years/:year/:step", requirePerm(LG.close), async (c) => {
-    const year = zYear.parse(c.req.param("year"));
+    const year = inUrl(zYear, c.req.param("year"));
     const step = c.req.param("step");
     const { amount, remove } = await body(c, z.object({ amount: zAmount.optional(), remove: z.boolean().optional() }));
     if (step !== "cutoff" && step !== "stock" && step !== "depreciation" && step !== "tax") throw notFound();
     if (!remove && (step === "stock" || step === "tax") && amount == null) throw validationError({ amount: "Montant requis." });
     db.transaction((tx) => {
       syncLedger(tx);
-      if (remove) removeYearEntry(year, step, tx);
+      if (remove) removeYearEntry(year, step, c.get("user"), tx);
       else if (step === "cutoff") bookCutoff(year, c.get("user"), tx);
       else if (step === "stock") bookStock(year, amount!, c.get("user"), tx);
       else if (step === "tax") bookIncomeTax(year, amount!, c.get("user"), tx);
@@ -377,7 +390,7 @@ const closing = new Hono<AppEnv>()
     return c.json(yearView(year, c.get("user")));
   })
   .post("/years/:year/close", requirePerm(LG.close), (c) => {
-    const year = zYear.parse(c.req.param("year"));
+    const year = inUrl(zYear, c.req.param("year"));
     db.transaction((tx) => {
       closeYear(year, c.get("user"), tx);
       audit(c.get("user"), "close", "ledger.books", null, `Exercice ${year} clôturé`, undefined, tx);
