@@ -463,6 +463,7 @@ export interface BalanceRow {
   balance: number;
   /** Cheques and traites not cashed yet (already deducted from the balance). */
   pending: number;
+  /** Past its due date, never more than the balance. */
   overdue: number;
   aging: Record<AgingKey, number>;
   unallocated: number;
@@ -490,8 +491,8 @@ export function partyBalances(tx: Tx, kind: PartyKind, opts: { partyIds?: number
   return rows.map((r) => {
     const aging = Object.fromEntries(AGING_BUCKETS.map((b) => [b.key, 0])) as Record<AgingKey, number>;
     for (const d of open) if (d.partyId === r.id) aging[agingBucket(d.dueDate, today)] += d.remaining;
-    return {
     const balance = r.invoiced - r.credited - r.paid + r.refunded;
+    return {
       ...r,
       balance,
       // nobody is late for more than they owe: an advance or a credit note may not be lettered yet
