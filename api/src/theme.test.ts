@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { DEFAULT_LOOK, menuShades, shades, themeCss } from "@app/shared";
+import { contrast, DEFAULT_LOOK, menuShades, shades, THEMES, themeCss } from "@app/shared";
 import { app, session, startApp, stopApp, type Client } from "./test-app";
 
 const PIXEL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -64,5 +64,18 @@ describe("theme of the company", () => {
     const seller = await session("vendeur9", "un-long-secret-9");
     expect((await seller.put(PATH, { ...DEFAULT_LOOK, logo: null })).status).toBe(403);
     expect((await app.request(`http://test/api${PATH}`)).status).toBe(401);
+  });
+});
+
+describe("colours of the statuses", () => {
+  it("keeps the words of statuses readable, on a page, a row pointed at and a badge, whatever the theme", () => {
+    const css = fs.readFileSync(path.join(import.meta.dirname, "../../web/src/styles.css"), "utf8");
+    const blocks = { light: /:root \{([^}]*)\}/.exec(css)![1], dark: /\.dark \{([^}]*)\}/.exec(css)![1] };
+    const over = (under: string, top: string, share: number) => `#${[1, 3, 5].map((i) => Math.round(parseInt(under.slice(i, i + 2), 16) * (1 - share) + parseInt(top.slice(i, i + 2), 16) * share).toString(16).padStart(2, "0")).join("")}`;
+    const bad = THEMES.flatMap((look) => (["light", "dark"] as const).flatMap((mode) => Object.entries({ ok: 0.08, warn: 0.1, danger: 0.08 }).flatMap(([name, share]) => {
+      const colour = new RegExp(`--${name}: (#[0-9a-f]{6})`).exec(blocks[mode])![1], s = shades(look, mode === "dark");
+      return [s.bg, s.panel, s.subtle, s.hover].flatMap((b) => [b, over(b, colour, share)]).filter((b) => contrast(colour, b) < 4.5).map((b) => `${look.id} ${mode} ${name} on ${b}: ${contrast(colour, b).toFixed(2)}`);
+    })));
+    expect(bad).toEqual([]);
   });
 });
